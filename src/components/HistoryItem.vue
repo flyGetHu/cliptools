@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { KIND, type ClipboardEntry } from "../api/clipboard";
+
+const props = defineProps<{
+  entry: ClipboardEntry;
+  selected: boolean;
+  copied: boolean;
+}>();
+
+defineEmits<{ select: [] }>();
+
+const kindLabel = computed(() => {
+  switch (props.entry.kind) {
+    case KIND.TEXT:
+      return "文本";
+    case KIND.RICH_TEXT:
+      return "富文本";
+    case KIND.IMAGE:
+      return "图片";
+    case KIND.FILES:
+      return "文件";
+    default:
+      return "未知";
+  }
+});
+
+const preview = computed(() => {
+  const entry = props.entry;
+  if (entry.kind === KIND.FILES) {
+    return (entry.files ?? []).join("\n");
+  }
+  if (entry.kind === KIND.IMAGE) {
+    return "";
+  }
+  return entry.text ?? "";
+});
+
+const imageSrc = computed(() =>
+  entryIsImage() && props.entry.blobPath ? convertFileSrc(props.entry.blobPath) : "",
+);
+
+function entryIsImage(): boolean {
+  return props.entry.kind === KIND.IMAGE;
+}
+
+function relativeTime(ms: number): string {
+  const diff = Date.now() - ms;
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  return new Date(ms).toLocaleString();
+}
+</script>
+
+<template>
+  <div
+    class="item"
+    :class="{ selected: selected, copied: copied }"
+    @click="$emit('select')"
+  >
+    <div class="row-main">
+      <img v-if="imageSrc" :src="imageSrc" class="thumb" alt="剪贴板图片" />
+      <p v-else class="preview">{{ preview }}</p>
+    </div>
+    <div class="meta">
+      <span class="kind-tag">{{ kindLabel }}</span>
+      <span v-if="entry.kind === KIND.FILES && entry.files" class="count"
+        >{{ entry.files.length }} 项</span
+      >
+      <span class="spacer" />
+      <span v-if="copied" class="copied-flag">已复制</span>
+      <span class="time">{{ relativeTime(entry.createdAt) }}</span>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.item:hover {
+  background: #2a2d33;
+}
+
+.item.selected {
+  background: #262a33;
+  border-color: #3d6ea5;
+}
+
+.item.copied {
+  border-color: #3f9e64;
+}
+
+.row-main {
+  min-height: 20px;
+}
+
+.preview {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #d7dae0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.thumb {
+  max-width: 100%;
+  max-height: 120px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.meta {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #8b919c;
+}
+
+.kind-tag {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #333842;
+  color: #9fb3c8;
+}
+
+.copied-flag {
+  color: #55b381;
+}
+
+.spacer {
+  flex: 1;
+}
+</style>

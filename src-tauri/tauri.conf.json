@@ -13,12 +13,19 @@
     "windows": [
       {
         "title": "cliptools",
-        "width": 800,
-        "height": 600
+        "width": 460,
+        "height": 640,
+        "minWidth": 380,
+        "minHeight": 480,
+        "center": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/blobs/*"]
+      }
     }
   },
   "bundle": {

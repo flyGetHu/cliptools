@@ -1,14 +1,40 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+mod commands;
+mod store;
+mod types;
+mod watcher;
+
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .targets(vec![
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("cliptools".into()),
+                    }),
+                ])
+                .build(),
+        )
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let opened =
+                store::Store::open(&data_dir).map_err(|err| format!("初始化存储失败: {err}"))?;
+            let store = std::sync::Arc::new(std::sync::Mutex::new(opened));
+            app.manage(commands::AppState {
+                store: store.clone(),
+            });
+            watcher::spawn(app.handle().clone(), store);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_history,
+            commands::copy_entry
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

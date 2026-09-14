@@ -1,160 +1,204 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import HistoryItem from "./components/HistoryItem.vue";
+import {
+  copyEntry,
+  listHistory,
+  onHistoryChanged,
+  type ClipboardEntry,
+} from "./api/clipboard";
 
-const greetMsg = ref("");
-const name = ref("");
+const entries = ref<ClipboardEntry[]>([]);
+const query = ref("");
+const selectedIndex = ref(0);
+const copiedId = ref<number | null>(null);
+const loadError = ref("");
 
-async function greet() {
-  // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-  greetMsg.value = await invoke("greet", { name: name.value });
+let unlisten: (() => void) | null = null;
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+const filtered = computed(() => {
+  const keyword = query.value.trim().toLowerCase();
+  if (!keyword) return entries.value;
+  return entries.value.filter((entry) => {
+    const haystacks = [entry.text ?? "", entry.html ?? "", ...(entry.files ?? [])];
+    return haystacks.some((text) => text.toLowerCase().includes(keyword));
+  });
+});
+
+async function refresh(): Promise<void> {
+  try {
+    entries.value = await listHistory();
+    if (selectedIndex.value >= filtered.value.length) {
+      selectedIndex.value = 0;
+    }
+  } catch (err) {
+    loadError.value = String(err);
+  }
 }
+
+async function copySelected(): Promise<void> {
+  const entry = filtered.value[selectedIndex.value];
+  if (!entry) return;
+  try {
+    await copyEntry(entry.id);
+    copiedId.value = entry.id;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      copiedId.value = null;
+    }, 1200);
+  } catch (err) {
+    loadError.value = String(err);
+  }
+}
+
+function selectAndCopy(index: number): void {
+  selectedIndex.value = index;
+  void copySelected();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "ArrowDown") {
+    selectedIndex.value = Math.min(selectedIndex.value + 1, filtered.value.length - 1);
+    event.preventDefault();
+  } else if (event.key === "ArrowUp") {
+    selectedIndex.value = Math.max(selectedIndex.value - 1, 0);
+    event.preventDefault();
+  } else if (event.key === "Enter") {
+    void copySelected();
+  }
+}
+
+watch(selectedIndex, async () => {
+  await nextTick();
+  document
+    .querySelector(".item.selected")
+    ?.scrollIntoView({ block: "nearest" });
+});
+
+watch(query, () => {
+  selectedIndex.value = 0;
+});
+
+onMounted(async () => {
+  await refresh();
+  unlisten = await onHistoryChanged(() => {
+    void refresh();
+  });
+  window.addEventListener("keydown", onKeydown);
+});
+
+onUnmounted(() => {
+  unlisten?.();
+  window.removeEventListener("keydown", onKeydown);
+  clearTimeout(copiedTimer);
+});
 </script>
 
 <template>
-  <main class="container">
-    <h1>Welcome to Tauri + Vue</h1>
-
-    <div class="row">
-      <a href="https://vite.dev" target="_blank">
-        <img src="/vite.svg" class="logo vite" alt="Vite logo" />
-      </a>
-      <a href="https://tauri.app" target="_blank">
-        <img src="/tauri.svg" class="logo tauri" alt="Tauri logo" />
-      </a>
-      <a href="https://vuejs.org/" target="_blank">
-        <img src="./assets/vue.svg" class="logo vue" alt="Vue logo" />
-      </a>
-    </div>
-    <p>Click on the Tauri, Vite, and Vue logos to learn more.</p>
-
-    <form class="row" @submit.prevent="greet">
-      <input id="greet-input" v-model="name" placeholder="Enter a name..." />
-      <button type="submit">Greet</button>
-    </form>
-    <p>{{ greetMsg }}</p>
+  <main class="app">
+    <header class="toolbar">
+      <input
+        v-model="query"
+        class="search"
+        type="text"
+        placeholder="搜索剪贴板历史…"
+        autofocus
+      />
+      <span class="hint">↑↓ 选择 · Enter 复制</span>
+    </header>
+    <p v-if="loadError" class="error">{{ loadError }}</p>
+    <section class="list">
+      <p v-if="filtered.length === 0" class="empty">
+        {{ query ? "没有匹配的条目" : "暂无剪贴板历史,复制点内容试试" }}
+      </p>
+      <HistoryItem
+        v-for="(entry, index) in filtered"
+        :key="entry.id"
+        :entry="entry"
+        :selected="index === selectedIndex"
+        :copied="entry.id === copiedId"
+        @select="selectAndCopy(index)"
+      />
+    </section>
   </main>
 </template>
 
-<style scoped>
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
-
-.logo.vue:hover {
-  filter: drop-shadow(0 0 2em #249b73);
-}
-
-</style>
 <style>
 :root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
+  font-family: "Segoe UI", "Microsoft YaHei", Inter, system-ui, sans-serif;
+  font-size: 14px;
+  color: #d7dae0;
+  background-color: #1e2127;
   -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
 }
 
-.container {
+* {
+  box-sizing: border-box;
+}
+
+body {
   margin: 0;
-  padding-top: 10vh;
+}
+</style>
+
+<style scoped>
+.app {
+  height: 100vh;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  text-align: center;
+  padding: 10px;
 }
 
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
+.toolbar {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
 }
 
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
+.search {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 14px;
+  color: #d7dae0;
+  background: #262a33;
+  border: 1px solid #333842;
   border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
   outline: none;
 }
 
-#greet-input {
-  margin-right: 5px;
+.search:focus {
+  border-color: #3d6ea5;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  a:hover {
-    color: #24c8db;
-  }
-
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
-  }
+.hint {
+  font-size: 11px;
+  color: #8b919c;
+  text-align: center;
 }
 
+.error {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #d48a8a;
+  background: #35262a;
+  border-radius: 6px;
+}
+
+.list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.empty {
+  margin-top: 40px;
+  text-align: center;
+  color: #8b919c;
+  font-size: 13px;
+}
 </style>
