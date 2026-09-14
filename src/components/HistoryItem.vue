@@ -58,6 +58,8 @@ function relativeTime(ms: number): string {
   <div
     class="item"
     :class="{ selected: selected, copied: copied }"
+    role="option"
+    :aria-selected="selected"
     @click="$emit('select')"
   >
     <div class="row-main">
@@ -85,12 +87,14 @@ function relativeTime(ms: number): string {
 }
 
 .item:hover {
-  background: #2a2d33;
+  background: #23262c;
 }
 
+/* 选中态必须在 hover 之后声明,同优先级下保证鼠标悬停选中行时不被 hover 样式覆盖 */
 .item.selected {
-  background: #262a33;
+  background: #2c3140;
   border-color: #3d6ea5;
+  box-shadow: inset 3px 0 0 0 #3d6ea5;
 }
 
 .item.copied {
@@ -103,7 +107,7 @@ function relativeTime(ms: number): string {
 
 .preview {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
   color: #d7dae0;
   white-space: pre-wrap;
@@ -126,7 +130,7 @@ function relativeTime(ms: number): string {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: #8b919c;
 }
 

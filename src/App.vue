@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import HistoryItem from "./components/HistoryItem.vue";
 import {
   copyEntry,
@@ -13,9 +14,12 @@ const query = ref("");
 const selectedIndex = ref(0);
 const copiedId = ref<number | null>(null);
 const loadError = ref("");
+const announce = ref("");
+const searchInput = ref<HTMLInputElement | null>(null);
 
 let unlisten: (() => void) | null = null;
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
 const filtered = computed(() => {
   const keyword = query.value.trim().toLowerCase();
@@ -26,14 +30,29 @@ const filtered = computed(() => {
   });
 });
 
+function describeError(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
 async function refresh(): Promise<void> {
   try {
     entries.value = await listHistory();
+    loadError.value = "";
     if (selectedIndex.value >= filtered.value.length) {
       selectedIndex.value = 0;
     }
   } catch (err) {
-    loadError.value = String(err);
+    loadError.value = `加载历史失败:${describeError(err)}`;
+  }
+}
+
+async function hidePanel(): Promise<void> {
+  try {
+    await getCurrentWindow().hide();
+  } catch (err) {
+    loadError.value = `隐藏窗口失败:${describeError(err)}`;
   }
 }
 
@@ -43,12 +62,19 @@ async function copySelected(): Promise<void> {
   try {
     await copyEntry(entry.id);
     copiedId.value = entry.id;
+    announce.value = "已复制到剪贴板";
     clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => {
       copiedId.value = null;
     }, 1200);
+    clearTimeout(hideTimer);
+    // 留出反馈可见的时间,再按品类惯例收起面板
+    hideTimer = setTimeout(() => {
+      void hidePanel();
+    }, 400);
   } catch (err) {
-    loadError.value = String(err);
+    loadError.value = `复制失败:${describeError(err)}`;
+    announce.value = "复制失败";
   }
 }
 
@@ -58,6 +84,16 @@ function selectAndCopy(index: number): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // IME 组词态的按键(Enter 上屏、方向键选候选)不得触发面板行为
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    void hidePanel();
+    return;
+  }
+  if (filtered.value.length === 0) {
+    return;
+  }
   if (event.key === "ArrowDown") {
     selectedIndex.value = Math.min(selectedIndex.value + 1, filtered.value.length - 1);
     event.preventDefault();
@@ -67,6 +103,14 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (event.key === "Enter") {
     void copySelected();
   }
+}
+
+async function onWindowFocus(): Promise<void> {
+  query.value = "";
+  selectedIndex.value = 0;
+  copiedId.value = null;
+  await refresh();
+  void nextTick(() => searchInput.value?.focus());
 }
 
 watch(selectedIndex, async () => {
@@ -86,32 +130,39 @@ onMounted(async () => {
     void refresh();
   });
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("focus", onWindowFocus);
+  void nextTick(() => searchInput.value?.focus());
 });
 
 onUnmounted(() => {
   unlisten?.();
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("focus", onWindowFocus);
   clearTimeout(copiedTimer);
+  clearTimeout(hideTimer);
 });
 </script>
 
 <template>
   <main class="app">
+    <span class="sr-only" role="status" aria-live="polite">{{ announce }}</span>
     <header class="toolbar">
       <input
+        ref="searchInput"
         v-model="query"
         class="search"
         type="text"
-        placeholder="搜索剪贴板历史…"
-        autofocus
+        placeholder="搜索剪贴板历史 · ↑↓ 选择 · Enter 复制"
+        aria-label="搜索剪贴板历史"
+        spellcheck="false"
+        autocomplete="off"
       />
-      <span class="hint">↑↓ 选择 · Enter 复制</span>
     </header>
-    <p v-if="loadError" class="error">{{ loadError }}</p>
-    <section class="list">
-      <p v-if="filtered.length === 0" class="empty">
-        {{ query ? "没有匹配的条目" : "暂无剪贴板历史,复制点内容试试" }}
-      </p>
+    <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
+    <p v-if="filtered.length === 0" class="empty" role="status">
+      {{ query ? "没有匹配的条目" : "暂无剪贴板历史,复制点内容试试" }}
+    </p>
+    <section v-else class="list" role="listbox" aria-label="剪贴板历史">
       <HistoryItem
         v-for="(entry, index) in filtered"
         :key="entry.id"
@@ -140,6 +191,18 @@ onUnmounted(() => {
 body {
   margin: 0;
 }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 </style>
 
 <style scoped>
@@ -151,9 +214,6 @@ body {
 }
 
 .toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   margin-bottom: 8px;
 }
 
@@ -170,12 +230,6 @@ body {
 
 .search:focus {
   border-color: #3d6ea5;
-}
-
-.hint {
-  font-size: 11px;
-  color: #8b919c;
-  text-align: center;
 }
 
 .error {
@@ -199,6 +253,6 @@ body {
   margin-top: 40px;
   text-align: center;
   color: #8b919c;
-  font-size: 13px;
+  font-size: 14px;
 }
 </style>
