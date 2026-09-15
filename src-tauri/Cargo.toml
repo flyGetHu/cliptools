@@ -28,6 +28,10 @@ tauri-plugin-log = "2.9.1"
 tauri-plugin-global-shortcut = "2"
 log = "0.4.34"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+# clipboard-rs 的 set_* 每次清空剪贴板,无法一次写多格式;直接用其底层 crate 组合写入
+clipboard-win = "5.4"
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

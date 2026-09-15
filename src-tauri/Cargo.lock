@@ -392,6 +392,7 @@ name = "cliptools"
 version = "0.1.0"
 dependencies = [
  "clipboard-rs",
+ "clipboard-win",
  "log",
  "rusqlite",
  "serde",

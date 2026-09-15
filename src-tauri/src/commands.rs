@@ -55,21 +55,22 @@ pub fn copy_entry(state: State<'_, AppState>, id: i64) -> Result<(), String> {
                 .map_err(|err| format!("写回图片失败: {err}"))
         }
         kind::RICH_TEXT => {
-            if let Some(html) = entry.html {
-                match ctx.set_html(html) {
-                    Ok(()) => Ok(()),
-                    Err(err) => {
-                        log::warn!("写回 HTML 失败,降级为纯文本: {err}");
-                        let text = entry.text.unwrap_or_default();
-                        ctx.set_text(text)
-                            .map_err(|err| format!("写回纯文本失败: {err}"))
-                    }
-                }
-            } else {
+            let Some(html) = entry.html else {
                 let text = entry.text.ok_or("富文本条目无文本内容")?;
-                ctx.set_text(text)
-                    .map_err(|err| format!("写回纯文本失败: {err}"))
+                return ctx
+                    .set_text(text)
+                    .map_err(|err| format!("写回纯文本失败: {err}"));
+            };
+            ctx.set_html(html)
+                .map_err(|err| format!("写回 HTML 失败: {err}"))?;
+            // set_html 只写 CF_HTML 单格式,补一份纯文本,
+            // 供记事本等只认文本的目标应用粘贴
+            if let Some(text) = entry.text.filter(|text| !text.is_empty()) {
+                if let Err(err) = append_text_format(&text) {
+                    log::warn!("补写纯文本格式失败(HTML 已写入): {err}");
+                }
             }
+            Ok(())
         }
         kind::TEXT => {
             let text = entry.text.ok_or("文本条目无内容")?;
@@ -84,4 +85,20 @@ fn lock_store<'a>(
     state: &'a State<'_, AppState>,
 ) -> Result<std::sync::MutexGuard<'a, Store>, String> {
     state.store.lock().map_err(|_| "存储锁已中毒".to_string())
+}
+
+/// 在不清空剪贴板的前提下追加 CF_UNICODETEXT,与 set_html 写入的 CF_HTML 共存。
+/// clipboard-rs 的 set_* 每次都会清空重写,无法组合多格式,故直接用其底层 crate。
+#[cfg(target_os = "windows")]
+fn append_text_format(text: &str) -> Result<(), String> {
+    let _clip = clipboard_win::Clipboard::new_attempts(10)
+        .map_err(|code| format!("打开剪贴板失败: {code}"))?;
+    clipboard_win::set(clipboard_win::formats::Unicode, text)
+        .map_err(|code| format!("写入失败: {code}"))
+}
+
+/// macOS 侧多格式写回待原生适配需要时再做,当前维持只写 HTML 的现状
+#[cfg(not(target_os = "windows"))]
+fn append_text_format(_text: &str) -> Result<(), String> {
+    Ok(())
 }

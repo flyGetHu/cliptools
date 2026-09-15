@@ -132,7 +132,7 @@ impl Recorder {
                 }
             }
         }
-        let text = self.ctx.get_text().unwrap_or_default();
+        let mut text = self.ctx.get_text().unwrap_or_default();
         let has_html = self.ctx.has(ContentFormat::Html);
         let has_rtf = self.ctx.has(ContentFormat::Rtf);
         if text.trim().is_empty() && !has_html && !has_rtf {
@@ -143,6 +143,13 @@ impl Recorder {
         } else {
             None
         };
+        if text.trim().is_empty() {
+            // 源应用只写了 HTML 没写纯文本时,从 HTML 提取文本兜底,
+            // 供面板预览、搜索与回贴降级使用;已存条目的 text 不回填
+            if let Some(html) = &html {
+                text = html_to_text(html);
+            }
+        }
         let rtf = if has_rtf {
             self.ctx.get_rich_text().ok()
         } else {
@@ -197,6 +204,133 @@ fn strip_cfhtml_header(html: String) -> String {
     html
 }
 
+/// 从 HTML 片段提取纯文本预览:去标签、块级标签转换行、解码常用实体。
+/// 只求覆盖剪贴板常见的简单标记,不做完整 HTML 解析。
+fn html_to_text(html: &str) -> String {
+    const BLOCK_TAGS: [&str; 16] = [
+        "p",
+        "div",
+        "br",
+        "li",
+        "ul",
+        "ol",
+        "tr",
+        "table",
+        "blockquote",
+        "pre",
+        "hr",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+    ];
+
+    let mut out = String::with_capacity(html.len() / 2);
+    let mut chars = html.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' => {
+                let mut tag = String::new();
+                for tag_ch in chars.by_ref() {
+                    if tag_ch == '>' {
+                        break;
+                    }
+                    tag.push(tag_ch);
+                }
+                let name = tag
+                    .trim_start_matches('/')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                if BLOCK_TAGS.contains(&name.as_str()) {
+                    out.push('\n');
+                }
+            }
+            '&' => {
+                let mut entity = String::new();
+                let decoded = loop {
+                    match chars.peek() {
+                        Some(&';') => {
+                            chars.next();
+                            break decode_entity(&entity);
+                        }
+                        Some(&c)
+                            if entity.len() < 10 && (c.is_ascii_alphanumeric() || c == '#') =>
+                        {
+                            entity.push(c);
+                            chars.next();
+                        }
+                        _ => break None,
+                    }
+                };
+                match decoded {
+                    Some(c) => out.push(c),
+                    // 非法/未识别实体按原文保留,不丢字符
+                    None => {
+                        out.push('&');
+                        out.push_str(&entity);
+                    }
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    let mut text = String::with_capacity(out.len());
+    let mut in_space = false;
+    for ch in out.chars() {
+        let is_space = ch == ' ' || ch == '\t' || ch == '\u{a0}';
+        if is_space {
+            // 连续空白收敛为单个空格,不吞换行
+            if !in_space && !text.ends_with('\n') {
+                text.push(' ');
+            }
+            in_space = true;
+        } else {
+            text.push(ch);
+            in_space = false;
+        }
+    }
+    let mut result = String::with_capacity(text.len());
+    let mut newline_run = false;
+    for ch in text.chars() {
+        if ch == '\n' {
+            if !newline_run {
+                result.push(ch);
+            }
+            newline_run = true;
+        } else {
+            newline_run = false;
+            result.push(ch);
+        }
+    }
+    result.trim().to_string()
+}
+
+/// 解码剪贴板 HTML 中最常见的实体;不认识的返回 None,由调用方保留原文
+fn decode_entity(entity: &str) -> Option<char> {
+    match entity {
+        "amp" => return Some('&'),
+        "lt" => return Some('<'),
+        "gt" => return Some('>'),
+        "quot" => return Some('"'),
+        "apos" => return Some('\''),
+        "nbsp" => return Some('\u{a0}'),
+        _ => {}
+    }
+    if let Some(digits) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        char::from_u32(u32::from_str_radix(digits, 16).ok()?)
+    } else if let Some(digits) = entity.strip_prefix('#') {
+        char::from_u32(digits.parse::<u32>().ok()?)
+    } else {
+        None
+    }
+}
+
 /// 启动剪贴板监听线程。失败只记日志,不阻断应用启动(仍可查看已有历史)。
 pub fn spawn(app: AppHandle, store: Arc<Mutex<Store>>) {
     let recorder = match Recorder::new(app.clone(), store) {
@@ -218,5 +352,43 @@ pub fn spawn(app: AppHandle, store: Arc<Mutex<Store>>) {
             }
         }
         Err(err) => log::error!("剪贴板 watcher 创建失败: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_to_text_strips_tags_and_keeps_inline_text() {
+        assert_eq!(html_to_text("<p>Hello <b>world</b></p>"), "Hello world");
+    }
+
+    #[test]
+    fn html_to_text_decodes_entities() {
+        assert_eq!(html_to_text("a&amp;b &lt;x&gt;"), "a&b <x>");
+        assert_eq!(html_to_text("&#20013;&#x6587;"), "中文");
+        assert_eq!(html_to_text("a&nbsp;b"), "a b");
+    }
+
+    #[test]
+    fn html_to_text_keeps_unrecognized_entity_verbatim() {
+        assert_eq!(html_to_text("&notanentity;"), "&notanentity;");
+        assert_eq!(html_to_text("a & b"), "a & b");
+    }
+
+    #[test]
+    fn html_to_text_breaks_lines_on_block_tags() {
+        assert_eq!(html_to_text("one<br>two</p><p>three"), "one\ntwo\nthree");
+        assert_eq!(
+            html_to_text("<ul><li>alpha</li><li>beta</li></ul>"),
+            "alpha\nbeta"
+        );
+    }
+
+    #[test]
+    fn html_to_text_collapses_whitespace() {
+        assert_eq!(html_to_text("<p>  a   b  </p>"), "a b");
+        assert_eq!(html_to_text("a\n\n\n\nb"), "a\nb");
     }
 }
