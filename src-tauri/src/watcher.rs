@@ -206,7 +206,7 @@ fn strip_cfhtml_header(html: String) -> String {
 
 /// 从 HTML 片段提取纯文本预览:去标签、块级标签转换行、解码常用实体。
 /// 只求覆盖剪贴板常见的简单标记,不做完整 HTML 解析。
-fn html_to_text(html: &str) -> String {
+pub(crate) fn html_to_text(html: &str) -> String {
     const BLOCK_TAGS: [&str; 16] = [
         "p",
         "div",
