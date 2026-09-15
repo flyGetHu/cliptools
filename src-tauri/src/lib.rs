@@ -2,6 +2,7 @@ mod commands;
 mod hotkey;
 mod panel;
 mod store;
+mod tray;
 mod types;
 mod watcher;
 
@@ -32,6 +33,7 @@ pub fn run() {
                 store: store.clone(),
             });
             watcher::spawn(app.handle().clone(), store);
+            tray::create(app.handle())?;
             hotkey::register(app.handle());
             Ok(())
         })
