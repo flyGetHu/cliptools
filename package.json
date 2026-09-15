@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build:plugins": "pnpm --filter @cliptools/clipboard-plugin build",
-    "build": "pnpm build:plugins && vue-tsc --noEmit && vite build",
+    "build": "pnpm build:plugins && node scripts/sync-plugin-resources.mjs && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri"
   },
