@@ -1,6 +1,7 @@
 mod commands;
 mod hotkey;
 mod panel;
+mod plugin;
 mod settings;
 mod store;
 mod tray;
@@ -26,6 +27,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .register_uri_scheme_protocol(plugin::protocol::PLUGIN_SCHEME, plugin::protocol::handle)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // 点 X = 隐藏到托盘;完全退出只走托盘菜单「退出 cliptools」
@@ -45,6 +47,14 @@ pub fn run() {
                 store: store.clone(),
                 settings: settings_store,
             });
+            let registry = match plugin::protocol::plugins_base_dir(app.handle()) {
+                Some(base) => plugin::registry::PluginRegistry::scan(&base),
+                None => {
+                    log::warn!("插件基目录不可用,插件体系以空注册表运行");
+                    plugin::registry::PluginRegistry::default()
+                }
+            };
+            app.manage(plugin::registry::PluginState { registry });
             watcher::spawn(app.handle().clone(), store);
             tray::create(app.handle())?;
             match hotkey::register(app.handle(), &hotkey) {
@@ -62,7 +72,11 @@ pub fn run() {
             commands::get_hotkey,
             commands::begin_hotkey_record,
             commands::commit_hotkey_record,
-            commands::cancel_hotkey_record
+            commands::cancel_hotkey_record,
+            plugin::api::plugin_api,
+            plugin::api::list_plugins,
+            plugin::api::open_plugin,
+            plugin::api::send_plugin_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

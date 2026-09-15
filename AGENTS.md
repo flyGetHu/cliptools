@@ -1,6 +1,6 @@
 # cliptools — 项目入职文档
 
-跨平台(Windows / macOS)桌面效率工具,类 uTools 形态:全局快捷键唤起轻量面板、失焦即走。**一期只做剪贴板历史管理**;插件体系为远期方向,不提前实现。
+跨平台(Windows / macOS)桌面效率工具,类 uTools 形态:全局快捷键唤起轻量面板、失焦即走。一期为剪贴板历史管理;**二期全面插件化已启动(P0 runtime + 第一方剪贴板插件已落地,2026-09-15)**,方向与设计见插件架构文档。
 
 选型过程、架构决策记录、一期验收清单(10 条)全部在 [docs/design/feasibility-and-tech-selection.md](docs/design/feasibility-and-tech-selection.md),动手前先读它。
 
@@ -21,9 +21,10 @@
 
 | 动作 | 命令 |
 |------|------|
-| 安装依赖 | `pnpm install` |
-| 开发运行 | `pnpm tauri dev` |
-| 前端类型检查 + 构建 | `pnpm build`(含 `vue-tsc --noEmit`) |
+| 安装依赖 | `pnpm install`(pnpm workspace,含 plugins/*) |
+| 开发运行 | `pnpm tauri dev`(启动前自动构建插件 dist) |
+| 构建插件(单独) | `pnpm build:plugins` |
+| 前端类型检查 + 构建 | `pnpm build`(插件 + 壳,含 `vue-tsc --noEmit`) |
 | Rust 编译检查 | `cd src-tauri && cargo check` |
 | Rust lint / 格式 | `cd src-tauri && cargo clippy` / `cargo fmt` |
 | 打包 | `pnpm tauri build` |
@@ -40,6 +41,14 @@
 ## 一期模块规划(src-tauri/src/)
 
 `watcher`(剪贴板监听)/ `hotkey` / `panel`(窗口管理)/ `store`(SQLite + blob)/ `paste_back`(enigo 时序)/ `settings`。实现功能时按此建模块。
+
+## 插件体系(P0 已落地)
+
+- 设计与决策:[docs/design/plugin-architecture.md](docs/design/plugin-architecture.md);**动 plugin 模块前必读 §2.1 的实现期踩坑记录**
+- `src-tauri/src/plugin/`:`manifest`(plugin.json v0 解析)/ `registry`(扫描装载 + PluginState)/ `protocol`(plugin:// 资源协议)/ `container`(child webview 容器与生命周期)/ `api`(plugin_api 单入口鉴权 + 宿主 commands)
+- `plugins/clipboard/`:第一方剪贴板插件(workspace 内独立 vite 构建);插件目录名与 manifest id 不要求一致,资源定位走注册表
+- `src/`:壳宿主(超级输入框 + 关键字路由 + 设置);插件 UI 一律在 plugins/ 下,不回壳内
+- 关键约束:webview label 不允许 `.`(id 中的 `.` 映射为 `/`);涉 webview/窗口操作的 command 必须 async(主线程内同步 add_child 会死锁);dev 实例与安装版共用 appdata,并行运行会写同一个 SQLite
 
 已知关键坑(详细分析见 design 文档 §2、§4):粘贴回贴的焦点时序;macOS 需辅助功能授权引导;密码管理器隐私约定(ConcealedType / Clipboard Viewer Ignore)一期必须实现。
 

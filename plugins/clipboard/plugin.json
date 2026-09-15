@@ -1,0 +1,10 @@
+{
+  "id": "com.cliptools.clipboard",
+  "name": "剪贴板历史",
+  "version": "0.1.0",
+  "cliptoolsApi": "0",
+  "main": "dist/index.html",
+  "persistent": true,
+  "keywords": [],
+  "permissions": ["clipboard:read", "clipboard:write", "clipboard:event", "storage"]
+}

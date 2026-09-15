@@ -31,6 +31,28 @@ importers:
         specifier: ^3.3.5
         version: 3.3.11(typescript@6.0.3)
 
+  plugins/clipboard:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: ^2
+        version: 2.11.1
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.42(typescript@6.0.3)
+    devDependencies:
+      '@vitejs/plugin-vue':
+        specifier: ^6.0.7
+        version: 6.0.8(vite@8.3.0)(vue@3.5.42(typescript@6.0.3))
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.0.16
+        version: 8.3.0
+      vue-tsc:
+        specifier: ^3.3.5
+        version: 3.3.11(typescript@6.0.3)
+
 packages:
 
   '@babel/helper-string-parser@7.29.7':
