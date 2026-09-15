@@ -6,7 +6,7 @@ const MAIN_WINDOW: &str = "main";
 /// 切换主面板:可见则隐藏,否则唤起并聚焦。
 /// 全局快捷键与托盘左键共用的唯一入口。
 pub fn toggle_main_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+    let Some(window) = app.get_window(MAIN_WINDOW) else {
         log::warn!("主窗口 {MAIN_WINDOW} 不存在,无法切换显示状态");
         return;
     };
