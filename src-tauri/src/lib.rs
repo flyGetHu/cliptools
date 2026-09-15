@@ -1,4 +1,6 @@
 mod commands;
+mod hotkey;
+mod panel;
 mod store;
 mod types;
 mod watcher;
@@ -19,6 +21,7 @@ pub fn run() {
                 ])
                 .build(),
         )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -29,6 +32,7 @@ pub fn run() {
                 store: store.clone(),
             });
             watcher::spawn(app.handle().clone(), store);
+            hotkey::register(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

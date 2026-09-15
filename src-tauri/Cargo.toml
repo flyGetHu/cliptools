@@ -25,6 +25,7 @@ clipboard-rs = "0.3.5"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 twox-hash = "2.1.4"
 tauri-plugin-log = "2.9.1"
+tauri-plugin-global-shortcut = "2"
 log = "0.4.34"
 
 
