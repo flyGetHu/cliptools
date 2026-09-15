@@ -46,7 +46,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_history,
-            commands::copy_entry
+            commands::copy_entry,
+            commands::toggle_pin
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

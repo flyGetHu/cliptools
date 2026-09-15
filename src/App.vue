@@ -6,11 +6,13 @@ import {
   copyEntry,
   listHistory,
   onHistoryChanged,
+  togglePin,
   type ClipboardEntry,
 } from "./api/clipboard";
 
 const entries = ref<ClipboardEntry[]>([]);
 const query = ref("");
+const favOnly = ref(false);
 const selectedIndex = ref(0);
 const copiedId = ref<number | null>(null);
 const loadError = ref("");
@@ -23,8 +25,9 @@ let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
 const filtered = computed(() => {
   const keyword = query.value.trim().toLowerCase();
-  if (!keyword) return entries.value;
   return entries.value.filter((entry) => {
+    if (favOnly.value && !entry.pinned) return false;
+    if (!keyword) return true;
     const haystacks = [entry.text ?? "", entry.html ?? "", ...(entry.files ?? [])];
     return haystacks.some((text) => text.toLowerCase().includes(keyword));
   });
@@ -83,6 +86,19 @@ function selectAndCopy(index: number): void {
   void copySelected();
 }
 
+async function togglePinAt(index: number): Promise<void> {
+  const entry = filtered.value[index];
+  if (!entry) return;
+  try {
+    const updated = await togglePin(entry.id);
+    const i = entries.value.findIndex((e) => e.id === updated.id);
+    if (i >= 0) entries.value[i] = updated;
+    announce.value = updated.pinned ? "已收藏" : "已取消收藏";
+  } catch (err) {
+    loadError.value = `切换收藏失败:${describeError(err)}`;
+  }
+}
+
 function onKeydown(event: KeyboardEvent): void {
   // IME 组词态的按键(Enter 上屏、方向键选候选)不得触发面板行为
   if (event.isComposing || event.keyCode === 229) return;
@@ -92,6 +108,12 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (filtered.value.length === 0) {
+    return;
+  }
+  if (event.ctrlKey && event.key.toLowerCase() === "p") {
+    // 阻止 webview 打印对话框
+    event.preventDefault();
+    void togglePinAt(selectedIndex.value);
     return;
   }
   if (event.key === "ArrowDown") {
@@ -121,6 +143,10 @@ watch(selectedIndex, async () => {
 });
 
 watch(query, () => {
+  selectedIndex.value = 0;
+});
+
+watch(favOnly, () => {
   selectedIndex.value = 0;
 });
 
@@ -157,10 +183,30 @@ onUnmounted(() => {
         spellcheck="false"
         autocomplete="off"
       />
+      <button
+        class="fav-toggle"
+        :class="{ active: favOnly }"
+        :aria-pressed="favOnly"
+        :title="favOnly ? '显示全部条目' : '仅看收藏'"
+        :aria-label="favOnly ? '显示全部条目' : '仅看收藏'"
+        @click="favOnly = !favOnly"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"
+          />
+        </svg>
+      </button>
     </header>
     <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
     <p v-if="filtered.length === 0" class="empty" role="status">
-      {{ query ? "没有匹配的条目" : "暂无剪贴板历史,复制点内容试试" }}
+      {{
+        favOnly
+          ? "没有收藏的条目,点条目上的星标或按 Ctrl+P 收藏"
+          : query
+            ? "没有匹配的条目"
+            : "暂无剪贴板历史,复制点内容试试"
+      }}
     </p>
     <section v-else class="list" role="listbox" aria-label="剪贴板历史">
       <HistoryItem
@@ -170,6 +216,7 @@ onUnmounted(() => {
         :selected="index === selectedIndex"
         :copied="entry.id === copiedId"
         @select="selectAndCopy(index)"
+        @toggle-pin="togglePinAt(index)"
       />
     </section>
   </main>
@@ -215,10 +262,12 @@ body {
 
 .toolbar {
   margin-bottom: 8px;
+  display: flex;
+  gap: 6px;
 }
 
 .search {
-  width: 100%;
+  flex: 1;
   padding: 9px 12px;
   font-size: 14px;
   color: #d7dae0;
@@ -230,6 +279,46 @@ body {
 
 .search:focus {
   border-color: #3d6ea5;
+}
+
+.fav-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  border: 1px solid #333842;
+  border-radius: 8px;
+  background: #262a33;
+  color: #8b919c;
+  cursor: pointer;
+}
+
+.fav-toggle:hover {
+  color: #d7dae0;
+}
+
+.fav-toggle.active {
+  color: #e2b93b;
+  border-color: #6a5a24;
+  background: #2e2a1e;
+}
+
+.fav-toggle svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.fav-toggle path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.fav-toggle.active path {
+  fill: currentColor;
 }
 
 .error {

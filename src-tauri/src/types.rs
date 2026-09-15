@@ -19,6 +19,7 @@ pub struct ClipboardEntry {
     pub rtf: Option<String>,
     pub blob_path: Option<String>,
     pub files: Option<Vec<String>>,
+    pub pinned: bool,
     pub created_at: i64,
 }
 

@@ -17,6 +17,7 @@ export interface ClipboardEntry {
   rtf: string | null;
   blobPath: string | null;
   files: string[] | null;
+  pinned: boolean;
   createdAt: number;
 }
 
@@ -26,6 +27,10 @@ export function listHistory(limit = 500): Promise<ClipboardEntry[]> {
 
 export function copyEntry(id: number): Promise<void> {
   return invoke<void>("copy_entry", { id });
+}
+
+export function togglePin(id: number): Promise<ClipboardEntry> {
+  return invoke<ClipboardEntry>("toggle_pin", { id });
 }
 
 /** 订阅剪贴板历史变化,返回取消订阅函数 */

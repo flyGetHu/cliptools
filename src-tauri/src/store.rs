@@ -81,6 +81,7 @@ fn map_entry(row: &Row<'_>) -> rusqlite::Result<ClipboardEntry> {
         rtf: row.get("rtf")?,
         blob_path: row.get("blob_path")?,
         files,
+        pinned: row.get::<_, i64>("pinned")? != 0,
         created_at: row.get("created_at")?,
     })
 }
@@ -172,7 +173,7 @@ impl Store {
 
     pub fn list_recent(&self, limit: i64) -> Result<Vec<ClipboardEntry>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, kind, text, html, rtf, blob_path, files, created_at
+            "SELECT id, kind, text, html, rtf, blob_path, files, pinned, created_at
              FROM clipboard_entries
              ORDER BY created_at DESC, id DESC
              LIMIT ?1",
@@ -185,13 +186,25 @@ impl Store {
         let entry = self
             .conn
             .query_row(
-                "SELECT id, kind, text, html, rtf, blob_path, files, created_at
+                "SELECT id, kind, text, html, rtf, blob_path, files, pinned, created_at
                  FROM clipboard_entries WHERE id = ?1",
                 params![id],
                 map_entry,
             )
             .optional()?;
         Ok(entry)
+    }
+
+    /// 翻转条目的收藏标记,返回最新条目;条目不存在返回 None
+    pub fn toggle_pin(&self, id: i64) -> Result<Option<ClipboardEntry>, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE clipboard_entries SET pinned = 1 - pinned WHERE id = ?1",
+            params![id],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        self.get(id)
     }
 
     /// 淘汰超出保留数量的最旧未收藏条目,同时清理其 blob 文件
@@ -315,5 +328,45 @@ mod tests {
             _ => panic!("expected insert"),
         }
         assert!(store.get(9999).expect("get missing").is_none());
+    }
+
+    #[test]
+    fn toggle_pin_flips_and_returns_entry() {
+        let mut store = temp_store("pin");
+        let id = match store.record(text_entry("pin me")).expect("record") {
+            RecordOutcome::Inserted(entry) => entry.id,
+            _ => panic!("expected insert"),
+        };
+        let entry = store.toggle_pin(id).expect("toggle").expect("exists");
+        assert!(entry.pinned, "首次切换应收藏");
+        let entry = store.toggle_pin(id).expect("toggle").expect("exists");
+        assert!(!entry.pinned, "再次切换应取消收藏");
+        assert!(store.toggle_pin(9999).expect("toggle missing").is_none());
+    }
+
+    #[test]
+    fn enforce_limit_keeps_pinned_entries() {
+        let mut store = temp_store("pin-trim");
+        // 最旧的一条收藏,之后补 4 条未收藏
+        let pinned_id = match store.record(text_entry("keep me")).expect("record") {
+            RecordOutcome::Inserted(entry) => entry.id,
+            _ => panic!("expected insert"),
+        };
+        store.toggle_pin(pinned_id).expect("pin").expect("exists");
+        for i in 1..5 {
+            store
+                .record(text_entry(&format!("e{i}")))
+                .expect("record text");
+            sleep(Duration::from_millis(2));
+        }
+        store.enforce_limit(3).expect("enforce");
+
+        let list = store.list_recent(10).expect("list");
+        // 4 条未收藏保留最新 3 条,加 1 条收藏不被淘汰
+        assert_eq!(list.len(), 4);
+        assert!(
+            list.iter().any(|entry| entry.id == pinned_id),
+            "收藏条目不应被上限淘汰"
+        );
     }
 }

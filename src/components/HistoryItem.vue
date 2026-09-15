@@ -9,7 +9,7 @@ const props = defineProps<{
   copied: boolean;
 }>();
 
-defineEmits<{ select: [] }>();
+defineEmits<{ select: []; togglePin: [] }>();
 
 const kindLabel = computed(() => {
   switch (props.entry.kind) {
@@ -67,6 +67,20 @@ function relativeTime(ms: number): string {
       <p v-else class="preview">{{ preview }}</p>
     </div>
     <div class="meta">
+      <button
+        class="pin-btn"
+        :class="{ pinned: entry.pinned }"
+        :aria-pressed="entry.pinned"
+        :title="entry.pinned ? '取消收藏' : '收藏'"
+        :aria-label="entry.pinned ? '取消收藏' : '收藏'"
+        @click.stop="$emit('togglePin')"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"
+          />
+        </svg>
+      </button>
       <span class="kind-tag">{{ kindLabel }}</span>
       <span v-if="entry.kind === KIND.FILES && entry.files" class="count"
         >{{ entry.files.length }} 项</span
@@ -139,6 +153,45 @@ function relativeTime(ms: number): string {
   border-radius: 4px;
   background: #333842;
   color: #9fb3c8;
+}
+
+.pin-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: #8b919c;
+  cursor: pointer;
+}
+
+.pin-btn:hover {
+  color: #d7dae0;
+}
+
+.pin-btn.pinned {
+  color: #e2b93b;
+}
+
+.pin-btn.pinned:hover {
+  color: #e2b93b;
+}
+
+.pin-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.pin-btn path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.pin-btn.pinned path {
+  fill: currentColor;
 }
 
 .copied-flag {

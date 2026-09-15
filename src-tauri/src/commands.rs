@@ -24,6 +24,18 @@ pub fn list_history(
 }
 
 #[tauri::command]
+pub fn toggle_pin(state: State<'_, AppState>, id: i64) -> Result<ClipboardEntry, String> {
+    if id <= 0 {
+        return Err(format!("非法的条目 id: {id}"));
+    }
+    let store = lock_store(&state)?;
+    store
+        .toggle_pin(id)
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| format!("条目不存在: {id}"))
+}
+
+#[tauri::command]
 pub fn copy_entry(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     if id <= 0 {
         return Err(format!("非法的条目 id: {id}"));
