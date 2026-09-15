@@ -95,6 +95,14 @@ pub async fn open_plugin(
     container::open(&app, plugin, json!({ "query": query }))
 }
 
+/// 隐藏全部插件 webview(宿主切到设置等自有视图时用;恢复走 open_plugin)。
+/// async:webview 操作必须离开主线程,同 open_plugin
+#[tauri::command]
+pub async fn hide_plugins(app: AppHandle) -> Result<(), String> {
+    container::hide_all(&app);
+    Ok(())
+}
+
 /// 宿主输入框的导航/动作键转发给插件页面(发给全部插件,隐藏页面无副作用)
 #[tauri::command]
 pub async fn send_plugin_key(app: AppHandle, key: String, ctrl: bool) -> Result<(), String> {

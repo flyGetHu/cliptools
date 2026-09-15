@@ -78,6 +78,7 @@ pub fn run() {
             plugin::api::plugin_api,
             plugin::api::list_plugins,
             plugin::api::open_plugin,
+            plugin::api::hide_plugins,
             plugin::api::send_plugin_key
         ])
         .run(tauri::generate_context!())

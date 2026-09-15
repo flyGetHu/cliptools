@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { listPlugins, openPlugin, sendPluginKey, type PluginInfo } from "./api/plugins";
+import { listPlugins, openPlugin, sendPluginKey, hidePlugins, type PluginInfo } from "./api/plugins";
 import SettingsPane from "./components/SettingsPane.vue";
 
 /**
@@ -91,11 +91,21 @@ async function hidePanel(): Promise<void> {
 
 async function enterSettings(): Promise<void> {
   view.value = "settings";
+  // 插件 webview 是原生层,盖住宿主 DOM,必须显式隐藏设置页才可见
+  try {
+    await hidePlugins();
+  } catch (err) {
+    runtimeError.value = `隐藏插件失败:${describeError(err)}`;
+  }
+  await nextTick(); // SettingsPane 挂载后 ref 才非空,切视图后立即取会静默跳过 load
   await settingsPane.value?.load();
 }
 
 async function exitSettings(): Promise<void> {
   view.value = "host";
+  // 重置去重哨兵,保证 routeQuery 一定重新 open 插件,恢复被隐藏的插件 webview
+  lastRoute = "";
+  void routeQuery("");
   void nextTick(() => searchInput.value?.focus());
 }
 
