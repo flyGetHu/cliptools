@@ -90,20 +90,40 @@ fn rollback(app: &AppHandle, original: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn copy_entry(state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    let entry = load_entry(&state, id)?;
+    write_entry_to_clipboard(&entry)
+}
+
+/// 双击/Enter 粘贴回原应用:写剪贴板 → 隐藏面板 → 等焦点回原应用 → 模拟 Ctrl+V。
+/// async:内含窗口操作与焦点等待,须离开主线程(paste_back 模块)。
+#[tauri::command]
+pub async fn paste_entry(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<(), String> {
+    let entry = load_entry(&state, id)?;
+    write_entry_to_clipboard(&entry)?;
+    crate::paste_back::paste_to_previous_app(&app)
+}
+
+fn load_entry(state: &State<'_, AppState>, id: i64) -> Result<ClipboardEntry, String> {
     if id <= 0 {
         return Err(format!("非法的条目 id: {id}"));
     }
-    let entry = {
-        let store = lock_store(&state)?;
-        store
-            .get(id)
-            .map_err(|err| err.to_string())?
-            .ok_or_else(|| format!("条目不存在: {id}"))?
-    };
+    let store = lock_store(state)?;
+    store
+        .get(id)
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| format!("条目不存在: {id}"))
+}
+
+/// 按条目类型把内容写回系统剪贴板(文件列表/图片/富文本/纯文本)
+fn write_entry_to_clipboard(entry: &ClipboardEntry) -> Result<(), String> {
     let ctx = ClipboardContext::new().map_err(|err| format!("打开剪贴板失败: {err}"))?;
     match entry.kind {
         kind::FILES => {
-            let files = entry.files.unwrap_or_default();
+            let files = entry.files.clone().unwrap_or_default();
             if files.is_empty() {
                 return Err("文件条目内容为空".into());
             }
@@ -120,26 +140,26 @@ pub fn copy_entry(state: State<'_, AppState>, id: i64) -> Result<(), String> {
                 .map_err(|err| format!("写回图片失败: {err}"))
         }
         kind::RICH_TEXT => {
-            let Some(html) = entry.html else {
-                let text = entry.text.ok_or("富文本条目无文本内容")?;
+            let Some(html) = entry.html.as_deref() else {
+                let text = entry.text.as_deref().ok_or("富文本条目无文本内容")?;
                 return ctx
-                    .set_text(text)
+                    .set_text(text.to_string())
                     .map_err(|err| format!("写回纯文本失败: {err}"));
             };
-            ctx.set_html(html)
+            ctx.set_html(html.to_string())
                 .map_err(|err| format!("写回 HTML 失败: {err}"))?;
             // set_html 只写 CF_HTML 单格式,补一份纯文本,
             // 供记事本等只认文本的目标应用粘贴
-            if let Some(text) = entry.text.filter(|text| !text.is_empty()) {
-                if let Err(err) = append_text_format(&text) {
+            if let Some(text) = entry.text.as_deref().filter(|text| !text.is_empty()) {
+                if let Err(err) = append_text_format(text) {
                     log::warn!("补写纯文本格式失败(HTML 已写入): {err}");
                 }
             }
             Ok(())
         }
         kind::TEXT => {
-            let text = entry.text.ok_or("文本条目无内容")?;
-            ctx.set_text(text)
+            let text = entry.text.as_deref().ok_or("文本条目无内容")?;
+            ctx.set_text(text.to_string())
                 .map_err(|err| format!("写回文本失败: {err}"))
         }
         unknown => Err(format!("未知条目类型: {unknown}")),

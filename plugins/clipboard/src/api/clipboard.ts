@@ -29,6 +29,11 @@ export function copyEntry(id: number): Promise<void> {
   return invoke<void>("copy_entry", { id });
 }
 
+/** 粘贴回原应用:写剪贴板 → 隐藏面板 → 等焦点 → 模拟 Ctrl+V(壳完成全部时序) */
+export function pasteEntry(id: number): Promise<void> {
+  return invoke<void>("paste_entry", { id });
+}
+
 export function togglePin(id: number): Promise<ClipboardEntry> {
   return invoke<ClipboardEntry>("toggle_pin", { id });
 }

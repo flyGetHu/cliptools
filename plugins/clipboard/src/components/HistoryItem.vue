@@ -9,7 +9,7 @@ const props = defineProps<{
   copied: boolean;
 }>();
 
-defineEmits<{ select: []; togglePin: [] }>();
+defineEmits<{ select: []; paste: []; togglePin: [] }>();
 
 const kindLabel = computed(() => {
   switch (props.entry.kind) {
@@ -60,7 +60,9 @@ function relativeTime(ms: number): string {
     :class="{ selected: selected, copied: copied }"
     role="option"
     :aria-selected="selected"
+    title="单击复制 · 双击粘贴到原应用"
     @click="$emit('select')"
+    @dblclick="$emit('paste')"
   >
     <div class="row-main">
       <img

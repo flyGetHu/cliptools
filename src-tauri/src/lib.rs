@@ -1,6 +1,7 @@
 mod commands;
 mod hotkey;
 mod panel;
+mod paste_back;
 mod plugin;
 mod settings;
 mod store;
@@ -68,6 +69,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_history,
             commands::copy_entry,
+            commands::paste_entry,
             commands::toggle_pin,
             commands::get_hotkey,
             commands::begin_hotkey_record,

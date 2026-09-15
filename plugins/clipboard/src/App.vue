@@ -5,13 +5,15 @@ import {
   copyEntry,
   listHistory,
   onHistoryChanged,
+  pasteEntry,
   togglePin,
   type ClipboardEntry,
 } from "./api/clipboard";
-import { hidePanel as shellHidePanel, onPluginEnter, onPluginKey } from "./api/shell";
+import { onPluginEnter, onPluginKey } from "./api/shell";
 
 /**
- * 第一方剪贴板插件:列表/搜索过滤/收藏/复制回贴。
+ * 第一方剪贴板插件:列表/搜索过滤/收藏/复制/粘贴回原应用。
+ * 交互:单击 = 复制(面板保留);双击、↑↓+Enter = 粘贴回原应用(壳完成时序)。
  * 搜索框在壳宿主(超级输入框),本页通过 plugin://enter 事件接收 query,
  * 键盘导航通过 plugin://key 事件接收宿主转发。
  */
@@ -23,14 +25,6 @@ const selectedIndex = ref(0);
 const copiedId = ref<number | null>(null);
 const loadError = ref("");
 const announce = ref("");
-
-async function hidePanel(): Promise<void> {
-  try {
-    await shellHidePanel();
-  } catch (err) {
-    loadError.value = `隐藏面板失败:${describeError(err)}`;
-  }
-}
 
 function describeError(err: unknown): string {
   if (typeof err === "string") return err;
@@ -76,6 +70,7 @@ async function refresh(): Promise<void> {
   }
 }
 
+/** 单击:仅复制并留在面板(双击/Enter 才粘贴,给连击留出窗口) */
 async function copySelected(): Promise<void> {
   const entry = filtered.value[selectedIndex.value];
   if (!entry) return;
@@ -83,22 +78,36 @@ async function copySelected(): Promise<void> {
     await copyEntry(entry.id);
     copiedId.value = entry.id;
     announce.value = "已复制到剪贴板";
-    // 留出反馈可见的时间,再按品类惯例收起面板;计时器由卸载清理兜底
     copiedTimer = setTimeout(() => {
       copiedId.value = null;
     }, 1200);
-    hideTimer = setTimeout(() => {
-      void hidePanel();
-    }, 400);
   } catch (err) {
     loadError.value = `复制失败:${describeError(err)}`;
     announce.value = "复制失败";
   }
 }
 
+/** 双击 / Enter:粘贴回原应用(写剪贴板 → 隐藏面板 → 等焦点 → Ctrl+V,壳完成) */
+async function pasteSelected(): Promise<void> {
+  const entry = filtered.value[selectedIndex.value];
+  if (!entry) return;
+  try {
+    await pasteEntry(entry.id);
+    announce.value = "已粘贴到原应用";
+  } catch (err) {
+    loadError.value = `粘贴失败:${describeError(err)}`;
+    announce.value = "粘贴失败";
+  }
+}
+
 function selectAndCopy(index: number): void {
   selectedIndex.value = index;
   void copySelected();
+}
+
+function selectAndPaste(index: number): void {
+  selectedIndex.value = index;
+  void pasteSelected();
 }
 
 async function togglePinAt(index: number): Promise<void> {
@@ -114,14 +123,14 @@ async function togglePinAt(index: number): Promise<void> {
   }
 }
 
-/** 宿主转发的按键:↑↓ 导航、Enter 复制、Ctrl+P 收藏 */
+/** 宿主转发的按键:↑↓ 导航、Enter 粘贴、Ctrl+P 收藏 */
 function onHostKey(payload: { key: string; ctrl: boolean }): void {
   if (payload.key === "ArrowDown") {
     selectedIndex.value = Math.min(selectedIndex.value + 1, filtered.value.length - 1);
   } else if (payload.key === "ArrowUp") {
     selectedIndex.value = Math.max(selectedIndex.value - 1, 0);
   } else if (payload.key === "Enter") {
-    void copySelected();
+    void pasteSelected();
   } else if (payload.ctrl && payload.key.toLowerCase() === "p") {
     void togglePinAt(selectedIndex.value);
   } else if (payload.key === "Home") {
@@ -152,7 +161,6 @@ watch(favOnly, () => {
 
 let unlisteners: Array<() => void> = [];
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(async () => {
   await refresh();
@@ -177,7 +185,6 @@ onUnmounted(() => {
   unlisteners.forEach((unlisten) => unlisten());
   unlisteners = [];
   clearTimeout(copiedTimer);
-  clearTimeout(hideTimer);
 });
 </script>
 
@@ -226,6 +233,7 @@ onUnmounted(() => {
         :selected="index === selectedIndex"
         :copied="entry.id === copiedId"
         @select="selectAndCopy(index)"
+        @paste="selectAndPaste(index)"
         @toggle-pin="togglePinAt(index)"
       />
     </section>
