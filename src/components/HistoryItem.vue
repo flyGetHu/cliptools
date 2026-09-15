@@ -63,7 +63,14 @@ function relativeTime(ms: number): string {
     @click="$emit('select')"
   >
     <div class="row-main">
-      <img v-if="imageSrc" :src="imageSrc" class="thumb" alt="剪贴板图片" />
+      <img
+        v-if="imageSrc"
+        :src="imageSrc"
+        class="thumb"
+        loading="lazy"
+        decoding="async"
+        alt="剪贴板图片"
+      />
       <p v-else class="preview">{{ preview }}</p>
     </div>
     <div class="meta">

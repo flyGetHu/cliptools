@@ -47,6 +47,22 @@ const filtered = computed(() => {
   });
 });
 
+/** 初始渲染窗口与扩容批量;视口约 10 条,60 条含 5 屏以上缓冲 */
+const RENDER_WINDOW = 60;
+const RENDER_BATCH = 60;
+/** 实际挂载的条目数:一次性挂载全部 500 条的 DOM 是内存大头,按需扩容 */
+const visibleCount = ref(RENDER_WINDOW);
+const rendered = computed(() => filtered.value.slice(0, visibleCount.value));
+
+/** 滚动接近底部时批量扩展渲染窗口 */
+function onListScroll(event: Event): void {
+  const el = event.target as HTMLElement;
+  if (el.scrollTop + el.clientHeight < el.scrollHeight - 400) return;
+  if (visibleCount.value < filtered.value.length) {
+    visibleCount.value += RENDER_BATCH;
+  }
+}
+
 function describeError(err: unknown): string {
   if (typeof err === "string") return err;
   if (err instanceof Error) return err.message;
@@ -282,7 +298,11 @@ async function onWindowFocus(): Promise<void> {
   void nextTick(() => searchInput.value?.focus());
 }
 
-watch(selectedIndex, async () => {
+watch(selectedIndex, async (index) => {
+  // 键盘导航越过当前窗口时先扩容,保证目标条目已挂载再滚动
+  if (index >= visibleCount.value) {
+    visibleCount.value = index + RENDER_BATCH;
+  }
   await nextTick();
   document
     .querySelector(".item.selected")
@@ -291,10 +311,12 @@ watch(selectedIndex, async () => {
 
 watch(query, () => {
   selectedIndex.value = 0;
+  visibleCount.value = RENDER_WINDOW;
 });
 
 watch(favOnly, () => {
   selectedIndex.value = 0;
+  visibleCount.value = RENDER_WINDOW;
 });
 
 onMounted(async () => {
@@ -366,9 +388,15 @@ onUnmounted(() => {
               : "暂无剪贴板历史,复制点内容试试"
         }}
       </p>
-      <section v-else class="list" role="listbox" aria-label="剪贴板历史">
+      <section
+        v-else
+        class="list"
+        role="listbox"
+        aria-label="剪贴板历史"
+        @scroll.passive="onListScroll"
+      >
         <HistoryItem
-          v-for="(entry, index) in filtered"
+          v-for="(entry, index) in rendered"
           :key="entry.id"
           :entry="entry"
           :selected="index === selectedIndex"
