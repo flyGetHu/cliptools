@@ -146,16 +146,7 @@ fn write_entry_to_clipboard(entry: &ClipboardEntry) -> Result<(), String> {
                     .set_text(text.to_string())
                     .map_err(|err| format!("写回纯文本失败: {err}"));
             };
-            ctx.set_html(html.to_string())
-                .map_err(|err| format!("写回 HTML 失败: {err}"))?;
-            // set_html 只写 CF_HTML 单格式,补一份纯文本,
-            // 供记事本等只认文本的目标应用粘贴
-            if let Some(text) = entry.text.as_deref().filter(|text| !text.is_empty()) {
-                if let Err(err) = append_text_format(text) {
-                    log::warn!("补写纯文本格式失败(HTML 已写入): {err}");
-                }
-            }
-            Ok(())
+            write_html_and_text(html, entry.text.as_deref())
         }
         kind::TEXT => {
             let text = entry.text.as_deref().ok_or("文本条目无内容")?;
@@ -172,18 +163,31 @@ fn lock_store<'a>(
     state.store.lock().map_err(|_| "存储锁已中毒".to_string())
 }
 
-/// 在不清空剪贴板的前提下追加 CF_UNICODETEXT,与 set_html 写入的 CF_HTML 共存。
-/// clipboard-rs 的 set_* 每次都会清空重写,无法组合多格式,故直接用其底层 crate。
+/// 一次剪贴板会话同时写 CF_UNICODETEXT 与 CF_HTML(HTML 由 clipboard-win
+/// 包装为带 Version/Fragment 偏移头的完整 CF_HTML)。
+/// 顺序必须纯文本在前:set(Unicode) 首写自带 EmptyClipboard 清掉旧内容,
+/// set_html 为 NoClear 可与之共存;反过来 HTML 会先被清掉。
+/// 也绝不能分两次会话(clipboard-rs 的 set_* 每次都清空重写同理):
+/// 两次会话触发两次剪贴板变更,watcher 会把一次复制记成 text/html 两条。
 #[cfg(target_os = "windows")]
-fn append_text_format(text: &str) -> Result<(), String> {
+fn write_html_and_text(html: &str, text: Option<&str>) -> Result<(), String> {
     let _clip = clipboard_win::Clipboard::new_attempts(10)
         .map_err(|code| format!("打开剪贴板失败: {code}"))?;
-    clipboard_win::set(clipboard_win::formats::Unicode, text)
-        .map_err(|code| format!("写入失败: {code}"))
+    if let Some(text) = text.filter(|text| !text.is_empty()) {
+        clipboard_win::set(clipboard_win::formats::Unicode, text)
+            .map_err(|code| format!("写回纯文本失败: {code}"))?;
+    } else {
+        clipboard_win::empty().map_err(|code| format!("清空剪贴板失败: {code}"))?;
+    }
+    let html_format = clipboard_win::formats::Html::new()
+        .ok_or_else(|| "注册 HTML 剪贴板格式失败".to_string())?;
+    clipboard_win::set(html_format, html).map_err(|code| format!("写回 HTML 失败: {code}"))
 }
 
 /// macOS 侧多格式写回待原生适配需要时再做,当前维持只写 HTML 的现状
 #[cfg(not(target_os = "windows"))]
-fn append_text_format(_text: &str) -> Result<(), String> {
-    Ok(())
+fn write_html_and_text(html: &str, _text: Option<&str>) -> Result<(), String> {
+    let ctx = ClipboardContext::new().map_err(|err| format!("打开剪贴板失败: {err}"))?;
+    ctx.set_html(html.to_string())
+        .map_err(|err| format!("写回 HTML 失败: {err}"))
 }
