@@ -1,10 +1,13 @@
 mod commands;
 mod hotkey;
 mod panel;
+mod settings;
 mod store;
 mod tray;
 mod types;
 mod watcher;
+
+use std::sync::Arc;
 
 use tauri::Manager;
 
@@ -35,19 +38,31 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let opened =
                 store::Store::open(&data_dir).map_err(|err| format!("初始化存储失败: {err}"))?;
-            let store = std::sync::Arc::new(std::sync::Mutex::new(opened));
+            let store = Arc::new(std::sync::Mutex::new(opened));
+            let settings_store = Arc::new(settings::SettingsStore::open(&data_dir));
+            let hotkey = settings_store.get()?.hotkey;
             app.manage(commands::AppState {
                 store: store.clone(),
+                settings: settings_store,
             });
             watcher::spawn(app.handle().clone(), store);
             tray::create(app.handle())?;
-            hotkey::register(app.handle());
+            match hotkey::register(app.handle(), &hotkey) {
+                Ok(()) => log::info!("全局快捷键 {hotkey} 注册成功"),
+                Err(err) => {
+                    log::error!("全局快捷键 {hotkey} 注册失败(可能被其他应用占用): {err}")
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_history,
             commands::copy_entry,
-            commands::toggle_pin
+            commands::toggle_pin,
+            commands::get_hotkey,
+            commands::begin_hotkey_record,
+            commands::commit_hotkey_record,
+            commands::cancel_hotkey_record
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

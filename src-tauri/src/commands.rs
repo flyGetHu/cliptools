@@ -2,13 +2,15 @@ use std::sync::{Arc, Mutex};
 
 use clipboard_rs::common::RustImage;
 use clipboard_rs::{Clipboard, ClipboardContext, RustImageData};
-use tauri::State;
+use tauri::{AppHandle, State};
 
+use crate::settings::SettingsStore;
 use crate::store::{Store, HISTORY_LIMIT};
 use crate::types::{kind, ClipboardEntry};
 
 pub struct AppState {
     pub store: Arc<Mutex<Store>>,
+    pub settings: Arc<SettingsStore>,
 }
 
 const MAX_LIST_LIMIT: i64 = 1000;
@@ -33,6 +35,57 @@ pub fn toggle_pin(state: State<'_, AppState>, id: i64) -> Result<ClipboardEntry,
         .toggle_pin(id)
         .map_err(|err| err.to_string())?
         .ok_or_else(|| format!("条目不存在: {id}"))
+}
+
+#[tauri::command]
+pub fn get_hotkey(state: State<'_, AppState>) -> Result<String, String> {
+    state.settings.get().map(|settings| settings.hotkey)
+}
+
+/// 进入快捷键录制:临时注销当前快捷键,避免录制时按原键把面板藏掉
+#[tauri::command]
+pub fn begin_hotkey_record(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let current = state.settings.get()?.hotkey;
+    crate::hotkey::unregister(&app, &current)
+}
+
+/// 提交新快捷键:注册失败自动回滚原键并返回错误;成功后持久化。
+/// 持久化失败同样回滚注册,保证内存/磁盘/系统注册三者一致。
+#[tauri::command]
+pub fn commit_hotkey_record(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    shortcut: String,
+) -> Result<String, String> {
+    crate::hotkey::validate(&shortcut)?;
+    let current = state.settings.get()?.hotkey;
+    crate::hotkey::register(&app, &shortcut).map_err(|err| {
+        let _ = rollback(&app, &current);
+        format!("快捷键 {shortcut} 注册失败,可能被其他应用占用:{err}")
+    })?;
+    if let Err(err) = state.settings.set_hotkey(shortcut.clone()) {
+        let _ = rollback(&app, &current);
+        return Err(err);
+    }
+    log::info!("全局快捷键已更新为 {shortcut}");
+    Ok(shortcut)
+}
+
+/// 取消录制:恢复注册原快捷键
+#[tauri::command]
+pub fn cancel_hotkey_record(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let current = state.settings.get()?.hotkey;
+    crate::hotkey::register(&app, &current)
+}
+
+fn rollback(app: &AppHandle, original: &str) -> Result<(), String> {
+    match crate::hotkey::register(app, original) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            log::error!("回滚原快捷键 {original} 注册失败: {err}");
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
