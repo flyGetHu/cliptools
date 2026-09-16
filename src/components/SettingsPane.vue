@@ -1,292 +1,184 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import {
-  beginHotkeyRecord,
-  cancelHotkeyRecord,
-  commitHotkeyRecord,
-  getHotkey,
-} from "../api/settings";
+import { nextTick, onMounted, onUnmounted, ref } from "vue";
+import { beginHotkeyRecord, cancelHotkeyRecord, commitHotkeyRecord, getHotkeys, onRecordedHotkey, type HotkeyInfo } from "../api/settings";
 
-/** 设置视图:快捷键录制;Esc 返回。录制逻辑与一期一致 */
 const emit = defineEmits<{ exit: [] }>();
-
-const hotkey = ref("");
-const recording = ref(false);
-const hotkeyError = ref("");
-/** 录制中已按下的修饰键提示,如 "Ctrl + Alt + …" */
-const recordingHint = ref("");
+const hotkeys = ref<HotkeyInfo[]>([]);
+const recordingId = ref("");
+const hint = ref("");
+const error = ref("");
+const busy = ref(false);
+const loading = ref(true);
+const saved = ref("");
+const backButton = ref<HTMLButtonElement | null>(null);
+const isMac = navigator.platform.toLowerCase().includes("mac");
 
 function describeError(err: unknown): string {
-  if (typeof err === "string") return err;
-  if (err instanceof Error) return err.message;
-  return String(err);
+  const message = err instanceof Error ? err.message : String(err);
+  return message.includes("HotKey already registered")
+    ? "这个快捷键已被其他应用占用，请点击组合键重新设置。"
+    : message;
 }
-
-/** "alt+space" → "Alt + Space" */
 function formatHotkey(shortcut: string): string {
-  const labels: Record<string, string> = {
-    ctrl: "Ctrl",
-    alt: "Alt",
-    shift: "Shift",
-    super: "Win",
-    space: "Space",
-  };
-  return shortcut
-    .split("+")
-    .map((part) => labels[part] ?? part.toUpperCase())
-    .join(" + ");
+  const names: Record<string, string> = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", super: isMac ? "Cmd" : "Win", space: "Space" };
+  return shortcut.split("+").map(p => names[p.toLowerCase()] ?? p.toUpperCase()).join(" + ");
 }
-
-/** 物理按键 code → 快捷键 token;不支持的键返回 null */
-function codeToShortcutKey(code: string): string | null {
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
-  if (/^Digit\d$/.test(code)) return code.slice(5);
-  if (code === "Space") return "space";
-  if (/^F([1-9]|1[0-2])$/.test(code)) return code.toLowerCase();
-  return null;
-}
-
-async function startRecord(): Promise<void> {
-  if (recording.value) return;
-  try {
-    await beginHotkeyRecord();
-    recording.value = true;
-    hotkeyError.value = "";
-    recordingHint.value = "";
-  } catch (err) {
-    hotkeyError.value = `进入录制失败:${describeError(err)}`;
-  }
-}
-
-/** cancel=true 走后端恢复原键;false 表示已提交成功,仅退出录制态 */
-async function stopRecording(cancel: boolean): Promise<void> {
-  recording.value = false;
-  recordingHint.value = "";
-  if (cancel) {
-    try {
-      await cancelHotkeyRecord();
-    } catch (err) {
-      hotkeyError.value = `恢复原快捷键失败:${describeError(err)}`;
-    }
-  }
-}
-
-/** 对外:进入设置时预加载当前快捷键;返回宿主前收尾录制态 */
 async function load(): Promise<void> {
-  recording.value = false;
-  hotkeyError.value = "";
+  loading.value = true;
+  try { hotkeys.value = await getHotkeys(); }
+  catch (err) { error.value = describeError(err); }
+  finally { loading.value = false; }
+}
+async function startRecord(id: string): Promise<void> {
+  if (busy.value || recordingId.value) return;
+  busy.value = true;
   try {
-    hotkey.value = await getHotkey();
-  } catch (err) {
-    hotkeyError.value = `读取快捷键失败:${describeError(err)}`;
+    await beginHotkeyRecord(id);
+    recordingId.value = id;
+    error.value = "";
+    hint.value = "";
+    saved.value = "";
+  } catch (err) { error.value = describeError(err); }
+  finally { busy.value = false; }
+}
+async function cancel(): Promise<void> {
+  const wasRecording = recordingId.value;
+  recordingId.value = "";
+  hint.value = "";
+  if (wasRecording) {
+    try { await cancelHotkeyRecord(); await load(); }
+    catch (err) { error.value = describeError(err); }
   }
 }
-
 async function requestExit(): Promise<void> {
-  if (recording.value) {
-    await stopRecording(true);
-  }
+  if (busy.value) return;
+  await cancel();
   emit("exit");
 }
-
-/** 录制态拦截一切按键;非录制态仅响应 Esc 返回 */
 async function onKeydown(event: KeyboardEvent): Promise<void> {
-  if (!recording.value) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      await requestExit();
-    }
+  if (!recordingId.value) {
+    if (event.key === "Escape") { event.preventDefault(); await requestExit(); }
     return;
   }
   event.preventDefault();
   event.stopPropagation();
-  if (event.key === "Escape") {
-    await stopRecording(true);
-    return;
-  }
-  const modifiers = [
-    event.ctrlKey ? "Ctrl" : "",
-    event.altKey ? "Alt" : "",
-    event.shiftKey ? "Shift" : "",
-    event.metaKey ? "Win" : "",
-  ].filter(Boolean);
+  if (busy.value || event.repeat) return;
+  if (event.key === "Escape") { await cancel(); return; }
+  if (event.isComposing || event.keyCode === 229) return;
+  const parts = [event.ctrlKey ? "ctrl" : "", event.altKey ? "alt" : "", event.shiftKey ? "shift" : "", event.metaKey ? "super" : ""].filter(Boolean);
   if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) {
-    recordingHint.value = modifiers.length > 0 ? `${modifiers.join(" + ")} + …` : "";
+    hint.value = parts.length ? formatHotkey(parts.join("+")) + " + …" : "";
     return;
   }
-  const key = codeToShortcutKey(event.code);
-  if (!key) {
-    hotkeyError.value = `不支持的按键 ${event.key},仅支持字母 / 数字 / 空格 / F1-F12`;
+  const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase()
+    : /^Digit\d$/.test(event.code) ? event.code.slice(5)
+    : event.code === "Space" ? "space" : /^F([1-9]|1[0-2])$/.test(event.code) ? event.code.toLowerCase()
+    : /^[a-z0-9]$/i.test(event.key) ? event.key.toLowerCase() : event.key === " " ? "space" : "";
+  if (!key || (!event.ctrlKey && !event.altKey && !event.metaKey)) {
+    error.value = "请使用 Ctrl、Alt 或系统键，搭配字母、数字、空格或 F1–F12。";
     return;
   }
-  if (!event.ctrlKey && !event.altKey && !event.metaKey) {
-    hotkeyError.value = "快捷键需包含 Ctrl、Alt 或 Win 修饰键";
-    return;
-  }
-  const shortcut = [
-    event.ctrlKey ? "ctrl" : "",
-    event.altKey ? "alt" : "",
-    event.shiftKey ? "shift" : "",
-    event.metaKey ? "super" : "",
-    key,
-  ]
-    .filter(Boolean)
-    .join("+");
-  await applyShortcut(shortcut);
+  await applyShortcut(recordingId.value, [...parts, key].join("+"));
 }
-
-async function applyShortcut(shortcut: string): Promise<void> {
+async function applyShortcut(pluginId: string, shortcut: string): Promise<void> {
+  if (busy.value || recordingId.value !== pluginId) return;
+  busy.value = true;
   try {
-    const applied = await commitHotkeyRecord(shortcut);
-    hotkey.value = applied;
-    await stopRecording(false);
-    hotkeyError.value = "";
-  } catch (err) {
-    // 后端已回滚原键;退出录制态,错误就地展示
-    await stopRecording(false);
-    hotkeyError.value = describeError(err);
+    await commitHotkeyRecord(pluginId, shortcut);
+    error.value = "";
+    saved.value = "快捷键已更新";
+  } catch (err) { error.value = describeError(err); }
+  finally {
+    recordingId.value = "";
+    hint.value = "";
+    busy.value = false;
+    await load();
   }
 }
-
-defineExpose({ load, onKeydown });
+function onBlur(): void { if (!busy.value) void cancel(); }
+let offRecorded: (() => void) | undefined;
+let disposed = false;
+onMounted(async () => {
+  window.addEventListener("blur", onBlur);
+  await nextTick();
+  backButton.value?.focus();
+  await load();
+  try {
+    const off = await onRecordedHotkey(value => { void applyShortcut(value.pluginId, value.shortcut); });
+    if (disposed) off(); else offRecorded = off;
+  } catch (err) { error.value = describeError(err); }
+});
+onUnmounted(() => {
+  disposed = true;
+  offRecorded?.();
+  window.removeEventListener("blur", onBlur);
+  void cancelHotkeyRecord();
+});
+defineExpose({ onKeydown });
 </script>
 
 <template>
-  <section class="settings" aria-label="设置">
-    <header class="settings-header">
-      <button class="back-btn" title="返回" aria-label="返回" @click="requestExit">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M15 18l-6-6 6-6" />
-        </svg>
+  <section class="settings" aria-label="功能快捷键设置">
+    <header>
+      <button ref="backButton" class="back" aria-label="返回功能" title="返回功能 · Esc" :disabled="busy" @click="requestExit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
       </button>
-      <h2>设置</h2>
+      <h1>功能快捷键</h1>
+      <kbd class="exit-hint">Esc 返回</kbd>
     </header>
-    <div class="settings-row">
-      <div class="settings-label">
-        <span class="settings-name">唤起快捷键</span>
-        <span class="settings-desc">全局唤起 / 隐藏面板</span>
+    <div class="settings-body" :aria-busy="loading">
+    <p class="intro">每个功能都可以直接唤起。再次按下当前功能的快捷键，隐藏面板。</p>
+    <div class="column-labels" aria-hidden="true"><span>内置功能</span><span>全局快捷键</span></div>
+    <p v-if="loading && !hotkeys.length" class="loading" role="status">正在读取快捷键…</p>
+    <div v-for="item in hotkeys" :key="item.pluginId" class="setting">
+      <div class="row">
+        <span class="feature-name">{{ item.name }}</span>
+        <button class="hotkey" :class="{ recording: recordingId === item.pluginId }"
+          :disabled="busy || (!!recordingId && recordingId !== item.pluginId)"
+          :aria-label="'修改' + item.name + '快捷键'" :aria-pressed="recordingId === item.pluginId" @click="startRecord(item.pluginId)">
+          <span v-if="recordingId === item.pluginId" role="status">{{ hint || "按下新快捷键…" }}</span>
+          <template v-else v-for="(key, index) in formatHotkey(item.shortcut).split(' + ')" :key="index"><span v-if="index" class="key-plus" aria-hidden="true">+</span><kbd>{{ key }}</kbd></template>
+        </button>
       </div>
-      <button class="hotkey-btn" :class="{ recording }" @click="startRecord">
-        {{ recording ? recordingHint || "按下新快捷键…" : formatHotkey(hotkey) }}
-      </button>
+      <p v-if="item.error" class="error" role="alert">{{ describeError(item.error) }}</p>
     </div>
-    <p v-if="hotkeyError" class="error" role="alert">{{ hotkeyError }}</p>
-    <p class="settings-tip">
-      {{
-        recording
-          ? "松开按键立即生效,Esc 取消;冲突时保留原快捷键"
-          : "支持 Ctrl / Alt / Win 与字母、数字、空格、F1-F12 组合"
-      }}
-    </p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <button v-if="!loading && !hotkeys.length && error" class="cancel" @click="error = ''; load()">重新读取</button>
+    <div v-if="recordingId" class="recording-help" role="status">
+      <span>Esc 取消；离开窗口会恢复原快捷键。</span>
+      <button class="cancel" :disabled="busy" @click="cancel">取消录制</button>
+    </div>
+    <p v-else class="tip">点击组合键开始录制。键位冲突时保留原设置；也可从功能列表或托盘打开。</p>
+    <p v-if="saved" class="saved-message" role="status">{{ saved }}</p>
+    <p class="builtin-note">所有功能均为应用内置，随应用一起更新。</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.settings {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  padding-top: 4px;
-}
-
-.settings-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.settings-header h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.back-btn {
-  display: inline-flex;
-  padding: 4px;
-  border: none;
-  background: none;
-  color: #8b919c;
-  cursor: pointer;
-}
-
-.back-btn:hover {
-  color: #d7dae0;
-}
-
-.back-btn svg {
-  width: 16px;
-  height: 16px;
-  display: block;
-}
-
-.back-btn path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 10px;
-  border: 1px solid #2b2f38;
-  border-radius: 10px;
-  background: #22252d;
-}
-
-.settings-name {
-  display: block;
-  font-size: 14px;
-  color: #d7dae0;
-}
-
-.settings-desc {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: #8b919c;
-}
-
-.hotkey-btn {
-  min-width: 130px;
-  padding: 8px 14px;
-  font-size: 13px;
-  font-family: inherit;
-  color: #d7dae0;
-  background: #262a33;
-  border: 1px solid #333842;
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.hotkey-btn:hover {
-  border-color: #3d6ea5;
-}
-
-.hotkey-btn.recording {
-  color: #7fb7e8;
-  border-color: #3d6ea5;
-  background: #22303f;
-}
-
-.settings-tip {
-  margin: 10px 2px 0;
-  font-size: 12px;
-  color: #8b919c;
-}
-
-.error {
-  margin: 8px 0 0;
-  padding: 6px 10px;
-  font-size: 12px;
-  color: #d48a8a;
-  background: #35262a;
-  border-radius: 6px;
-}
+.settings { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+header { display: flex; align-items: center; gap: 10px; height: 64px; flex: none; padding: 0 16px; border-bottom: 1px solid var(--ui-line); }
+h1 { font-size: 16px; margin: 0; font-weight: 600; }
+.back { display: grid; place-items: center; width: 32px; height: 32px; color: var(--ui-muted); border: none; background: transparent; }
+.back:hover { background: var(--ui-hover); }
+.exit-hint { margin-left: auto; font-size: 12px; color: var(--ui-muted); }
+.settings-body { width: 100%; max-width: 660px; margin: 0 auto; padding: 24px; overflow: auto; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.intro, .tip, .builtin-note { color: var(--ui-muted); font-size: 12px; line-height: 1.7; }
+.intro { margin: 0 0 24px; }
+.column-labels { display: flex; justify-content: space-between; padding: 0 16px 10px; border-bottom: 1px solid var(--ui-line); font-size: 12px; color: var(--ui-muted); }
+.setting { padding: 14px 16px; border-bottom: 1px solid var(--ui-line); background: var(--ui-surface); }
+.feature-name { font-weight: 500; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.hotkey { min-width: 162px; min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 8px; color: var(--ui-text); background: var(--ui-surface-subtle); border: 1px solid var(--ui-control-line); font-size: 12px; }
+.hotkey:hover { border-color: var(--ui-accent); background: var(--ui-accent-soft); }
+.hotkey.recording { color: var(--ui-accent); background: var(--ui-accent-soft); border-color: var(--ui-accent); }
+.hotkey kbd { min-width: 24px; padding: 3px 4px; line-height: 1.3; }
+.key-plus { color: var(--ui-muted); font-size: 11px; }
+.loading { padding: 20px 16px; font-size: 13px; color: var(--ui-muted); }
+.saved-message { color: var(--ui-success); font-size: 12px; }
+.error { margin: 10px 0 0; color: var(--ui-danger); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.recording-help { margin-top: 14px; padding: 12px 14px; color: var(--ui-accent); background: var(--ui-accent-soft); border-radius: var(--ui-radius); font-size: 12px; line-height: 1.7; }
+.cancel { margin-top: 10px; padding: 6px 10px; display: block; color: var(--ui-text); border: 1px solid var(--ui-control-line); border-radius: 4px; background: var(--ui-surface); }
+.builtin-note { margin: 28px 0 0; padding-top: 16px; border-top: 1px solid var(--ui-line); }
 </style>

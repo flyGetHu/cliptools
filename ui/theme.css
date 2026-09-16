@@ -1,0 +1,63 @@
+/* Shared by the host and each independently built first-party webview. */
+:root {
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --ui-mono: "SFMono-Regular", Consolas, "Microsoft YaHei UI", monospace;
+  --ui-text: #292933;
+  --ui-muted: #656573;
+  --ui-accent: #5358d5;
+  --ui-accent-hover: #454abd;
+  --ui-accent-soft: #eeeefb;
+  --ui-on-accent: #ffffff;
+  --ui-canvas: #f4f4f7;
+  --ui-surface: #ffffff;
+  --ui-surface-subtle: #f8f8fa;
+  --ui-hover: #eaeaf0;
+  --ui-line: #e1e1e8;
+  --ui-control-line: #8b8b9b;
+  --ui-success: #286b49;
+  --ui-success-soft: #eef7f1;
+  --ui-danger: #a33630;
+  --ui-danger-soft: #fff0ee;
+  --ui-warning: #805a14;
+  --ui-warning-soft: #fff6df;
+  --ui-highlight: #fff0ad;
+  --ui-selection: #dedfff;
+  --ui-scrollbar: #bebec9;
+  --ui-scrim: #29293340;
+  --ui-shadow-menu: 0 6px 24px #29293326, 0 2px 6px #29293312;
+  --ui-shadow-dialog: 0 16px 48px #29293330;
+  --ui-radius-sm: 4px;
+  --ui-radius: 6px;
+  --ui-radius-lg: 10px;
+  --ui-code-key: #a82438;
+  --ui-code-string: #165a9e;
+  --ui-code-number: #286b49;
+  --ui-code-literal: #6444ad;
+  font-family: var(--ui-font);
+  font-size: 14px;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+button { border-radius: var(--ui-radius); }
+button:disabled, select:disabled { cursor: default; opacity: .45; }
+input, textarea { caret-color: var(--ui-accent); }
+input::placeholder, textarea::placeholder { color: var(--ui-muted); opacity: 1; }
+input[type="checkbox"] { accent-color: var(--ui-accent); }
+:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+::selection { background: var(--ui-selection); color: var(--ui-text); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--ui-scrollbar); border: 2px solid var(--ui-surface-subtle); border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: var(--ui-muted); }
+::-webkit-scrollbar-track { background: var(--ui-surface-subtle); }
+kbd { font-family: var(--ui-font); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: no-preference) {
+  button, select { transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out; }
+}

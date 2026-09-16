@@ -1,0 +1,10 @@
+{
+  "id": "com.cliptools.http",
+  "name": "HTTP 调试",
+  "iconText": "HTTP",
+  "version": "0.1.2",
+  "cliptoolsApi": "0",
+  "main": "dist/index.html",
+  "description": "本地接口调试 · cURL 导入",
+  "permissions": ["http:request", "clipboard:read", "clipboard:write", "storage"]
+}

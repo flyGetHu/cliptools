@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{functions::FunctionFlags, params, Connection, OptionalExtension, Row};
 
-use crate::types::{ClipboardEntry, NewEntry};
+use crate::types::{ClipboardEntry, HistoryCategory, HistoryPage, NewEntry};
 use crate::watcher::html_to_text;
 
 /// 历史条数上限,超出后按时间淘汰最旧的未收藏条目
@@ -12,6 +12,11 @@ pub const HISTORY_LIMIT: i64 = 500;
 
 /// 列表回传前端的单字段预览长度上限(字符数);全文仍存库,回贴走 get()
 const PREVIEW_CHARS: usize = 500;
+const MATCH_QUERY: &str = "(?1 = '' OR instr(unicode_lower(coalesce(text, '')), unicode_lower(?1)) > 0
+    OR EXISTS (SELECT 1 FROM json_each(coalesce(files, '[]')) AS file WHERE instr(unicode_lower(file.value), unicode_lower(?1)) > 0))";
+const MATCH_CATEGORY: &str =
+    "(?2 = 'all' OR (?2 = 'star' AND pinned = 1) OR (?2 = 'text' AND kind IN (1, 2))
+    OR (?2 = 'image' AND kind = 3) OR (?2 = 'file' AND kind = 4))";
 
 pub struct Store {
     conn: Connection,
@@ -79,10 +84,31 @@ fn truncate_preview(text: Option<String>) -> Option<String> {
 
 /// 列表预览文本:优先正文;正文缺失的存量富文本条目(源应用只写了 HTML)
 /// 去标签兜底,避免整行空白
-fn preview_text(text: Option<String>, html: Option<&str>) -> Option<String> {
-    match text {
-        Some(t) if !t.trim().is_empty() => truncate_preview(Some(t)),
-        _ => html.and_then(|html| truncate_preview(Some(html_to_text(html)))),
+fn search_preview(text: &str, query: &str) -> String {
+    let position = if query.is_empty() {
+        None
+    } else {
+        text.to_lowercase().find(&query.to_lowercase())
+    };
+    let mut folded_bytes = 0;
+    let match_char = position
+        .map(|position| {
+            text.chars()
+                .take_while(|ch| {
+                    let before = folded_bytes;
+                    folded_bytes += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+                    before < position
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let start = match_char.saturating_sub(60);
+    let snippet: String = text.chars().skip(start).take(PREVIEW_CHARS + 1).collect();
+    let snippet = truncate_preview(Some(snippet)).unwrap_or_default();
+    if start > 0 {
+        format!("…{snippet}")
+    } else {
+        snippet
     }
 }
 
@@ -99,6 +125,7 @@ fn map_entry(row: &Row<'_>) -> rusqlite::Result<ClipboardEntry> {
         id: row.get("id")?,
         kind: row.get("kind")?,
         text: row.get("text")?,
+        text_length: row.get("text_length")?,
         html: row.get("html")?,
         rtf: row.get("rtf")?,
         blob_path: row.get("blob_path")?,
@@ -113,6 +140,16 @@ impl Store {
         let blobs_dir = data_dir.join("blobs");
         fs::create_dir_all(&blobs_dir)?;
         let conn = Connection::open(data_dir.join("cliptools.db"))?;
+        let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+        conn.create_scalar_function("unicode_lower", 1, flags, |ctx| {
+            Ok(ctx.get_raw(0).as_str()?.to_lowercase())
+        })?;
+        conn.create_scalar_function("history_preview", 2, flags, |ctx| {
+            Ok(search_preview(
+                ctx.get_raw(0).as_str()?,
+                ctx.get_raw(1).as_str()?,
+            ))
+        })?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS clipboard_entries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -130,10 +167,37 @@ impl Store {
             CREATE INDEX IF NOT EXISTS idx_entries_created ON clipboard_entries(created_at DESC);
             PRAGMA journal_mode = WAL;",
         )?;
-        Ok(Self { conn, blobs_dir })
+        let store = Self { conn, blobs_dir };
+        // 旧版只保存 HTML 的条目补齐可见正文；保留原 HTML 用于富格式回贴。
+        let ids = {
+            let mut stmt = store.conn.prepare(
+                "SELECT id FROM clipboard_entries WHERE (text IS NULL OR trim(text) = '') AND html IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for id in ids {
+            let html: String = store.conn.query_row(
+                "SELECT html FROM clipboard_entries WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )?;
+            store.conn.execute(
+                "UPDATE clipboard_entries SET text = ?1 WHERE id = ?2",
+                params![html_to_text(&html), id],
+            )?;
+        }
+        Ok(store)
     }
 
-    pub fn record(&mut self, entry: NewEntry) -> Result<RecordOutcome, StoreError> {
+    pub fn record(&mut self, mut entry: NewEntry) -> Result<RecordOutcome, StoreError> {
+        if entry
+            .text
+            .as_ref()
+            .is_none_or(|text| text.trim().is_empty())
+        {
+            entry.text = entry.html.as_deref().map(html_to_text);
+        }
         let now = now_ms();
         let existing: Option<i64> = self
             .conn
@@ -194,33 +258,56 @@ impl Store {
     }
 
     /// 面板列表查询:只回传有界预览——text 截断到 [`PREVIEW_CHARS`],
-    /// html/rtf 不回传(html 的搜索与预览价值已由 preview_text 兜底进 text;
+    /// html/rtf 不回传(HTML 正文在入库时兜底进 text;
     /// 二者全文仅回贴需要,走 [`Store::get`] 取)。
     /// 大条目全文进 IPC/前端 DOM 会导致内存与卡顿失控,见性能基线测试。
     pub fn list_recent(&self, limit: i64) -> Result<Vec<ClipboardEntry>, StoreError> {
-        // substr 在 SQL 侧截断,避免把全文列读进内存;502 = 预览 500 字符 + 截断判定余量
-        let preview = PREVIEW_CHARS as i64 + 2;
-        let mut stmt = self.conn.prepare(
-            "SELECT id, kind, substr(text, 1, ?2) as text, substr(html, 1, ?2) as html,
-                    NULL as rtf, blob_path, files, pinned, created_at
-             FROM clipboard_entries
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?1",
+        self.search_recent(limit, "")
+    }
+
+    pub fn search_recent(
+        &self,
+        limit: i64,
+        query: &str,
+    ) -> Result<Vec<ClipboardEntry>, StoreError> {
+        Ok(self
+            .history_page(limit, 0, query, HistoryCategory::All)?
+            .entries)
+    }
+
+    pub fn history_page(
+        &self,
+        limit: i64,
+        offset: i64,
+        query: &str,
+        category: HistoryCategory,
+    ) -> Result<HistoryPage, StoreError> {
+        let query = query.trim();
+        let (total, favorite_count) = self.conn.query_row(
+            &format!("SELECT coalesce(sum(CASE WHEN {MATCH_CATEGORY} THEN 1 ELSE 0 END), 0), coalesce(sum(pinned), 0) FROM clipboard_entries WHERE {MATCH_QUERY}"),
+            params![query, category.as_str()], |row| Ok((row.get(0)?, row.get(1)?))
         )?;
-        let rows = stmt.query_map(params![limit, preview], map_entry)?;
-        let mut entries = rows.collect::<Result<Vec<_>, _>>()?;
-        for entry in &mut entries {
-            entry.text = preview_text(entry.text.take(), entry.html.as_deref());
-            entry.html = None;
-        }
-        Ok(entries)
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, kind, CASE WHEN text IS NULL THEN NULL ELSE history_preview(text, ?1) END as text,
+                    NULL as html, NULL as rtf, blob_path, files, pinned, created_at,
+                    length(nullif(text, '')) as text_length
+             FROM clipboard_entries WHERE {MATCH_QUERY} AND {MATCH_CATEGORY}
+             ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4"
+        ))?;
+        let rows = stmt.query_map(params![query, category.as_str(), limit, offset], map_entry)?;
+        Ok(HistoryPage {
+            entries: rows.collect::<Result<Vec<_>, _>>()?,
+            total,
+            favorite_count,
+        })
     }
 
     pub fn get(&self, id: i64) -> Result<Option<ClipboardEntry>, StoreError> {
         let entry = self
             .conn
             .query_row(
-                "SELECT id, kind, text, html, rtf, blob_path, files, pinned, created_at
+                "SELECT id, kind, text, html, rtf, blob_path, files, pinned, created_at,
+                        length(nullif(text, '')) as text_length
                  FROM clipboard_entries WHERE id = ?1",
                 params![id],
                 map_entry,
@@ -241,31 +328,54 @@ impl Store {
         self.get(id)
     }
 
+    /// 只删除历史及应用保存的图片副本，绝不删除文件条目指向的原文件。
+    pub fn delete(&self, id: i64) -> Result<bool, StoreError> {
+        let blob: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT blob_path FROM clipboard_entries WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(blob_path) = blob else {
+            return Ok(false);
+        };
+        self.conn
+            .execute("DELETE FROM clipboard_entries WHERE id = ?1", params![id])?;
+        if let Some(path) = blob_path {
+            // 即使数据库中的路径损坏，也不能越过应用的 blobs 目录。
+            if let (Ok(path), Ok(root)) =
+                (fs::canonicalize(path), fs::canonicalize(&self.blobs_dir))
+            {
+                if path.parent() == Some(root.as_path()) {
+                    if let Err(err) = fs::remove_file(&path) {
+                        log::warn!("清理图片副本失败 {}: {err}", path.display());
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    pub fn clear_unpinned(&mut self) -> Result<(), StoreError> {
+        self.enforce_limit(0)
+    }
+
     /// 淘汰超出保留数量的最旧未收藏条目,同时清理其 blob 文件
     fn enforce_limit(&mut self, keep: i64) -> Result<(), StoreError> {
-        let victims: Vec<(i64, Option<String>)> = {
+        let victims: Vec<i64> = {
             let mut stmt = self.conn.prepare(
-                "SELECT id, blob_path FROM clipboard_entries
+                "SELECT id FROM clipboard_entries
                  WHERE pinned = 0
                  ORDER BY created_at DESC, id DESC
                  LIMIT -1 OFFSET ?1",
             )?;
-            let rows = stmt.query_map(params![keep], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
-            })?;
+            let rows = stmt.query_map(params![keep], |row| row.get(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        for (id, blob_path) in victims {
-            self.conn
-                .execute("DELETE FROM clipboard_entries WHERE id = ?1", params![id])?;
-            if let Some(path) = blob_path {
-                // 文件删不掉只记日志,不阻断淘汰
-                if let Err(err) = fs::remove_file(&path) {
-                    if err.kind() != std::io::ErrorKind::NotFound {
-                        log::warn!("清理 blob 文件失败 {path}: {err}");
-                    }
-                }
-            }
+        for id in victims {
+            self.delete(id)?;
         }
         Ok(())
     }
@@ -277,6 +387,60 @@ mod tests {
     use crate::types::kind;
     use std::thread::sleep;
     use std::time::Duration;
+
+    #[test]
+    fn search_matches_unicode_case_in_text_and_file_paths() {
+        let mut store = temp_store("unicode-search");
+        store.record(text_entry("ÄPFEL Ελληνικά 中文")).unwrap();
+        assert_eq!(store.search_recent(10, "äpfel").unwrap().len(), 1);
+        let mut file = text_entry("file");
+        file.kind = kind::FILES;
+        file.text = None;
+        file.files = Some(vec!["C:/文档/ÄPFEL.txt".into()]);
+        store.record(file).unwrap();
+        assert_eq!(store.search_recent(10, "äpfel.txt").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn favorites_are_filtered_before_paging_and_all_remain_reachable() {
+        let store = temp_store("favorites-page");
+        for i in 0..1100 {
+            store.conn.execute("INSERT INTO clipboard_entries(kind,text,content_hash,created_at,pinned) VALUES (1,?1,?1,?2,?3)", params![format!("entry-{i}"), i, i < 600]).unwrap();
+        }
+        let mut ids = std::collections::HashSet::new();
+        for offset in (0..600).step_by(60) {
+            let page = store
+                .history_page(60, offset, "", HistoryCategory::Star)
+                .unwrap();
+            assert_eq!(page.total, 600);
+            assert_eq!(page.favorite_count, 600);
+            for entry in page.entries {
+                assert!(entry.pinned);
+                assert!(ids.insert(entry.id));
+            }
+        }
+        assert_eq!(ids.len(), 600);
+        assert!(ids.contains(&1));
+        let filtered = store
+            .history_page(60, 0, "entry-599", HistoryCategory::Star)
+            .unwrap();
+        assert_eq!(filtered.total, 1);
+    }
+
+    #[test]
+    fn long_search_preview_shows_match_without_changing_full_content() {
+        let mut store = temp_store("match-preview");
+        let text = format!("{}ÄPFEL{}", "前".repeat(800), "后".repeat(800));
+        store.record(text_entry(&text)).unwrap();
+        let page = store
+            .history_page(60, 0, "äpfel", HistoryCategory::Text)
+            .unwrap();
+        let entry = &page.entries[0];
+        let preview = entry.text.as_ref().unwrap();
+        assert!(preview.contains("ÄPFEL"));
+        assert!(preview.chars().count() <= PREVIEW_CHARS + 2);
+        assert_eq!(store.get(entry.id).unwrap().unwrap().text, Some(text));
+    }
 
     fn temp_store(tag: &str) -> Store {
         let dir = std::env::temp_dir().join(format!("cliptools-test-{tag}-{}", now_ms()));
@@ -478,5 +642,103 @@ mod tests {
         let listed = store.list_recent(10).expect("list");
         assert!(listed[0].rtf.is_none(), "列表不应回传 rtf 全文");
         assert_eq!(listed[0].text.as_deref(), Some("rich"));
+    }
+
+    #[test]
+    fn search_reads_beyond_preview_and_reports_original_unicode_length() {
+        let mut store = temp_store("search-full");
+        let text = format!("{}尾部 Needle 100%_", "文😀".repeat(400));
+        store.record(text_entry(&text)).unwrap();
+        let hits = store.search_recent(10, "needle 100%_").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].text.as_ref().unwrap().contains("Needle"));
+        assert_eq!(hits[0].text_length, Some(text.chars().count() as i64));
+        assert_eq!(store.search_recent(10, "尾部").unwrap().len(), 1);
+        assert!(store.search_recent(10, "unmatched").unwrap().is_empty());
+        let mut file = text_entry("file-search");
+        file.kind = kind::FILES;
+        file.text = None;
+        file.files = Some(vec![r"C:\Work Folder\报告%_.pdf".into()]);
+        store.record(file).unwrap();
+        assert_eq!(
+            store
+                .search_recent(10, r"work folder\报告%_")
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn search_uses_visible_rich_text_including_legacy_html_only_entries() {
+        let mut store = temp_store("rich-search");
+        let data_dir = store.blobs_dir.parent().unwrap().to_path_buf();
+        let mut entry = text_entry("Visible body");
+        entry.kind = kind::RICH_TEXT;
+        entry.html = Some("<p style=\"font-size:20px\">Visible body</p>".into());
+        store.record(entry).unwrap();
+        assert_eq!(store.search_recent(10, "body").unwrap().len(), 1);
+        assert!(store.search_recent(10, "font-size").unwrap().is_empty());
+        store
+            .conn
+            .execute("UPDATE clipboard_entries SET text = NULL", [])
+            .unwrap();
+        drop(store);
+        let reopened = Store::open(&data_dir).unwrap();
+        assert_eq!(
+            reopened.search_recent(10, "body").unwrap()[0].text_length,
+            Some(12)
+        );
+        assert!(reopened.search_recent(10, "font-size").unwrap().is_empty());
+        assert!(reopened.get(1).unwrap().unwrap().html.is_some());
+    }
+
+    #[test]
+    fn delete_cleans_image_copy_but_never_original_files() {
+        let mut store = temp_store("delete");
+        let original = store.blobs_dir.parent().unwrap().join("original.txt");
+        fs::write(&original, "keep this file").unwrap();
+        let mut image = text_entry("image");
+        image.kind = kind::IMAGE;
+        image.image_png = Some(vec![1, 2, 3]);
+        store.record(image).unwrap();
+        let saved = store.list_recent(10).unwrap().remove(0);
+        assert!(Path::new(saved.blob_path.as_ref().unwrap()).exists());
+        assert!(store.delete(saved.id).unwrap());
+        assert!(!Path::new(saved.blob_path.as_ref().unwrap()).exists());
+        assert!(!store.delete(saved.id).unwrap());
+
+        let mut file = text_entry("file");
+        file.kind = kind::FILES;
+        file.files = Some(vec![original.to_string_lossy().into_owned()]);
+        store.record(file).unwrap();
+        let id = store.list_recent(10).unwrap()[0].id;
+        // 损坏的 blob 路径也不能让删除操作越过应用图片目录。
+        store
+            .conn
+            .execute(
+                "UPDATE clipboard_entries SET blob_path = ?1 WHERE id = ?2",
+                params![original.to_string_lossy(), id],
+            )
+            .unwrap();
+        store.delete(id).unwrap();
+        assert_eq!(fs::read_to_string(original).unwrap(), "keep this file");
+    }
+
+    #[test]
+    fn clearing_history_preserves_favorites_and_removes_image_copies() {
+        let mut store = temp_store("clear");
+        store.record(text_entry("favorite")).unwrap();
+        let favorite_id = store.list_recent(10).unwrap()[0].id;
+        store.toggle_pin(favorite_id).unwrap();
+        let mut image = text_entry("discard-image");
+        image.kind = kind::IMAGE;
+        image.image_png = Some(vec![1, 2, 3]);
+        store.record(image).unwrap();
+        store.clear_unpinned().unwrap();
+        let remaining = store.list_recent(10).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, favorite_id);
+        assert!(fs::read_dir(&store.blobs_dir).unwrap().next().is_none());
     }
 }

@@ -1,4 +1,35 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryCategory {
+    #[default]
+    All,
+    Text,
+    Image,
+    File,
+    Star,
+}
+
+impl HistoryCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Text => "text",
+            Self::Image => "image",
+            Self::File => "file",
+            Self::Star => "star",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage {
+    pub entries: Vec<ClipboardEntry>,
+    pub total: i64,
+    pub favorite_count: i64,
+}
 
 /// 剪贴板条目类型常量。数据库与前端共用这组值,前端在 src/api/clipboard.ts 保持同步。
 pub mod kind {
@@ -15,6 +46,8 @@ pub struct ClipboardEntry {
     pub id: i64,
     pub kind: i64,
     pub text: Option<String>,
+    /// 原始正文的 Unicode 字符数，独立于列表预览截断。
+    pub text_length: Option<i64>,
     pub html: Option<String>,
     pub rtf: Option<String>,
     pub blob_path: Option<String>,

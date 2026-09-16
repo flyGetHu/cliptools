@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// 插件权限标识(clipboard:event 与 input:paste 为敏感权限,
-/// 安装/启用时 UI 需醒目确认——P2 权限审批 UI 落地)
+/// 能力声明供仓库内部校验，不提供第三方安装或权限审批)
 pub mod permission {
     /// 读当前剪贴板
     pub const CLIPBOARD_READ: &str = "clipboard:read";
@@ -13,16 +13,19 @@ pub mod permission {
     pub const CLIPBOARD_EVENT: &str = "clipboard:event";
     /// 插件隔离 KV 存储
     pub const STORAGE: &str = "storage";
+    /// 第一方 HTTP 调试器发送网络请求
+    pub const HTTP_REQUEST: &str = "http:request";
     /// 模拟按键粘贴回原应用(敏感,P0 仅第一方)
     pub const INPUT_PASTE: &str = "input:paste";
     /// 打开外部 URL(P1 再开放)
     pub const SHELL_OPEN: &str = "shell:open";
 
-    pub const ALL: [&str; 6] = [
+    pub const ALL: [&str; 7] = [
         CLIPBOARD_READ,
         CLIPBOARD_WRITE,
         CLIPBOARD_EVENT,
         STORAGE,
+        HTTP_REQUEST,
         INPUT_PASTE,
         SHELL_OPEN,
     ];
@@ -43,6 +46,12 @@ pub struct PluginKeyword {
 pub struct PluginManifest {
     pub id: String,
     pub name: String,
+    #[serde(default, rename = "iconText")]
+    pub icon_text: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, rename = "searchPlaceholder")]
+    pub search_placeholder: Option<String>,
     pub version: String,
     /// 兼容 `"0"` 与 `0` 两种写法(规范推荐字符串)
     #[serde(
@@ -53,7 +62,7 @@ pub struct PluginManifest {
     pub cliptools_api: u8,
     /// 插件入口,相对插件根目录的路径
     pub main: String,
-    /// persistent=true 时随壳启动常驻;默认 lazy(触发创建/退出销毁)
+    /// 兼容早期描述文件；运行时不以此字段决定默认插件或后台任务
     #[serde(default)]
     pub persistent: bool,
     #[serde(default)]

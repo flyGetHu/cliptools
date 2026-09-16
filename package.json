@@ -1,11 +1,11 @@
 {
   "name": "cliptools",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build:plugins": "pnpm --filter @cliptools/clipboard-plugin build",
+    "build:plugins": "node scripts/build-plugins.mjs",
     "build": "pnpm build:plugins && node scripts/sync-plugin-resources.mjs && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

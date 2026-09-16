@@ -2,14 +2,12 @@
 //! 逐级校验后分发(spike 结论:Tauri ACL 对 local origin 的自有 command 不设防,
 //! 插件权限必须由这一层业务鉴权兜底)。
 
-use std::path::PathBuf;
-
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
 
-use crate::plugin::container;
 use crate::plugin::manifest::permission;
 use crate::plugin::registry::PluginState;
+use crate::plugin::{container, runtime};
 
 /// 文本预览截断长度,沿用列表通道 500 字符的既有约定(f038c33)
 const PREVIEW_LIMIT: usize = 500;
@@ -30,6 +28,44 @@ pub async fn plugin_api(
         .registry
         .get(&plugin_id)
         .ok_or_else(|| format!("插件 {plugin_id} 未注册"))?;
+    match (domain.as_str(), method.as_str()) {
+        ("http", "send") => {
+            ensure_permission(
+                &plugin_id,
+                &plugin.manifest.permissions,
+                permission::HTTP_REQUEST,
+            )?;
+            let request: crate::http_tool::SendRequest =
+                serde_json::from_value(args).map_err(|err| format!("请求参数无效: {err}"))?;
+            let http = app.state::<crate::http_tool::HttpState>();
+            return http.send(&plugin_id, request).await.and_then(|response| {
+                serde_json::to_value(response).map_err(|err| err.to_string())
+            });
+        }
+        ("http", "cancel") => {
+            ensure_permission(
+                &plugin_id,
+                &plugin.manifest.permissions,
+                permission::HTTP_REQUEST,
+            )?;
+            let id = args
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or("缺少请求 id")?;
+            app.state::<crate::http_tool::HttpState>()
+                .cancel(&plugin_id, id)?;
+            return Ok(Value::Null);
+        }
+        ("panel", "focus") => {
+            runtime::focus_plugin(&app, &plugin_id).await?;
+            return Ok(Value::Null);
+        }
+        ("panel", "hide") | ("lifecycle", "closeSelf") => {
+            runtime::hide_panel(&app).await?;
+            return Ok(Value::Null);
+        }
+        _ => {}
+    }
     dispatch(
         &app,
         &plugin_id,
@@ -43,80 +79,72 @@ pub async fn plugin_api(
 // ---- 宿主(主 webview)调用的运行时接口 ----
 
 #[derive(serde::Serialize)]
-pub struct PluginKeywordInfo {
-    pub command: String,
-    pub description: Option<String>,
-}
-
-#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginInfo {
     pub id: String,
     pub name: String,
-    pub persistent: bool,
-    pub keywords: Vec<PluginKeywordInfo>,
+    pub icon_text: Option<String>,
+    pub description: String,
+    pub search_placeholder: Option<String>,
 }
 
 #[tauri::command]
-pub fn list_plugins(state: State<'_, PluginState>) -> Result<Vec<PluginInfo>, String> {
-    Ok(state
+pub fn list_plugins(state: State<'_, PluginState>) -> Vec<PluginInfo> {
+    state
         .registry
         .list()
         .map(|plugin| PluginInfo {
             id: plugin.manifest.id.clone(),
             name: plugin.manifest.name.clone(),
-            persistent: plugin.manifest.persistent,
-            keywords: plugin
-                .manifest
-                .keywords
-                .iter()
-                .map(|kw| PluginKeywordInfo {
-                    command: kw.command.clone(),
-                    description: kw.description.clone(),
-                })
-                .collect(),
+            icon_text: plugin.manifest.icon_text.clone(),
+            description: plugin.manifest.description.clone(),
+            search_placeholder: plugin.manifest.search_placeholder.clone(),
         })
-        .collect())
+        .collect()
 }
 
-/// 打开插件并把 query 以 plugin://enter 事件送达;其余插件 webview 隐藏。
-/// async:webview 创建必须离开主线程,主线程内同步 add_child 会死锁(spike 后踩坑)
+#[tauri::command]
+pub async fn initialize_plugins(app: AppHandle) -> Result<runtime::Activation, String> {
+    runtime::initialize(&app).await
+}
+
 #[tauri::command]
 pub async fn open_plugin(
     app: AppHandle,
-    state: State<'_, PluginState>,
     plugin_id: String,
     query: String,
-) -> Result<(), String> {
-    let plugin = state
-        .registry
-        .get(&plugin_id)
-        .ok_or_else(|| format!("插件 {plugin_id} 未注册"))?;
-    container::hide_all(&app);
-    container::open(&app, plugin, json!({ "query": query }))
+) -> Result<Option<runtime::Activation>, String> {
+    runtime::activate(&app, &plugin_id, query, false).await
 }
 
-/// 隐藏全部插件 webview(宿主切到设置等自有视图时用;恢复走 open_plugin)。
-/// async:webview 操作必须离开主线程,同 open_plugin
 #[tauri::command]
 pub async fn hide_plugins(app: AppHandle) -> Result<(), String> {
-    container::hide_all(&app);
+    runtime::hide_plugins(&app).await;
     Ok(())
 }
 
-/// 宿主输入框的导航/动作键转发给插件页面(发给全部插件,隐藏页面无副作用)
 #[tauri::command]
-pub async fn send_plugin_key(app: AppHandle, key: String, ctrl: bool) -> Result<(), String> {
-    for (label, _) in app.webviews() {
-        if label.starts_with(container::LABEL_PREFIX) {
-            app.emit_to(
-                label.as_str(),
-                container::EVENT_KEY,
-                json!({ "key": key, "ctrl": ctrl }),
-            )
-            .map_err(|err| format!("转发按键到 {label} 失败: {err}"))?;
-        }
+pub async fn query_plugin(app: AppHandle, plugin_id: String, query: String) -> Result<(), String> {
+    runtime::query(&app, &plugin_id, query).await
+}
+
+#[tauri::command]
+pub async fn plugin_ready(app: AppHandle, webview: Webview) -> Result<(), String> {
+    let id = container::plugin_id_of_label(webview.label()).ok_or("调用方不是插件")?;
+    if app.state::<PluginState>().registry.get(&id).is_none() {
+        return Err("未知内置插件".into());
     }
-    Ok(())
+    runtime::ready(&app, webview.label()).await
+}
+
+#[tauri::command]
+pub async fn send_plugin_key(
+    app: AppHandle,
+    plugin_id: String,
+    key: String,
+    ctrl: bool,
+) -> Result<(), String> {
+    runtime::send_key(&app, &plugin_id, key, ctrl).await
 }
 
 /// 权限校验(纯函数,便于单测):未声明即拒绝,错误信息带上插件 id 与所需权限
@@ -143,22 +171,58 @@ fn dispatch(
     args: Value,
 ) -> Result<Value, String> {
     match (domain, method) {
-        // ---- 免权限:插件自身生命周期与面板本体 ----
-        ("lifecycle", "closeSelf") => {
-            container::close(app, plugin_id)?;
+        ("panel", "focusSearch") => {
+            if let Some(main) = app.get_webview("main") {
+                main.set_focus().map_err(|err| err.to_string())?;
+                main.emit("plugin://focus-search", ())
+                    .map_err(|err| err.to_string())?;
+            }
             Ok(Value::Null)
         }
-        ("panel", "hide") => {
-            // add_child 之后主窗口变为「窗口 + 多 webview」结构,get_webview_window
-            // 的合并视图失效(spike 后实测返回 None),按 Window 视图取
-            app.get_window("main")
-                .ok_or_else(|| "主窗口不存在".to_string())?
-                .hide()
-                .map_err(|err| format!("隐藏面板失败: {err}"))?;
-            Ok(Value::Null)
+        ("json", "format") => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("缺少 JSON 内容")?;
+            let compact = args
+                .get("compact")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            crate::json_tool::format(text, compact).map(Value::String)
         }
-
+        ("json", "filter") => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("缺少 JSON 内容")?;
+            let expression = args
+                .get("expression")
+                .and_then(Value::as_str)
+                .ok_or("缺少过滤表达式")?;
+            crate::json_tool::filter(text, expression).map(Value::String)
+        }
+        ("json", "transform") => {
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("缺少 JSON 内容")?;
+            let operation = args
+                .get("operation")
+                .and_then(Value::as_str)
+                .ok_or("缺少操作类型")?;
+            crate::json_tool::transform(text, operation).map(Value::String)
+        }
         // ---- clipboard ----
+        ("clipboard", "readText") => {
+            ensure_permission(plugin_id, permissions, permission::CLIPBOARD_READ)?;
+            use clipboard_rs::{Clipboard, ClipboardContext};
+            let context = ClipboardContext::new().map_err(|err| err.to_string())?;
+            let text = context.get_text().map_err(|err| err.to_string())?;
+            if text.len() > 4 * 1024 * 1024 {
+                return Err("剪贴板文本超过 4 MB，请手动粘贴".into());
+            }
+            Ok(Value::String(text))
+        }
         ("clipboard", "read") => {
             // 仅 clipboard:read;「event 或 read」的宽门属于按句柄取内容的
             // content 域(设计 §4,P2 实现),不得放宽当前剪贴板读取
@@ -179,30 +243,29 @@ fn dispatch(
         ("storage", "get") => {
             ensure_permission(plugin_id, permissions, permission::STORAGE)?;
             let key = required_key(&args)?;
-            let kv = load_kv(app, plugin_id)?;
-            Ok(kv.get(&key).cloned().unwrap_or(Value::Null))
+            app.state::<super::storage::PluginStorage>()
+                .get(plugin_id, &key)
         }
         ("storage", "set") => {
             ensure_permission(plugin_id, permissions, permission::STORAGE)?;
             let key = required_key(&args)?;
             let value = args.get("value").cloned().unwrap_or(Value::Null);
-            let mut kv = load_kv(app, plugin_id)?;
-            kv.insert(key, value);
-            save_kv(app, plugin_id, &kv)?;
+            app.state::<super::storage::PluginStorage>()
+                .update(plugin_id, key, Some(value))?;
             Ok(Value::Null)
         }
         ("storage", "remove") => {
             ensure_permission(plugin_id, permissions, permission::STORAGE)?;
             let key = required_key(&args)?;
-            let mut kv = load_kv(app, plugin_id)?;
-            kv.remove(&key);
-            save_kv(app, plugin_id, &kv)?;
+            app.state::<super::storage::PluginStorage>()
+                .update(plugin_id, key, None)?;
             Ok(Value::Null)
         }
         ("storage", "keys") => {
             ensure_permission(plugin_id, permissions, permission::STORAGE)?;
-            let kv = load_kv(app, plugin_id)?;
-            Ok(json!(kv.keys().collect::<Vec<_>>()))
+            Ok(json!(app
+                .state::<super::storage::PluginStorage>()
+                .keys(plugin_id)?))
         }
 
         _ => Err(format!("未知 API {domain}.{method}")),
@@ -237,45 +300,6 @@ fn write_clipboard_text(text: &str) -> Result<Value, String> {
     ctx.set_text(text.to_string())
         .map_err(|err| format!("写剪贴板失败: {err}"))?;
     Ok(Value::Null)
-}
-
-fn kv_path(app: &AppHandle, plugin_id: &str) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("定位数据目录失败: {err}"))?
-        .join("plugin-data");
-    std::fs::create_dir_all(&dir).map_err(|err| format!("创建插件数据目录失败: {err}"))?;
-    Ok(dir.join(format!("{plugin_id}.json")))
-}
-
-fn load_kv(app: &AppHandle, plugin_id: &str) -> Result<serde_json::Map<String, Value>, String> {
-    let path = kv_path(app, plugin_id)?;
-    if !path.exists() {
-        return Ok(serde_json::Map::new());
-    }
-    let content =
-        std::fs::read_to_string(&path).map_err(|err| format!("读取插件存储失败: {err}"))?;
-    serde_json::from_str(&content).map_err(|err| format!("插件存储损坏: {err}"))
-}
-
-/// 插件 KV 存储配额(设计 §4:默认 50MB);超额写入直接拒绝,清理策略 P2 随 content 域实现
-const STORAGE_QUOTA_BYTES: usize = 50 * 1024 * 1024;
-
-fn save_kv(
-    app: &AppHandle,
-    plugin_id: &str,
-    kv: &serde_json::Map<String, Value>,
-) -> Result<(), String> {
-    let path = kv_path(app, plugin_id)?;
-    let content = serde_json::to_string(kv).map_err(|err| format!("序列化插件存储失败: {err}"))?;
-    if content.len() > STORAGE_QUOTA_BYTES {
-        return Err(format!(
-            "插件 {plugin_id} 存储超出配额({} 字节 > {STORAGE_QUOTA_BYTES}),请先清理",
-            content.len()
-        ));
-    }
-    std::fs::write(&path, content).map_err(|err| format!("写入插件存储失败: {err}"))
 }
 
 #[cfg(test)]

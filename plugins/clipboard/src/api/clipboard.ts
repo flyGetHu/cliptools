@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 /** 条目类型,与 Rust 侧 src-tauri/src/types.rs 的 kind 常量保持同步 */
@@ -13,6 +13,7 @@ export interface ClipboardEntry {
   id: number;
   kind: number;
   text: string | null;
+  textLength: number | null;
   html: string | null;
   rtf: string | null;
   blobPath: string | null;
@@ -21,9 +22,16 @@ export interface ClipboardEntry {
   createdAt: number;
 }
 
-export function listHistory(limit = 500): Promise<ClipboardEntry[]> {
-  return invoke<ClipboardEntry[]>("list_history", { limit });
+export type Category = "all" | "text" | "image" | "file" | "star";
+export interface HistoryPage { entries: ClipboardEntry[]; total: number; favoriteCount: number }
+export function listHistory(query = "", category: Category = "all", offset = 0, limit = 60): Promise<HistoryPage> {
+  return invoke<HistoryPage>("history_page", { limit, query, category, offset });
 }
+
+export const imageUrl = (path: string) => convertFileSrc(path);
+export const historyDetail = (id: number) => invoke<ClipboardEntry>("history_detail", { id });
+export const deleteEntry = (id: number) => invoke<void>("delete_entry", { id });
+export const clearHistory = () => invoke<void>("clear_history");
 
 export function copyEntry(id: number): Promise<void> {
   return invoke<void>("copy_entry", { id });

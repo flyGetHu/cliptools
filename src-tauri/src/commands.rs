@@ -2,11 +2,11 @@ use std::sync::{Arc, Mutex};
 
 use clipboard_rs::common::RustImage;
 use clipboard_rs::{Clipboard, ClipboardContext, RustImageData};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::settings::SettingsStore;
 use crate::store::{Store, HISTORY_LIMIT};
-use crate::types::{kind, ClipboardEntry};
+use crate::types::{kind, ClipboardEntry, HistoryCategory, HistoryPage};
 
 pub struct AppState {
     pub store: Arc<Mutex<Store>>,
@@ -16,13 +16,72 @@ pub struct AppState {
 const MAX_LIST_LIMIT: i64 = 1000;
 
 #[tauri::command]
+pub fn history_page(
+    state: State<'_, AppState>,
+    query: String,
+    category: HistoryCategory,
+    offset: i64,
+    limit: i64,
+) -> Result<HistoryPage, String> {
+    lock_store(&state)?
+        .history_page(
+            limit.clamp(1, MAX_LIST_LIMIT),
+            offset.max(0),
+            &query,
+            category,
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn list_history(
     state: State<'_, AppState>,
     limit: Option<i64>,
+    query: Option<String>,
 ) -> Result<Vec<ClipboardEntry>, String> {
     let limit = limit.unwrap_or(HISTORY_LIMIT).clamp(1, MAX_LIST_LIMIT);
     let store = lock_store(&state)?;
-    store.list_recent(limit).map_err(|err| err.to_string())
+    match query.filter(|q| !q.trim().is_empty()) {
+        Some(query) => store.search_recent(limit, &query),
+        None => store.list_recent(limit),
+    }
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn history_detail(state: State<'_, AppState>, id: i64) -> Result<ClipboardEntry, String> {
+    let mut entry = load_entry(&state, id)?;
+    if entry
+        .text
+        .as_ref()
+        .is_none_or(|text| text.trim().is_empty())
+    {
+        entry.text = entry.html.as_deref().map(crate::watcher::html_to_text);
+    }
+    entry.html = None;
+    entry.rtf = None;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn delete_entry(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<(), String> {
+    if id <= 0 {
+        return Err(format!("非法的条目 id: {id}"));
+    }
+    lock_store(&state)?
+        .delete(id)
+        .map_err(|err| err.to_string())?;
+    let _ = app.emit("clipboard://history-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    lock_store(&state)?
+        .clear_unpinned()
+        .map_err(|err| err.to_string())?;
+    let _ = app.emit("clipboard://history-changed", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -38,54 +97,27 @@ pub fn toggle_pin(state: State<'_, AppState>, id: i64) -> Result<ClipboardEntry,
 }
 
 #[tauri::command]
-pub fn get_hotkey(state: State<'_, AppState>) -> Result<String, String> {
-    state.settings.get().map(|settings| settings.hotkey)
+pub async fn get_hotkeys(app: AppHandle) -> Result<Vec<crate::hotkey::HotkeyInfo>, String> {
+    crate::hotkey::list(&app)
 }
 
-/// 进入快捷键录制:临时注销当前快捷键,避免录制时按原键把面板藏掉
 #[tauri::command]
-pub fn begin_hotkey_record(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let current = state.settings.get()?.hotkey;
-    crate::hotkey::unregister(&app, &current)
+pub async fn begin_hotkey_record(app: AppHandle, plugin_id: String) -> Result<(), String> {
+    crate::hotkey::begin_record(&app, &plugin_id)
 }
 
-/// 提交新快捷键:注册失败自动回滚原键并返回错误;成功后持久化。
-/// 持久化失败同样回滚注册,保证内存/磁盘/系统注册三者一致。
 #[tauri::command]
-pub fn commit_hotkey_record(
+pub async fn commit_hotkey_record(
     app: AppHandle,
-    state: State<'_, AppState>,
+    plugin_id: String,
     shortcut: String,
-) -> Result<String, String> {
-    crate::hotkey::validate(&shortcut)?;
-    let current = state.settings.get()?.hotkey;
-    crate::hotkey::register(&app, &shortcut).map_err(|err| {
-        let _ = rollback(&app, &current);
-        format!("快捷键 {shortcut} 注册失败,可能被其他应用占用:{err}")
-    })?;
-    if let Err(err) = state.settings.set_hotkey(shortcut.clone()) {
-        let _ = rollback(&app, &current);
-        return Err(err);
-    }
-    log::info!("全局快捷键已更新为 {shortcut}");
-    Ok(shortcut)
+) -> Result<(), String> {
+    crate::hotkey::commit_record(&app, &plugin_id, &shortcut)
 }
 
-/// 取消录制:恢复注册原快捷键
 #[tauri::command]
-pub fn cancel_hotkey_record(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let current = state.settings.get()?.hotkey;
-    crate::hotkey::register(&app, &current)
-}
-
-fn rollback(app: &AppHandle, original: &str) -> Result<(), String> {
-    match crate::hotkey::register(app, original) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            log::error!("回滚原快捷键 {original} 注册失败: {err}");
-            Err(err)
-        }
-    }
+pub async fn cancel_hotkey_record(app: AppHandle) -> Result<(), String> {
+    crate::hotkey::cancel_record(&app)
 }
 
 #[tauri::command]
@@ -104,7 +136,7 @@ pub async fn paste_entry(
 ) -> Result<(), String> {
     let entry = load_entry(&state, id)?;
     write_entry_to_clipboard(&entry)?;
-    crate::paste_back::paste_to_previous_app(&app)
+    crate::paste_back::paste_to_previous_app(&app).await
 }
 
 fn load_entry(state: &State<'_, AppState>, id: i64) -> Result<ClipboardEntry, String> {
@@ -139,15 +171,7 @@ fn write_entry_to_clipboard(entry: &ClipboardEntry) -> Result<(), String> {
             ctx.set_image(image)
                 .map_err(|err| format!("写回图片失败: {err}"))
         }
-        kind::RICH_TEXT => {
-            let Some(html) = entry.html.as_deref() else {
-                let text = entry.text.as_deref().ok_or("富文本条目无文本内容")?;
-                return ctx
-                    .set_text(text.to_string())
-                    .map_err(|err| format!("写回纯文本失败: {err}"));
-            };
-            write_html_and_text(html, entry.text.as_deref())
-        }
+        kind::RICH_TEXT => write_rich_contents(rich_contents(entry)?),
         kind::TEXT => {
             let text = entry.text.as_deref().ok_or("文本条目无内容")?;
             ctx.set_text(text.to_string())
@@ -163,31 +187,98 @@ fn lock_store<'a>(
     state.store.lock().map_err(|_| "存储锁已中毒".to_string())
 }
 
-/// 一次剪贴板会话同时写 CF_UNICODETEXT 与 CF_HTML(HTML 由 clipboard-win
-/// 包装为带 Version/Fragment 偏移头的完整 CF_HTML)。
-/// 顺序必须纯文本在前:set(Unicode) 首写自带 EmptyClipboard 清掉旧内容,
-/// set_html 为 NoClear 可与之共存;反过来 HTML 会先被清掉。
-/// 也绝不能分两次会话(clipboard-rs 的 set_* 每次都清空重写同理):
-/// 两次会话触发两次剪贴板变更,watcher 会把一次复制记成 text/html 两条。
-#[cfg(target_os = "windows")]
-fn write_html_and_text(html: &str, text: Option<&str>) -> Result<(), String> {
-    let _clip = clipboard_win::Clipboard::new_attempts(10)
-        .map_err(|code| format!("打开剪贴板失败: {code}"))?;
-    if let Some(text) = text.filter(|text| !text.is_empty()) {
-        clipboard_win::set(clipboard_win::formats::Unicode, text)
-            .map_err(|code| format!("写回纯文本失败: {code}"))?;
-    } else {
-        clipboard_win::empty().map_err(|code| format!("清空剪贴板失败: {code}"))?;
+/// 恢复所有已保存的富文本格式，不因 HTML 缺失而丢弃 RTF。
+fn rich_contents(entry: &ClipboardEntry) -> Result<Vec<clipboard_rs::ClipboardContent>, String> {
+    use clipboard_rs::ClipboardContent;
+    let mut contents = Vec::new();
+    if let Some(text) = &entry.text {
+        contents.push(ClipboardContent::Text(text.clone()));
     }
-    let html_format = clipboard_win::formats::Html::new()
-        .ok_or_else(|| "注册 HTML 剪贴板格式失败".to_string())?;
-    clipboard_win::set(html_format, html).map_err(|code| format!("写回 HTML 失败: {code}"))
+    if let Some(html) = &entry.html {
+        contents.push(ClipboardContent::Html(html.clone()));
+    }
+    if let Some(rtf) = &entry.rtf {
+        contents.push(ClipboardContent::Rtf(rtf.clone()));
+    }
+    if contents.is_empty() {
+        return Err("富文本条目无可恢复内容".into());
+    }
+    Ok(contents)
 }
 
-/// macOS 侧多格式写回待原生适配需要时再做,当前维持只写 HTML 的现状
-#[cfg(not(target_os = "windows"))]
-fn write_html_and_text(html: &str, _text: Option<&str>) -> Result<(), String> {
-    let ctx = ClipboardContext::new().map_err(|err| format!("打开剪贴板失败: {err}"))?;
-    ctx.set_html(html.to_string())
-        .map_err(|err| format!("写回 HTML 失败: {err}"))
+/// 一次会话写完全部格式，避免多次清空造成格式丢失及重复历史。
+#[cfg(target_os = "windows")]
+fn write_rich_contents(contents: Vec<clipboard_rs::ClipboardContent>) -> Result<(), String> {
+    use clipboard_rs::ClipboardContent;
+    let _clip =
+        clipboard_win::Clipboard::new_attempts(10).map_err(|e| format!("打开剪贴板失败: {e}"))?;
+    clipboard_win::empty().map_err(|e| e.to_string())?;
+    for content in contents {
+        match content {
+            ClipboardContent::Text(text) => {
+                clipboard_win::set(clipboard_win::formats::Unicode, &text)
+                    .map_err(|e| e.to_string())?
+            }
+            ClipboardContent::Html(html) => {
+                let format = clipboard_win::formats::Html::new().ok_or("注册 HTML 格式失败")?;
+                clipboard_win::set(format, &html).map_err(|e| e.to_string())?;
+            }
+            ClipboardContent::Rtf(rtf) => {
+                let format = clipboard_win::register_format("Rich Text Format")
+                    .ok_or("注册 RTF 格式失败")?;
+                let mut bytes = rtf.into_bytes();
+                if bytes.last() != Some(&0) {
+                    bytes.push(0);
+                }
+                clipboard_win::raw::set_without_clear(format.get(), &bytes)
+                    .map_err(|e| e.to_string())?;
+            }
+            _ => return Err("不支持的富文本格式".into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn write_rich_contents(contents: Vec<clipboard_rs::ClipboardContent>) -> Result<(), String> {
+    ClipboardContext::new()
+        .map_err(|e| e.to_string())?
+        .set(contents)
+        .map_err(|e| format!("恢复富文本失败: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rich_restore_preserves_rtf_with_and_without_html_or_plain_text() {
+        use clipboard_rs::ClipboardContent;
+        let mut entry = ClipboardEntry {
+            id: 1,
+            kind: kind::RICH_TEXT,
+            text: None,
+            text_length: None,
+            html: None,
+            rtf: Some("{\\rtf1 hello}".into()),
+            blob_path: None,
+            files: None,
+            pinned: false,
+            created_at: 0,
+        };
+        assert!(matches!(
+            &rich_contents(&entry).unwrap()[0],
+            ClipboardContent::Rtf(_)
+        ));
+        entry.text = Some("hello".into());
+        entry.html = Some("<b>hello</b>".into());
+        let contents = rich_contents(&entry).unwrap();
+        assert!(matches!(
+            &contents[..],
+            [
+                ClipboardContent::Text(_),
+                ClipboardContent::Html(_),
+                ClipboardContent::Rtf(_)
+            ]
+        ));
+    }
 }

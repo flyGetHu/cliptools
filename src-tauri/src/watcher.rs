@@ -19,8 +19,15 @@ const CONCEALED_FORMATS: [&str; 3] = [
     "ExcludeClipboardContentFromMonitorProcessing",
     "org.nspasteboard.ConcealedType",
 ];
-/// Windows 上密码管理器还会写该格式,值为 "0" 表示不得进入剪贴板历史
+/// Windows 标准使用序列化 DWORD；兼容旧应用写入的 ASCII "0"。
 const CAN_INCLUDE_IN_HISTORY_FORMAT: &str = "CanIncludeInClipboardHistory";
+
+fn excludes_history(value: &[u8]) -> bool {
+    value
+        .get(..4)
+        .is_some_and(|bytes| bytes == 0_u32.to_le_bytes())
+        || value == b"0"
+}
 
 pub const HISTORY_CHANGED_EVENT: &str = "clipboard://history-changed";
 
@@ -88,7 +95,7 @@ impl Recorder {
             .any(|format| format.eq_ignore_ascii_case(CAN_INCLUDE_IN_HISTORY_FORMAT))
         {
             if let Ok(value) = self.ctx.get_buffer(CAN_INCLUDE_IN_HISTORY_FORMAT) {
-                if value.as_slice() == b"0" {
+                if excludes_history(&value) {
                     return true;
                 }
             }
@@ -358,6 +365,15 @@ pub fn spawn(app: AppHandle, store: Arc<Mutex<Store>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_privacy_flag_accepts_windows_dword() {
+        assert!(excludes_history(&0_u32.to_le_bytes()));
+        assert!(!excludes_history(&1_u32.to_le_bytes()));
+        assert!(excludes_history(&[0; 8])); // GlobalAlloc 允许返回有尾部填充的缓冲区
+        assert!(excludes_history(b"0"));
+        assert!(!excludes_history(b"1"));
+    }
 
     #[test]
     fn html_to_text_strips_tags_and_keeps_inline_text() {

@@ -1,10 +1,17 @@
 {
   "id": "com.cliptools.clipboard",
   "name": "剪贴板历史",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "cliptoolsApi": "0",
   "main": "dist/index.html",
   "persistent": true,
   "keywords": [],
-  "permissions": ["clipboard:read", "clipboard:write", "clipboard:event", "storage"]
+  "permissions": [
+    "clipboard:read",
+    "clipboard:write",
+    "clipboard:event",
+    "storage"
+  ],
+  "description": "记录复制内容，搜索后直接粘贴回原应用",
+  "searchPlaceholder": "搜索剪贴板历史…"
 }

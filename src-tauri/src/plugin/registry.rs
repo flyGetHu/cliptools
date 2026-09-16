@@ -1,20 +1,30 @@
-//! 插件注册表:扫描插件目录装载 manifest,提供 id / 关键字检索。
-//! 单个插件损坏只记日志跳过,不阻断壳启动。
-
+//! 仅装载编译进宿主的第一方清单。安装目录中的其他目录不会成为插件。
+use super::manifest::PluginManifest;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::plugin::manifest::PluginManifest;
+pub const DEFAULT_PLUGIN_ID: &str = "com.cliptools.clipboard";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltinPlugin {
+    pub id: String,
+    pub directory: String,
+    pub default_hotkey: String,
+}
+
+pub fn builtins() -> Vec<BuiltinPlugin> {
+    serde_json::from_str(include_str!("../../../plugins/builtin.json"))
+        .expect("仓库内置插件清单必须有效")
+}
 
 #[derive(Debug, Clone)]
 pub struct RegisteredPlugin {
     pub manifest: PluginManifest,
-    /// 插件根目录(plugin.json 所在目录)。目录名与插件 id 不要求一致,
-    /// 资源定位(plugin://)一律以注册表里的 root 为准
     pub root: PathBuf,
 }
 
-/// 插件运行时状态,setup 时装载一次;protocol 资源定位与 plugin_api 鉴权共用
 pub struct PluginState {
     pub registry: PluginRegistry,
 }
@@ -25,52 +35,35 @@ pub struct PluginRegistry {
 }
 
 impl PluginRegistry {
-    /// 扫描插件基目录的每个子目录,读取并校验 plugin.json。
-    /// id 冲突时保留先装载的,后到的拒绝并记日志。
-    pub fn scan(base: &Path) -> Self {
+    pub fn load_builtins(base: &Path) -> Self {
         let mut registry = Self::default();
-        // canonicalize 使 root 与 protocol handler 里的 canonical 路径同形(starts_with 可比)
-        let base = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
-        let Ok(entries) = std::fs::read_dir(&base) else {
-            log::warn!("插件目录不可读,跳过扫描: {}", base.display());
-            return registry;
-        };
-        let mut roots: Vec<PathBuf> = entries
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect();
-        roots.sort();
-        for root in roots {
-            let manifest_path = root.join("plugin.json");
-            if !manifest_path.is_file() {
-                log::warn!("跳过无 plugin.json 的目录: {}", root.display());
-                continue;
-            }
-            match std::fs::read_to_string(&manifest_path)
-                .map_err(|err| err.to_string())
-                .and_then(|json| PluginManifest::parse(&json))
-            {
-                Ok(manifest) => {
-                    if registry.plugins.contains_key(&manifest.id) {
-                        log::error!("插件 id {} 冲突,拒绝装载 {}", manifest.id, root.display());
-                        continue;
-                    }
-                    log::info!(
-                        "已装载插件 {} v{}(persistent={}, permissions=[{}])",
-                        manifest.id,
-                        manifest.version,
-                        manifest.persistent,
-                        manifest.permissions.join(",")
-                    );
-                    let id = manifest.id.clone();
-                    registry
-                        .plugins
-                        .insert(id, RegisteredPlugin { manifest, root });
+        for builtin in builtins() {
+            let result = (|| {
+                let base = base.canonicalize().map_err(|err| err.to_string())?;
+                let root = base
+                    .join(&builtin.directory)
+                    .canonicalize()
+                    .map_err(|err| err.to_string())?;
+                if !root.starts_with(&base) {
+                    return Err("内置插件目录越界".to_string());
                 }
-                Err(err) => {
-                    log::error!("插件 manifest 无效({}): {err}", root.display());
+                let json = std::fs::read_to_string(root.join("plugin.json"))
+                    .map_err(|err| err.to_string())?;
+                let manifest = PluginManifest::parse(&json)?;
+                if manifest.id != builtin.id {
+                    return Err("manifest id 与内置清单不匹配".to_string());
                 }
+                let entry = super::protocol::safe_join(&root, Path::new(&manifest.main))
+                    .filter(|path| path.is_file())
+                    .ok_or_else(|| "内置插件入口缺失，请重新构建或安装应用".to_string())?;
+                log::info!("已装载内置插件 {}: {}", manifest.id, entry.display());
+                Ok(RegisteredPlugin { manifest, root })
+            })();
+            match result {
+                Ok(plugin) => {
+                    registry.plugins.insert(builtin.id, plugin);
+                }
+                Err(err) => log::error!("内置插件 {} 不可用: {err}", builtin.id),
             }
         }
         registry
@@ -89,81 +82,47 @@ impl PluginRegistry {
 mod tests {
     use super::*;
 
-    struct TempPlugins(PathBuf);
-
-    impl TempPlugins {
-        fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("cliptools-registry-{}-{tag}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("创建测试插件目录失败");
-            Self(dir)
-        }
-
-        fn add(&self, dir_name: &str, manifest_json: &str) {
-            let dir = self.0.join(dir_name);
-            std::fs::create_dir_all(&dir).expect("创建插件目录失败");
-            std::fs::write(dir.join("plugin.json"), manifest_json).expect("写 manifest 失败");
-        }
-    }
-
-    impl Drop for TempPlugins {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    const MANIFEST_A: &str = r#"{"id":"a.x","name":"A","version":"0.1.0","main":"index.html",
-        "keywords":[{"command":"aa"}],"permissions":["storage"]}"#;
-    const MANIFEST_B: &str =
-        r#"{"id":"b.x","name":"B","version":"0.2.0","main":"dist/index.html","persistent":true}"#;
-
     #[test]
-    fn scan_loads_valid_plugins() {
-        let temp = TempPlugins::new("loads");
-        temp.add("a", MANIFEST_A);
-        temp.add("b", MANIFEST_B);
-        let registry = PluginRegistry::scan(&temp.0);
-        assert_eq!(registry.list().count(), 2);
-        assert!(registry.get("a.x").is_some());
-        assert!(registry.get("b.x").unwrap().manifest.persistent);
-        assert_eq!(
-            registry
-                .list()
-                .find(|p| p.manifest.id == "a.x")
-                .unwrap()
-                .manifest
-                .keywords
-                .iter()
-                .map(|kw| kw.command.as_str())
-                .collect::<Vec<_>>(),
-            vec!["aa"]
-        );
-    }
-
-    #[test]
-    fn scan_skips_invalid_and_conflicting() {
-        let temp = TempPlugins::new("skips");
-        temp.add("good", MANIFEST_A);
-        // 无效 manifest(缺 name)
-        temp.add(
-            "broken",
-            r#"{"id":"z.z","version":"1.0.0","main":"i.html"}"#,
-        );
-        // 与 good 的 id 冲突
-        temp.add("dup", MANIFEST_A);
-        // 无 plugin.json 的目录
-        std::fs::create_dir_all(temp.0.join("empty")).unwrap();
-        // 一个非目录文件
-        std::fs::write(temp.0.join("readme.txt"), "x").unwrap();
-
-        let registry = PluginRegistry::scan(&temp.0);
+    fn only_builtins_with_matching_id_and_entry_are_loaded() {
+        let base = std::env::temp_dir().join(format!("cliptools-builtins-{}", std::process::id()));
+        for (dir, id) in [
+            ("clipboard", DEFAULT_PLUGIN_ID),
+            ("json", "external.imposter"),
+            ("external", "external.plugin"),
+        ] {
+            let root = base.join(dir);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                root.join("plugin.json"),
+                serde_json::json!({
+                    "id": id, "name": dir, "version": "0.1.0", "main": "index.html"
+                })
+                .to_string(),
+            )
+            .unwrap();
+            std::fs::write(root.join("index.html"), "test").unwrap();
+        }
+        let registry = PluginRegistry::load_builtins(&base);
         assert_eq!(registry.list().count(), 1);
-        assert!(registry.get("z.z").is_none());
+        assert!(registry.get(DEFAULT_PLUGIN_ID).is_some());
+        assert!(registry.get("external.plugin").is_none());
+        std::fs::remove_file(base.join("clipboard/index.html")).unwrap();
+        assert_eq!(PluginRegistry::load_builtins(&base).list().count(), 0);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
-    fn scan_missing_dir_yields_empty() {
-        let registry = PluginRegistry::scan(Path::new("Z:/definitely-not-exist"));
-        assert_eq!(registry.list().count(), 0);
+    fn builtin_catalog_has_unique_ids_directories_and_valid_shortcuts() {
+        let mut ids = std::collections::HashSet::new();
+        let mut directories = std::collections::HashSet::new();
+        let mut shortcuts = std::collections::HashSet::new();
+        for entry in builtins() {
+            assert!(super::super::manifest::valid_plugin_id(&entry.id));
+            assert!(ids.insert(entry.id));
+            assert!(!entry.directory.contains(['/', '\\', '.']));
+            assert!(directories.insert(entry.directory));
+            assert!(shortcuts.insert(crate::hotkey::validate(&entry.default_hotkey).unwrap().id()));
+        }
+        assert!(ids.contains(DEFAULT_PLUGIN_ID));
     }
 }
