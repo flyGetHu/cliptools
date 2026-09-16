@@ -5,6 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "version:check": "node scripts/version.mjs check",
+    "version:bump": "node scripts/version.mjs bump",
+    "test:scripts": "node --test scripts/tests/*.test.mjs",
+    "build:app": "node scripts/release.mjs build",
+    "release": "node scripts/release.mjs release",
     "build:plugins": "node scripts/build-plugins.mjs",
     "build": "pnpm build:plugins && node scripts/sync-plugin-resources.mjs && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
