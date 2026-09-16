@@ -2,8 +2,15 @@
 import { computed, ref } from "vue";
 import { KIND, imageUrl, type ClipboardEntry } from "../api/clipboard";
 import ToolIcon from "./ToolIcon.vue";
-const props = defineProps<{ entry: ClipboardEntry; selected: boolean; copied: boolean; index: number; now: number; query: string }>();
-defineEmits<{ select: []; paste: []; menu: [event: MouseEvent] }>();
+import type { PasteGesture } from "../api/settings";
+const props = defineProps<{ entry: ClipboardEntry; selected: boolean; copied: boolean; index: number; now: number; query: string; pasteGesture: PasteGesture | null }>();
+const emit = defineEmits<{ select: []; paste: []; menu: [event: MouseEvent] }>();
+function onClick(event: MouseEvent): void {
+  // A double click also dispatches two clicks. Only its first click may paste in single-click mode.
+  if (props.pasteGesture === "singleClick") {
+    if (event.detail <= 1) emit("paste");
+  } else emit("select");
+}
 const brokenImage = ref(false);
 const preview = computed(() => props.entry.text || (props.entry.kind === KIND.RICH_TEXT ? "富文本内容 · 查看详情" : ""));
 function highlight(text: string): { text: string; match: boolean }[] {
@@ -32,8 +39,8 @@ function fileName(path: string): string { return path.split(/[\\/]/).filter(Bool
 </script>
 <template>
   <div :id="'entry-' + entry.id" class="item" :class="{ selected }" role="option" :aria-selected="selected"
-    tabindex="-1" title="单击选中 · 双击粘贴 · 右键更多操作"
-    @click="$emit('select')" @dblclick="$emit('paste')" @contextmenu.prevent="$emit('menu', $event)">
+    tabindex="-1" :title="pasteGesture === 'singleClick' ? '单击粘贴 · 右键预览或更多操作' : '单击选中 · 双击粘贴 · 右键更多操作'"
+    @click="onClick" @dblclick="pasteGesture === 'doubleClick' && $emit('paste')" @contextmenu.prevent="$emit('menu', $event)">
     <div v-if="entry.kind === KIND.IMAGE" class="image-preview">
       <img v-if="entry.blobPath && !brokenImage" :src="imageUrl(entry.blobPath)" alt="剪贴板图片预览"
         loading="lazy" @error="brokenImage = true" />

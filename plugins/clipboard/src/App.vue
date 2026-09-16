@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import HistoryItem from "./components/HistoryItem.vue";
+import PasteSettings from "./components/PasteSettings.vue";
+import type { PasteGesture } from "./api/settings";
 import ToolIcon from "./components/ToolIcon.vue";
 import {
   KIND, copyEntry, listHistory, onHistoryChanged, pasteEntry, togglePin,
@@ -21,6 +23,9 @@ const error = ref("");
 const notice = ref("");
 const loading = ref(true);
 const busy = ref(false);
+const pasteGesture = ref<PasteGesture | null>(null);
+const showPreferences = ref(false);
+const preferencesButton = ref<HTMLButtonElement | null>(null);
 const now = ref(Date.now());
 const total = ref(0);
 const favoriteCount = ref(0);
@@ -124,7 +129,7 @@ function onListScroll(event: Event): void {
 function selectEntry(id: number): void { selectedId.value = id; list.value?.focus({ preventScroll: true }); }
 async function action(kind: "copy" | "paste" | "pin"): Promise<void> {
   const entry = selected.value;
-  if (!entry || busy.value) return;
+  if (!active || !entry || busy.value) return;
   menu.value = null;
   busy.value = true;
   error.value = "";
@@ -208,6 +213,12 @@ function changeCategory(direction: number): void {
 }
 function handleKey(key: string, ctrl = false): boolean {
   if (confirmDialog.value?.open) { if (key === "Escape") closeConfirm(); return true; }
+  if (showPreferences.value && !showDetail.value) {
+    if (key !== "Escape") return false;
+    showPreferences.value = false;
+    preferencesButton.value?.focus();
+    return true;
+  }
   if (key === "Escape") {
     if (menu.value) { menu.value = null; list.value?.focus(); }
     else if (showDetail.value) closeDetail();
@@ -227,6 +238,7 @@ function handleKey(key: string, ctrl = false): boolean {
 }
 function onWindowKey(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229 || confirmDialog.value?.open) return;
+  if (event.key !== "Escape" && event.target instanceof Element && event.target.closest(".paste-settings")) return;
   if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && selected.value && !showDetail.value) {
     event.preventDefault();
     const rect = document.getElementById("entry-" + selectedId.value)?.getBoundingClientRect();
@@ -267,6 +279,7 @@ onMounted(async () => {
         clockTimer = undefined; notice.value = ""; copiedId.value = null;
         menu.value = null; confirmDialog.value?.close(); confirmTarget.value = null;
         showDetail.value = false; detail.value = null;
+        showPreferences.value = false;
       }),
       await onPluginQuery(text => { query.value = text; if (showDetail.value) closeDetail(); }),
       await onPluginEnter(text => {
@@ -308,13 +321,16 @@ onUnmounted(() => {
         <ToolIcon :name="tab.id" /><span>{{ tab.label }}</span>
         <span v-if="tab.id === 'star' && favoriteCount" class="count">{{ favoriteCount }}</span>
       </button>
+      <button ref="preferencesButton" class="preferences-button" title="剪贴板设置" aria-label="剪贴板设置"
+        :aria-expanded="showPreferences" aria-controls="paste-settings" @click="showPreferences = !showPreferences"><ToolIcon name="settings" /></button>
     </nav>
     <header v-else class="detail-header">
       <button ref="detailBack" class="back-button" @click="closeDetail"><ToolIcon name="back" /> 返回列表</button>
       <span>内容详情</span>
     </header>
+    <PasteSettings v-show="showPreferences && !showDetail" v-model="pasteGesture" @load-error="showPreferences = true" />
     <div v-if="error" class="error" role="alert"><span>{{ error }}</span><button aria-label="关闭错误提示" @click="error = ''"><ToolIcon name="close" /></button></div>
-    <div class="workspace">
+    <div v-show="!showPreferences || showDetail" class="workspace">
       <section v-if="showDetail" class="detail" aria-label="完整内容" :aria-busy="detailLoading">
         <p v-if="detailLoading" class="detail-loading" role="status">正在读取完整内容…</p>
         <template v-else-if="detail">
@@ -332,7 +348,7 @@ onUnmounted(() => {
           <button v-if="error && !loading" class="retry-button" @click="refresh">重新读取</button>
         </div>
         <HistoryItem v-for="(entry, index) in entries" :key="entry.id" :entry="entry" :index="index" :now="now"
-          :query="query" :selected="entry.id === selectedId" :copied="entry.id === copiedId"
+          :query="query" :selected="entry.id === selectedId" :copied="entry.id === copiedId" :paste-gesture="pasteGesture"
           @select="selectEntry(entry.id)" @paste="selectEntry(entry.id); action('paste')" @menu="showMenu($event, entry.id)" />
         <button v-if="entries.length < total" class="load-more" :disabled="loading || loadingMore" @click="loadMore">{{ loadingMore ? "正在加载…" : "加载更多" }}</button>
       </section>
@@ -348,8 +364,9 @@ onUnmounted(() => {
       </aside>
     </div>
     <footer class="status-bar">
-      <span role="status" aria-live="polite">{{ notice || (loading ? "正在搜索…" : showDetail ? "完整内容 · 保留原始格式复制" : total + " 条记录") }}</span>
-      <span class="keyboard-hints"><span><kbd>↑↓</kbd> 选择</span><span><kbd>Enter</kbd> 粘贴</span><span><kbd>/</kbd> 搜索</span></span>
+      <span role="status" aria-live="polite">{{ showPreferences && !showDetail ? "剪贴板设置" : notice || (loading ? "正在搜索…" : showDetail ? "完整内容 · 保留原始格式复制" : total + " 条记录") }}</span>
+      <span v-if="showPreferences && !showDetail" class="keyboard-hints"><span><kbd>Esc</kbd> 返回列表</span></span>
+      <span v-else class="keyboard-hints"><span><kbd>↑↓</kbd> 选择</span><span><kbd>Enter</kbd> 粘贴</span><span><kbd>/</kbd> 搜索</span></span>
     </footer>
     <div v-if="menu" class="context-menu" role="menu" aria-label="条目操作" :style="{ left: menu.x + 'px', top: menu.y + 'px' }">
       <button role="menuitem" @click="action('paste')"><ToolIcon name="paste" />粘贴到原应用<kbd>Enter</kbd></button>
@@ -368,7 +385,9 @@ onUnmounted(() => {
 
 <style scoped>
 .clipboard { height: 100vh; display: flex; flex-direction: column; background: var(--ui-canvas); }
-.filter-bar { display: flex; flex: none; height: 52px; gap: 8px; padding: 4px 68px 0 10px; }
+.filter-bar { display: flex; flex: none; height: 52px; gap: 8px; padding: 4px 12px 0 10px; }
+.preferences-button { display: grid; place-items: center; align-self: center; flex: none; width: 40px; height: 36px; border: 0; border-radius: 5px; color: var(--ui-muted); background: transparent; }
+.preferences-button:hover, .preferences-button[aria-expanded="true"] { color: var(--ui-accent); background: var(--ui-accent-soft); }
 .filter-button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; padding: 0 8px; color: var(--ui-muted); background: transparent; border: 0; border-radius: 7px 7px 0 0; white-space: nowrap; font-size: 14px; }
 .filter-button:hover { color: var(--ui-text); background: var(--ui-hover); }
 .filter-button.active { background: var(--ui-surface); color: var(--ui-text); font-weight: 600; }
@@ -420,5 +439,5 @@ onUnmounted(() => {
 .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .dialog-actions button { padding: 8px 16px; border: 1px solid var(--ui-control-line); border-radius: 5px; background: var(--ui-surface); color: var(--ui-text); }
 .dialog-actions .danger { background: var(--ui-danger); color: var(--ui-surface); border-color: transparent; }
-@media (max-width: 600px) { .filter-bar { gap: 2px; padding-right: 60px; } .filter-button { gap: 6px; font-size: 14px; padding: 0 6px; } .filter-button svg { width: 17px; height: 17px; } .action-rail { width: 56px; } .status-bar { padding: 0 12px; } }
+@media (max-width: 600px) { .filter-bar { gap: 2px; padding-right: 8px; } .filter-button { gap: 6px; font-size: 14px; padding: 0 6px; } .filter-button svg { width: 17px; height: 17px; } .action-rail { width: 56px; } .status-bar { padding: 0 12px; } }
 </style>

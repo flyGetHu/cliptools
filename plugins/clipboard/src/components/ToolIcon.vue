@@ -13,6 +13,7 @@ const paths: Record<string, string> = {
   broom: "M15 3 9 13M7 12l10 5-3 5-11-6zM7 17l-2 3M10 19l-1 2",
   close: "m6 6 12 12M6 18 18 6",
   back: "m10 5-7 7 7 7M3 12h18",
+  settings: "M4 7h4m4 0h8M4 17h8m4 0h4M8 4h4v6H8zM12 14h4v6h-4z",
 };
 </script>
 <template>

@@ -94,6 +94,8 @@ pub fn run() {
             commands::paste_entry,
             commands::toggle_pin,
             commands::get_hotkeys,
+            commands::get_clipboard_paste_gesture,
+            commands::set_clipboard_paste_gesture,
             commands::begin_hotkey_record,
             commands::commit_hotkey_record,
             commands::cancel_hotkey_record,

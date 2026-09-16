@@ -4,7 +4,7 @@ use clipboard_rs::common::RustImage;
 use clipboard_rs::{Clipboard, ClipboardContext, RustImageData};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::settings::SettingsStore;
+use crate::settings::{ClipboardPasteGesture, SettingsStore};
 use crate::store::{Store, HISTORY_LIMIT};
 use crate::types::{kind, ClipboardEntry, HistoryCategory, HistoryPage};
 
@@ -102,6 +102,21 @@ pub async fn get_hotkeys(app: AppHandle) -> Result<Vec<crate::hotkey::HotkeyInfo
 }
 
 #[tauri::command]
+pub fn get_clipboard_paste_gesture(
+    state: State<'_, AppState>,
+) -> Result<ClipboardPasteGesture, String> {
+    Ok(state.settings.get()?.clipboard_paste_gesture)
+}
+
+#[tauri::command]
+pub fn set_clipboard_paste_gesture(
+    state: State<'_, AppState>,
+    gesture: ClipboardPasteGesture,
+) -> Result<(), String> {
+    state.settings.set_clipboard_paste_gesture(gesture)
+}
+
+#[tauri::command]
 pub async fn begin_hotkey_record(app: AppHandle, plugin_id: String) -> Result<(), String> {
     crate::hotkey::begin_record(&app, &plugin_id)
 }
@@ -126,7 +141,7 @@ pub fn copy_entry(state: State<'_, AppState>, id: i64) -> Result<(), String> {
     write_entry_to_clipboard(&entry)
 }
 
-/// 双击/Enter 粘贴回原应用:写剪贴板 → 隐藏面板 → 等焦点回原应用 → 模拟 Ctrl+V。
+/// 粘贴回原应用:写剪贴板 → 隐藏面板 → 等焦点回原应用 → 模拟 Ctrl+V。
 /// async:内含窗口操作与焦点等待,须离开主线程(paste_back 模块)。
 #[tauri::command]
 pub async fn paste_entry(
