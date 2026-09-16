@@ -2,7 +2,7 @@
   "id": "com.cliptools.json",
   "name": "JSON 编辑器",
   "iconText": "JSON",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "cliptoolsApi": "0",
   "main": "dist/index.html",
   "description": "",
