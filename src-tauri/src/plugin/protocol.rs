@@ -228,7 +228,10 @@ mod tests {
         );
         assert!(safe_join(root, Path::new("../secret.js")).is_none());
         assert!(safe_join(root, Path::new("a/../../secret.js")).is_none());
-        // Windows 盘符与 Unix 绝对路径都是独立成分,直接拒绝
+        // 绝对路径直接拒绝:`/etc/passwd` 在双平台都是 RootDir 成分;
+        // 盘符仅 Windows 上是 Prefix 成分,macOS 上 `C:` 只是普通目录名(拼接仍在根内,无越界)
+        assert!(safe_join(root, Path::new("/etc/passwd")).is_none());
+        #[cfg(windows)]
         assert!(safe_join(root, Path::new("C:/Windows/system32")).is_none());
     }
 
