@@ -17,6 +17,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.PageDown, ui.Mods {}, .ClipPage { delta: 1i64 })
         v.key(ui.KeyIn.Home, ui.Mods {}, .MoveSelectionEdge { end: false })
         v.key(ui.KeyIn.End, ui.Mods {}, .MoveSelectionEdge { end: true })
+        v.key(ui.KeyIn.Enter, ui.Mods { shift: true }, .PastePlain)
         v.key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
         v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
         v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
@@ -24,14 +25,22 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
         }
     } else if s.feature == FEATURE_JSON {
+        if s.finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext) }
+        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .JsonFind)
         v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
         v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
     } else if s.feature == FEATURE_HTTP {
+        if body_visible(s) {
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .BodyFind)
+        }
         v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .HttpSend)
         v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .HttpCopyResponse)
         v.key(ui.KeyIn.Char { ch: 104u32 }, ui.Mods { cmd: true, shift: true }, .HttpListMode { mode: HTTP_LIST_HISTORY })
         v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .HttpListMode { mode: HTTP_LIST_FAVORITES })
-        if s.http_list_mode != HTTP_LIST_RESPONSE {
+        if s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
+            v.key(ui.KeyIn.Up, ui.Mods {}, .HttpHistoryMove { delta: -1i64 })
+            v.key(ui.KeyIn.Down, ui.Mods {}, .HttpHistoryMove { delta: 1i64 })
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .HttpHistoryLoad { id: 0i64 })
             v.key(ui.KeyIn.PageUp, ui.Mods {}, .HttpHistoryPage { delta: -1i64 })
             v.key(ui.KeyIn.PageDown, ui.Mods {}, .HttpHistoryPage { delta: 1i64 })
             v.key(ui.KeyIn.Home, ui.Mods {}, .HttpHistoryMove { delta: -9999i64 })
@@ -40,23 +49,20 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true, shift: true }, .HttpHistoryDelete { id: 0i64 })
         }
     }
-    let t = ui.Theme.dark()
+    let t = panel_theme()
     let root_style = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
-        let bar_style = v.style(ui.Style {
-            bg: .Some(t.surface)
-            border_w: 1.0
-            border: .Some(t.border)
-            pad: ui.Insets.xy(12.0, 8.0)
-        })
-        v.row("toolbar", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: bar_style }, { mut v =>
-            action_button(mut v, "tab_clip", "剪贴板  Ctrl+1", if s.feature == FEATURE_CLIPBOARD { .Primary } else { .Ghost }, false, .FeaturePicked { feature: FEATURE_CLIPBOARD })
-            action_button(mut v, "tab_json", "JSON  Ctrl+2", if s.feature == FEATURE_JSON { .Primary } else { .Ghost }, false, .FeaturePicked { feature: FEATURE_JSON })
-            action_button(mut v, "tab_http", "HTTP  Ctrl+3", if s.feature == FEATURE_HTTP { .Primary } else { .Ghost }, false, .FeaturePicked { feature: FEATURE_HTTP })
+        let bar_style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
+        v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
+            nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD })
+            nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
+            nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
             v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "tab_settings", "设置  Ctrl+,", if s.feature == FEATURE_SETTINGS { .Primary } else { .Ghost }, false, .OpenSettings)
-            action_button(mut v, "hide_btn", "隐藏", .Secondary, false, .HidePanel)
+            nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
+            action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
         })
+        let rule = v.style(ui.Style { bg: .Some(t.border) })
+        v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
         if s.feature == FEATURE_CLIPBOARD {
             draw_clipboard(s, mut v)
         } else if s.feature == FEATURE_JSON {
@@ -69,23 +75,66 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     })
 }
 
+priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active: bool, msg: Msg) {
+    let t = panel_theme()
+    let wide = v.width() >= 660.0
+    let st = v.style(ui.Style {
+        bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, 0.16) } else { t.bg })
+        hover_bg: .Some(ui.Color.over_srgb(t.bg, t.accent, 0.12))
+        pressed_bg: .Some(ui.Color.over_srgb(t.bg, t.accent, 0.22))
+        color: .Some(if active { t.accent } else { t.muted })
+        hover_color: .Some(t.text)
+        radius: 7.0
+        pad: ui.Insets.xy(12.0, 5.0)
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        focus_for: v.scope_id().child(key)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: st }, { mut v =>
+        v.on_click(msg.clone())
+        let ink = if active { t.accent } else { t.text }
+        if key == "tab_settings" { icon(mut v, .Settings, ink) }
+        let title = text_style(mut v, ink, 13.0, ui.FACE_MEDIUM)
+        v.text("name", name, title)
+        if wide {
+            let hint = text_style(mut v, ui.Color.from_rgb(0x969EB5u32, 1.0), 11.0, ui.FACE_REGULAR)
+            v.text("shortcut", shortcut, hint)
+        }
+    })
+}
+
 pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = panel_theme()
     let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0) })
-    v.col("settings_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: root_st }, { mut v =>
-        v.row("settings_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-            action_button(mut v, "settings_back", "返回功能", .Secondary, false, .LeaveSettings)
-            section_label(mut v, "settings_title", "设置", t)
-            v.spacer("settings_gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "settings_quit", "退出 cliptools", .Danger, false, .QuitApp)
+    v.scroll("settings_view", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: root_st }, { mut v =>
+        let prefs = panel_style(mut v, t, 12.0)
+        v.col("preferences", ui.Box { w: .Fill, gap: 12.0, style: prefs }, { mut v =>
+            v.row("paste", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                section_label(mut v, "gesture_label", "剪贴板粘贴方式", t)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                let choice = if s.settings.settings.paste_gesture is .SingleClick { 0u64 } else { 1u64 }
+                ui.kit.segments(mut v, "gesture", ["单击粘贴", "双击粘贴"], choice, 220.0, .Dark, |i| .GesturePicked { index: i })
+            })
+            let days = s.retention_choice ?? s.settings.settings.retention_days
+            v.row("retention", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                section_label(mut v, "label", "未收藏记录保留期限", t)
+                v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+                let choice = if days == 7i64 { 1u64 } else if days == 30i64 { 2u64 } else if days == 90i64 { 3u64 } else { 0u64 }
+                ui.kit.segments(mut v, "days", ["不限", "7 天", "30 天", "90 天"], choice, 264.0, .Dark, |i| .RetentionPicked { index: i })
+            })
+            if s.retention_choice is .Some(_) {
+                v.row("confirm_days", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+                    small_label(mut v, "notice", "立即清理 ${days} 天前的未收藏记录，无法撤销", t)
+                    v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+                    action_button(mut v, "ok", "确认清理", .Danger, false, .ApplyRetention)
+                    action_button(mut v, "cancel", "取消", .Ghost, false, .CancelRetention)
+                })
+            } else {
+                small_label(mut v, "limit", "最多保留 500 条未收藏记录。收藏和日期未知的旧记录不按天清理。", t)
+            }
+            ui.kit.switch(mut v, "settings_autostart", "登录 Windows 后自动启动并收起到托盘", s.launch_at_startup, .ToggleAutostart, .Dark)
         })
-        section_label(mut v, "settings_gesture_label", "剪贴板粘贴方式", t)
-        let gesture_choice = if s.settings.settings.paste_gesture is .SingleClick { 0u64 } else { 1u64 }
-        ui.kit.segments(mut v, "settings_gesture", ["单击粘贴", "双击粘贴"], gesture_choice, 300.0, .Dark, |i| .GesturePicked { index: i })
-        section_label(mut v, "settings_startup_label", "开机自启", t)
-        ui.kit.switch(mut v, "settings_autostart", "登录 Windows 后自动启动，隐藏到托盘", s.launch_at_startup, .ToggleAutostart, .Dark)
-        section_label(mut v, "settings_hotkeys_label", "功能快捷键", t)
-        small_label(mut v, "settings_hotkeys_hint", "格式示例：ctrl+alt+j、alt+space；快捷键须包含 Ctrl、Alt 或系统键。修改后回车或点保存生效。", t)
+        section_label(mut v, "settings_hotkeys_label", "全局快捷键", t)
+        small_label(mut v, "settings_hotkeys_hint", "点「录制」后按下组合键，确认后保存。也可以直接输入。", t)
         let labels = ["剪贴板历史", "JSON 格式化", "HTTP 调试"]
         for i in 0..3u64 {
             let label = labels[i].clone()
@@ -100,14 +149,14 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 })
                 v.field(key_name, "快捷键", value, spec, |move next| .HotkeyInputChanged { which: i, value: next })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveHotkey { which: i })
-                action_button(mut v, "hotkey_save", "保存", .Secondary, false, .SaveHotkey { which: i })
+                action_button(mut v, "record", if s.recording == i { "按键中 · Esc 取消" } else { "录制" }, .Ghost, false, .RecordShortcut { which: i })
+                action_button(mut v, "hotkey_save", "保存", .Secondary, s.recording == i, .SaveHotkey { which: i })
             })
             if status.len > 0u64 {
                 let err_st = error_style(mut v, t)
                 v.text("hotkey_error_${i}", status, err_st)
             }
         }
-        small_label(mut v, "settings_quit_hint", "Esc 返回功能页；退出用托盘或右上角按钮；Ctrl+1/2/3 固定用于切换功能。", t)
         if s.settings_load_error.len > 0u64 {
             let load_st = error_style(mut v, t)
             v.text("settings_load_error", s.settings_load_error, load_st)
@@ -119,5 +168,20 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
             let msg_st = ok_style(mut v, t)
             v.text("settings_msg", s.settings_message, msg_st)
         }
+        v.row("settings_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            action_button(mut v, "settings_back", "返回  Esc", .Secondary, false, .LeaveSettings)
+            v.spacer("settings_gap", .Fill, .Fixed { pt: 1.0 })
+            action_button(mut v, "settings_quit", "退出 cliptools", .Ghost, false, .QuitApp)
+        })
+    })
+}
+
+priv fn draw_visit(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let http = s.feature == FEATURE_HTTP
+    v.row("visit", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+        small_label(mut v, "hint", if http { "临时导入 cURL · 原草稿已保留" } else { "临时打开 JSON · 原草稿已保留" }, t)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        action_button(mut v, "back", "返回剪贴板", .Ghost, http && s.http_sending, .ReturnToClip)
+        action_button(mut v, "keep", "设为草稿", .Secondary, false, .KeepClipDraft)
     })
 }

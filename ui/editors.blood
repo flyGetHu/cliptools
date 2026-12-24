@@ -1,0 +1,161 @@
+namespace cliptools.ui
+
+// Mirror only programmatic changes to preserve native selection, IME composition and undo.
+pub struct Editors {
+    pub body: Option<str> = .None
+    pub body_error: str = ""
+    pub source: Option<str> = .None
+    pub preview: Option<str> = .None
+    pub secret: Option<str> = .None
+    pub basic: bool = false
+    pub error: str = ""
+}
+
+pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { cliptools.Win } {
+    if cliptools.editor_input(cliptools.SECRET_EDITOR) is .Some(value) {
+        if s.reset_body { panes.secret = .None; return true }
+        panes.secret = .Some(value.clone())
+        let commands = ui.Cmds.new<Msg>()
+        if panes.basic { update(mut s, .HttpAuthPassChanged { value }, mut commands) }
+        else { update(mut s, .HttpAuthTokenChanged { value }, mut commands) }
+        return true
+    }
+    if cliptools.editor_input(cliptools.BODY_EDITOR) is .Some(text) {
+        // A load or return can race the last native change in the same event batch.
+        if s.reset_body { return true }
+        // RichEdit returns LF. Retain CRLF when editing a Windows-style request.
+        let windows = s.http_body.contains("\r\n") && !s.http_body.replace("\r\n", "").contains("\n")
+        let value = if windows { text.replace("\n", "\r\n") } else { text.clone() }
+        panes.body = .Some(value.clone())
+        let commands = ui.Cmds.new<Msg>()
+        update(mut s, .HttpBodyChanged { value }, mut commands)
+        return true
+    }
+    if cliptools.editor_input(cliptools.SOURCE_EDITOR) is .Some(text) {
+        if s.reset_source { return true }
+        panes.source = .Some(text.clone())
+        let commands = ui.Cmds.new<Msg>()
+        update(mut s, .JsonTextChanged { value: text }, mut commands)
+        return true
+    }
+    false
+}
+
+priv fn show_editor(index: u32, box: Option<ui.Rect>, text: str, mut last: Option<str>, focus: bool) -> bool needs { cliptools.Win } {
+    if box is .Some(r) {
+        if r.w > 64.0 && r.h > 10.0 {
+            let ok = cliptools.Win.editor_show(index, r.x, r.y, r.w, r.h, if focus { 1u32 } else { 0u32 })
+            if ok == 0u32 { return false }
+            if last is .Some(prev) && prev == text { return true }
+            cliptools.Win.editor_set(index, if last is .None { 1u32 } else { 0u32 }, std.bytes.of_str(text))
+            last = .Some(text.clone())
+            return true
+        }
+    }
+    cliptools.Win.editor_hide(index)
+    false
+}
+
+pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { cliptools.Win } {
+    let ix = runner.find_slot(ui.app.MAIN) ?? return false
+    let leased = runner.take_slot(ix)
+    if move leased is .Some(lw) {
+        defer runner.restore_slot(ix, move lw)
+        let root = ui.key("root").child("json_view")
+        let changed = false
+        let slot = cliptools.Win.quick_slot()
+        let list = ui.key("root").child("clip").child("clip_body").child("clip_list_col").child("clip_list")
+        if s.visible && s.feature == FEATURE_CLIPBOARD && lw.session.scene.rect_of(list) is .Some(r) {
+            if slot > 0u32 {
+                let commands = ui.Cmds.new<Msg>()
+                update(mut s, .QuickPaste { index: slot.to_u64() - 1u64 }, mut commands)
+                changed = true
+            }
+            let lines = cliptools.Win.panel_wheel(r.x, r.y, r.w, r.h)
+            if lines != 0i32 {
+                scroll_history(mut s, lines.to_i64())
+                changed = true
+            }
+        } else {
+            let _ = cliptools.Win.panel_wheel(0.0, 0.0, 0.0, 0.0)
+        }
+        let http = ui.key("root").child("http_view")
+        if s.visible && s.feature == FEATURE_HTTP && s.http_auth_kind != AUTH_NONE && s.http_tab == TAB_AUTH {
+            let slot = http.child("http_request_card").child("auth").child("credential").child("secret")
+            panes.basic = s.http_auth_kind == AUTH_BASIC
+            let value = if panes.basic { s.http_auth_pass.clone() } else { s.http_auth_token.clone() }
+            let _ = show_editor(cliptools.SECRET_EDITOR, lw.session.scene.rect_of(slot), value, mut panes.secret, false)
+        } else {
+            cliptools.Win.editor_hide(cliptools.SECRET_EDITOR)
+        }
+        if s.reset_source {
+            panes.source = .None
+            panes.error = ""
+            s.reset_source = false
+        }
+        if s.reset_body {
+            panes.body = .None
+            panes.body_error = ""
+            s.reset_body = false
+        }
+        if s.visible && body_visible(s) {
+            let slot = http.child("http_request_card").child("body_editor").child("body_text")
+            if show_editor(cliptools.BODY_EDITOR, lw.session.scene.rect_of(slot), s.http_body, mut panes.body, s.focus_body) {
+                s.focus_body = false
+                if s.body_error != panes.body_error {
+                    panes.body_error = s.body_error.clone()
+                    cliptools.Win.editor_error(cliptools.BODY_EDITOR, std.bytes.of_str(panes.body_error))
+                }
+                if s.body_find_next {
+                    s.body_find_next = false
+                    let found = cliptools.Win.editor_find(cliptools.BODY_EDITOR, std.bytes.of_str(s.body_find_text)) != 0u32
+                    s.http_message = if found { "" } else { "未找到匹配项" }
+                    changed = true
+                }
+            }
+        } else {
+            cliptools.Win.editor_hide(cliptools.BODY_EDITOR)
+        }
+        if s.visible && s.feature == FEATURE_JSON {
+            let source = s.json_original ?? s.json_text.clone()
+            let box = lw.session.scene.rect_of(root.child("editor"))
+            let live = show_editor(cliptools.SOURCE_EDITOR, box, source, mut panes.source, s.focus_field_ticks > 0u64 && !s.finding)
+            if live {
+                if !s.finding { s.focus_field_ticks = 0u64 }
+                if s.json_error != panes.error {
+                    panes.error = s.json_error.clone()
+                    cliptools.Win.editor_error(cliptools.SOURCE_EDITOR, std.bytes.of_str(panes.error))
+                }
+                if s.find_next {
+                    s.find_next = false
+                    let found = cliptools.Win.editor_find(cliptools.SOURCE_EDITOR, std.bytes.of_str(s.find_text)) != 0u32
+                    s.json_message = if found { "" } else { "未找到匹配项" }
+                    changed = true
+                }
+            }
+            let preview = lw.session.scene.rect_of(root.child("preview"))
+            let result = s.json_types ?? s.json_text.clone()
+            let _ = show_editor(cliptools.PREVIEW_EDITOR, preview, result, mut panes.preview, false)
+        } else {
+            cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
+            if s.visible && s.feature == FEATURE_HTTP && s.http_response is .Some(response) {
+                let slot = http.child("http_response_card").child("http_resp_body")
+                let result = if s.http_raw { response.body.clone() } else { s.http_pretty ?? response.body.clone() }
+                let _ = show_editor(cliptools.PREVIEW_EDITOR, lw.session.scene.rect_of(slot), result, mut panes.preview, false)
+            } else { cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR) }
+        }
+        return changed
+    }
+    false
+}
+
+pub fn scroll_history(mut s: State, lines: i64) {
+    let n = s.clip_entries.len()
+    if n <= CLIP_WINDOW { return }
+    let top = std.num.clamp(s.clip_window_start.to_i64() + lines, 0i64, (n - CLIP_WINDOW).to_i64()).to_u64()
+    let selected = clip_index_of(s, s.clip_selected) ?? top
+    let index = std.num.clamp(selected, top, top + CLIP_WINDOW - 1u64)
+    s.clip_window_start = top
+    s.clip_selected = s.clip_entries[index].id
+    refresh_detail(mut s)
+}

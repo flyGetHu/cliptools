@@ -1,8 +1,53 @@
 /// Small reusable view builders so the feature views stay readable.
 namespace cliptools.ui
 
+pub fn panel_theme() -> ui.Theme {
+    let t = ui.Theme.dark()
+    t.bg = ui.Color.from_rgb(0x14151Du32, 1.0)
+    t.surface = ui.Color.from_rgb(0x1D2029u32, 1.0)
+    t.border = ui.Color.from_rgb(0x36394Cu32, 1.0)
+    t.muted = ui.Color.from_rgb(0xACB4C4u32, 1.0)
+    t.accent = ui.Color.from_rgb(0xAFB7FFu32, 1.0)
+    t
+}
+
+pub fn panel_style(mut v: ui.View<Msg>, t: ui.Theme, padding: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 9.0
+        pad: ui.Insets.all(padding)
+    })
+}
+
+pub fn empty_note(mut v: ui.View<Msg>, title: str, hint: str, t: ui.Theme) {
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 8.0, justify: .Center, align: .Center }, { mut v =>
+        let heading = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
+        v.text("title", title, heading)
+        let detail = text_style(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+        v.text("hint", hint, detail)
+    })
+}
+
 pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, disabled: bool, msg: Msg) {
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, .Dark, msg.clone())
+    if kind is .Primary && disabled {
+        ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, size: .Md, disabled }, .Dark, msg.clone())
+    } else if kind is .Primary {
+        let st = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(0x545BCCu32, 1.0))
+            hover_bg: .Some(ui.Color.from_rgb(0x646BE0u32, 1.0))
+            pressed_bg: .Some(ui.Color.from_rgb(0x454BBCu32, 1.0))
+            color: .Some(ui.Color.from_rgb(0xFFFFFFu32, 1.0))
+            radius: 6.0
+            pad: ui.Insets.xy(12.0, 5.0)
+            font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+            focus_for: v.scope_id().child(key)
+        })
+        v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
+    } else {
+        ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, .Dark, msg.clone())
+    }
 }
 
 pub fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
@@ -14,7 +59,10 @@ pub fn field_spec(mut v: ui.View<Msg>, t: ui.Theme, w: ui.Sizing) -> ui.FieldSpe
         bg: .Some(t.surface)
         color: .Some(t.text)
         border_w: 1.0
-        border: .Some(t.border)
+        border: .Some(ui.Color.from_rgb(0x464D5Du32, 1.0))
+        hover_border: .Some(t.muted)
+        pressed_border: .Some(t.accent)
+        caret_ink: .Some(t.accent)
         radius: 6.0
         pad: ui.Insets.xy(8.0, 5.0)
     })
@@ -83,11 +131,11 @@ pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color
 }
 
 pub fn error_style(mut v: ui.View<Msg>, t: ui.Theme) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE5484Du32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFF9696u32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
 }
 
 pub fn ok_style(mut v: ui.View<Msg>, t: ui.Theme) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x30A46Cu32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x76DBB1u32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
 }
 
 pub fn section_label(mut v: ui.View<Msg>, key: str, text: str, t: ui.Theme) {

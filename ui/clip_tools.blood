@@ -1,0 +1,132 @@
+namespace cliptools.ui
+
+// Resolve the complete selection once, outside the draw loop.
+pub enum ClipTool {
+    None
+    Json { formatted: str }
+    Curl { request: cliptools.http.HttpRequest }
+}
+
+pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
+    if entry.kind is .Files || entry.kind is .Image { return .None }
+    let raw = entry.text ?? return .None
+    let text = raw.trim()
+    if text.starts_with("{") || text.starts_with("[") {
+        return try { ClipTool.Json { formatted: cliptools.json.format(text, false)? } }
+            catch { cliptools.json.Error { .. } => .None }
+    }
+    if text.starts_with("curl") || text.starts_with("CURL") {
+        return try { ClipTool.Curl { request: cliptools.http.import_curl(text)? } }
+            catch { cliptools.http.CurlError { .. } => .None }
+    }
+    .None
+}
+
+pub struct JsonVisit {
+    pub draft: cliptools.JsonDraft
+    pub types: Option<str>
+    pub error: str
+}
+
+pub struct HttpVisit {
+    pub draft: cliptools.http.HttpRequest
+    pub timeout: str
+    pub tab: u64
+    pub user: str
+    pub pass: str
+    pub token: str
+    pub response: Option<cliptools.http.HttpResponse>
+    pub pretty: Option<str>
+    pub raw: bool
+}
+
+priv fn current_http_draft(s: State) -> cliptools.http.HttpRequest {
+    let draft = http_request_from_state(s)
+    draft.method = s.http_method.clone()
+    draft.url = s.http_url.clone()
+    draft.body = s.http_body.clone()
+    draft
+}
+
+priv fn open_clip_tool(mut s: State) {
+    match s.clip_tool.clone() {
+        .None => return
+        .Json { formatted } => {
+            if s.json_visit is .None {
+                let draft = cliptools.JsonDraft { text: s.json_text.clone(), expr: s.json_expr.clone(), original: s.json_original.clone() }
+                s.json_visit = .Some(JsonVisit { draft, types: s.json_types.clone(), error: s.json_error.clone() })
+            }
+            s.reset_source = true
+            s.json_text = formatted
+            s.json_expr = ""
+            s.json_original = .None
+            s.json_types = .None
+            s.json_error = ""
+            s.json_message = ""
+            s.finding = false
+            s.feature = FEATURE_JSON
+        }
+        .Curl { request } => {
+            if s.http_sending || s.http_pending_send {
+                s.clip_status = "请等当前 HTTP 请求结束后再导入"
+                return
+            }
+            if s.http_visit is .None {
+                s.http_visit = .Some(HttpVisit {
+                    draft: current_http_draft(s), timeout: s.http_timeout.clone(), tab: s.http_tab
+                    user: s.http_auth_user.clone(), pass: s.http_auth_pass.clone(), token: s.http_auth_token.clone()
+                    response: s.http_response.clone(), pretty: s.http_pretty.clone(), raw: s.http_raw
+                })
+            }
+            http_load_request(mut s, request)
+            s.http_response = .None
+            s.http_pretty = .None
+            s.http_error = ""
+            s.http_message = ""
+            s.feature = FEATURE_HTTP
+        }
+    }
+    s.last_click_id = 0i64
+    s.focus_field_ticks = 3u64
+}
+
+priv fn return_to_clip(mut s: State) {
+    if s.feature == FEATURE_JSON && s.json_visit is .Some(old) {
+        s.reset_source = true
+        s.json_text = old.draft.text.clone()
+        s.json_expr = old.draft.expr.clone()
+        s.json_original = old.draft.original.clone()
+        s.json_types = old.types.clone()
+        s.json_error = old.error.clone()
+        s.json_message = ""
+        s.finding = false
+        s.json_visit = .None
+    } else if s.feature == FEATURE_HTTP && !s.http_sending && !s.http_pending_send && s.http_visit.clone() is .Some(old) {
+        http_load_request(mut s, old.draft)
+        s.http_timeout = old.timeout.clone()
+        s.http_tab = old.tab
+        s.http_auth_user = old.user.clone()
+        s.http_auth_pass = old.pass.clone()
+        s.http_auth_token = old.token.clone()
+        s.http_response = old.response.clone()
+        s.http_pretty = old.pretty.clone()
+        s.http_raw = old.raw
+        s.http_error = ""
+        s.http_message = ""
+        s.http_visit = .None
+    } else { return }
+    s.feature = FEATURE_CLIPBOARD
+    s.focus_field_ticks = 3u64
+}
+
+priv fn keep_clip_draft(mut s: State) {
+    if s.feature == FEATURE_JSON && s.json_visit is .Some(_) {
+        s.json_visit = .None
+        mark_json_draft(mut s)
+        s.json_message = "已设为草稿"
+    } else if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) {
+        s.http_visit = .None
+        mark_http_draft(mut s)
+        s.http_message = "已设为草稿"
+    }
+}

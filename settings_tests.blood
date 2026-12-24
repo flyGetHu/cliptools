@@ -48,3 +48,19 @@ test "paste gesture survives restart and hotkey updates" {
         assert saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) == .Some("ctrl+shift+v")
     }
 }
+
+test "pause and retention persist, invalid dates never enable cleanup" {
+    let invalid = cliptools.parse_settings("{\"retentionDays\":-1}")?
+    assert invalid.retention_days == 0i64
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-capture")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.SettingsStore.open(dir)
+        let ok = try { store.save_capture(true, 30i64)?; true } catch { cliptools.SettingsError { .. } => false }
+        assert ok
+        let saved = cliptools.SettingsStore.open(dir).get()
+        assert saved.paused
+        assert saved.retention_days == 30i64
+    }
+}

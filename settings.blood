@@ -14,6 +14,8 @@ pub struct Settings {
     pub clipboard_hotkey: str = "alt+space"
     pub json_hotkey: str = "ctrl+alt+j"
     pub http_hotkey: str = "ctrl+alt+h"
+    pub paused: bool = false
+    pub retention_days: i64 = 0i64
     pub paste_gesture: PasteGesture = PasteGesture.DoubleClick
 }
 
@@ -59,6 +61,13 @@ pub fn parse_settings(text: str) -> Settings fails { SettingsError } {
                         }
                         _ => ()
                     }
+                } else if field.key == "clipboardPaused" {
+                    if field.value is .Bool { value: paused } { settings.paused = paused }
+                } else if field.key == "retentionDays" {
+                    if field.value is .Number { value: raw } {
+                        let days = std.text.parse_i64(raw) ?? 0i64
+                        if days == 7i64 || days == 30i64 || days == 90i64 { settings.retention_days = days }
+                    }
                 } else if field.key == "clipboardPasteGesture" {
                     match field.value {
                         .Str { value: v } => {
@@ -98,6 +107,10 @@ pub fn serialize_settings(s: Settings) -> str {
     } else {
         out.push("\"doubleClick\"")
     }
+    out.push(",\n  \"clipboardPaused\": ")
+    out.push(if s.paused { "true" } else { "false" })
+    out.push(",\n  \"retentionDays\": ")
+    std.text.push_i64(mut out, s.retention_days)
     out.push("\n}\n")
     out
 }
@@ -147,6 +160,14 @@ pub fn SettingsStore.set_hotkey(mut store: SettingsStore, plugin_id: str, shortc
 pub fn SettingsStore.set_paste_gesture(mut store: SettingsStore, gesture: PasteGesture) needs { std.sys.Fs } fails { SettingsError } {
     let next = store.settings.clone()
     next.paste_gesture = gesture
+    write_settings(store.path, next)?
+    store.settings = next
+}
+
+pub fn SettingsStore.save_capture(mut store: SettingsStore, paused: bool, days: i64) needs { std.sys.Fs } fails { SettingsError } {
+    let next = store.settings.clone()
+    next.paused = paused
+    next.retention_days = days
     write_settings(store.path, next)?
     store.settings = next
 }

@@ -3,10 +3,6 @@ namespace cliptools.win_tests
 test "win platform helpers respond" {
     provide { cliptools.Win } {
         assert cliptools.tick_ms() > 0u32
-        let x = cliptools.center_x(760u32)
-        let y = cliptools.center_y(640u32)
-        assert x >= 0i32
-        assert y >= 0i32
         let _ = cliptools.clip_sequence()
         assert (cliptools.foreground_is_ours() || true)
     }

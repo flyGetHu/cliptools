@@ -35,3 +35,207 @@ test "search window centers the match and respects unicode widths" {
         assert false
     }
 }
+
+priv fn dispatch(mut s: cliptools.ui.State, move msg: cliptools.ui.Msg) {
+    let commands = ui.Cmds.new<cliptools.ui.Msg>()
+    cliptools.ui.update(mut s, move msg, mut commands)
+}
+
+test "clearing search keeps the category and cancels history deletion" {
+    let s = cliptools.ui.State { clip_query: "test", clip_category: .Star, confirm_clear: true }
+    dispatch(mut s, .ClearQuery)
+    assert s.clip_query == ""
+    assert s.clip_category is .Star
+    assert !s.confirm_clear
+    dispatch(mut s, .ConfirmClear)
+    assert !s.pending_clear
+}
+
+test "failed JSON filtering cannot replace the source or copy a stale result" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_JSON, json_text: r#"{"a":1}"# }
+    dispatch(mut s, .JsonExprChanged { value: ".a" })
+    assert s.json_text == "1"
+    dispatch(mut s, .JsonExprChanged { value: ".a[" })
+    assert s.json_error.len > 0u64
+    dispatch(mut s, .JsonCopy)
+    assert s.pending_copy_text is .None
+    dispatch(mut s, .JsonAdoptFilter)
+    assert s.json_expr == ".a["
+    assert s.json_text == r#"{"a":1}"#
+    dispatch(mut s, .JsonExprChanged { value: ".a" })
+    dispatch(mut s, .JsonTextChanged { value: r#"{"a":2}"# })
+    assert s.json_text == "2"
+    s.json_draft_dirty = false
+    dispatch(mut s, .Escape)
+    assert s.json_text == r#"{"a":2}"#
+    assert s.json_expr == ""
+    assert s.json_draft_dirty
+}
+
+test "import and format exit TypeScript and copy the displayed JSON" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_JSON, json_types: .Some("old") }
+    cliptools.ui.json_import_text(mut s, "[1,2]")
+    assert s.json_types is .None
+    dispatch(mut s, .JsonTypescript)
+    assert s.json_types is .Some(_)
+    dispatch(mut s, .JsonFormat { compact: true })
+    assert s.json_types is .None
+    dispatch(mut s, .JsonCopy)
+    assert (s.pending_copy_text ?? "") == "[1,2]"
+    cliptools.ui.json_import_text(mut s, "invalid")
+    assert s.json_text == "invalid"
+    assert s.json_error.len > 0u64
+    assert s.json_message == ""
+}
+
+test "HTTP escape cancels clear first and sending restores the body view" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP, http_list_mode: cliptools.ui.HTTP_LIST_HISTORY }
+    dispatch(mut s, .HttpHistoryClearAsk)
+    dispatch(mut s, .Escape)
+    assert !s.http_clear_confirm
+    assert s.http_list_mode == cliptools.ui.HTTP_LIST_HISTORY
+    dispatch(mut s, .HttpHeadersToggle)
+    dispatch(mut s, .HttpSend)
+    assert s.http_pending_send
+    assert !s.http_show_headers
+    assert s.http_list_mode == cliptools.ui.HTTP_LIST_RESPONSE
+}
+
+test "quick paste follows the scrolled window and does not paste a missing row" {
+    let s = cliptools.ui.State {}
+    for i in 1..13u64 {
+        s.clip_entries.push(cliptools.ClipboardEntry { id: i.to_i64() })
+    }
+    s.clip_selected = 1i64
+    cliptools.ui.scroll_history(mut s, 2i64)
+    assert s.clip_selected == 3i64
+    dispatch(mut s, .QuickPaste { index: 8u64 })
+    assert s.pending_paste_entry == 11i64
+    s.pending_paste_entry = 0i64
+    dispatch(mut s, .QuickPaste { index: 9u64 })
+    assert s.pending_paste_entry == 0i64
+    cliptools.ui.scroll_history(mut s, 100i64)
+    assert s.clip_window_start == 3u64
+    cliptools.ui.scroll_history(mut s, -100i64)
+    assert s.clip_window_start == 0u64
+}
+
+test "pasting a curl command imports only and history search ignores case" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
+    dispatch(mut s, .HttpUrlChanged { value: "curl -X POST 'https://example.org/items' -d 'abc'" })
+    assert s.http_method == "POST"
+    assert s.http_url == "https://example.org/items"
+    assert !s.http_pending_send
+    assert !s.http_sending
+    let row = cliptools.http.HttpHistoryEntry { id: 2i64, request: cliptools.ui.http_request_from_state(s) }
+    s.http_store.entries.push(row)
+    dispatch(mut s, .HttpSearch { value: "ITems" })
+    assert s.http_list_total == 1i64
+    dispatch(mut s, .HttpSearch { value: "get" })
+    assert s.http_list_total == 0i64
+    dispatch(mut s, .HttpSearch { value: "post" })
+    assert s.http_list_total == 1i64
+}
+
+test "pretty JSON response keeps original content and skips truncated data" {
+    let r = cliptools.http.HttpResponse { body: "{\"v\":1234567890123456789}" }
+    let pretty = cliptools.ui.response_preview(r) ?? ""
+    assert pretty.contains("\n")
+    assert pretty.contains("1234567890123456789")
+    r.truncated = true
+    assert cliptools.ui.response_preview(r) is .None
+}
+
+test "relative time does not treat old uptime as a date" {
+    let now = 1798101000000i64
+    assert cliptools.ui.relative_time(now, 80000i64) == ""
+    assert cliptools.ui.relative_time(now, now - 60000i64) == "1 分钟前"
+    assert cliptools.ui.relative_time(now, now - cliptools.DAY_MS) == "1 天前"
+}
+
+test "imported credentials are masked when switching requests" {
+    assert cliptools.ui.sensitive_header(" Authorization ")
+    assert cliptools.ui.sensitive_header("x-API-Key")
+    assert !cliptools.ui.sensitive_header("Content-Type")
+    let s = cliptools.ui.State {}
+    dispatch(mut s, .HttpRevealHeader { index: 0u64 })
+    assert s.revealed_header is .Some(_)
+    cliptools.ui.http_load_request(mut s, cliptools.http.HttpRequest {})
+    assert s.revealed_header is .None
+}
+
+test "history tools are offered only for usable text and never overwrite a draft on return" {
+    let entry = cliptools.ClipboardEntry { text: .Some("[not valid]") }
+    assert cliptools.ui.clip_tool(entry) is .None
+    entry.text = .Some("curl -X")
+    assert cliptools.ui.clip_tool(entry) is .None
+    entry.text = .Some("[1,2]")
+    entry.kind = .Files
+    assert cliptools.ui.clip_tool(entry) is .None
+    entry.kind = .Image
+    assert cliptools.ui.clip_tool(entry) is .None
+    entry.kind = .RichText
+    let s = cliptools.ui.State {
+        clip_tool: cliptools.ui.clip_tool(entry), clip_category: .Star, clip_window_start: 7u64
+        clip_query: "1", clip_selected: 42i64, json_text: "1", json_expr: ".a", json_original: .Some(r#"{"a":1}"#)
+    }
+    dispatch(mut s, .OpenClipTool)
+    assert s.feature == cliptools.ui.FEATURE_JSON && s.json_text.contains("2")
+    dispatch(mut s, .JsonTextChanged { value: "temp" })
+    assert !s.json_draft_dirty && s.pending_copy_text is .None
+    dispatch(mut s, .Escape)
+    assert s.json_expr == ".a" && s.json_text == "1"
+    assert (s.json_original ?? "") == r#"{"a":1}"#
+    assert s.clip_category is .Star && s.clip_window_start == 7u64
+    assert s.clip_query == "1" && s.clip_selected == 42i64
+    dispatch(mut s, .OpenClipTool)
+    dispatch(mut s, .KeepClipDraft)
+    assert s.json_draft_dirty && s.json_visit is .None
+}
+
+test "temporary curl import preserves unsaved HTTP fields and waits for send" {
+    let entry = cliptools.ClipboardEntry { text: .Some("curl https://example.org --data-raw 'sample'") }
+    let s = cliptools.ui.State {
+        clip_tool: cliptools.ui.clip_tool(entry), http_url: "  unfinished", http_timeout: "0."
+        http_body: "old", http_body_type: cliptools.ui.BODY_FORM, http_draft_dirty: true
+    }
+    dispatch(mut s, .OpenClipTool)
+    assert s.feature == cliptools.ui.FEATURE_HTTP && s.http_body == "sample"
+    assert !s.http_pending_send && !s.http_sending && s.pending_copy_text is .None
+    dispatch(mut s, .HttpBodyChanged { value: "temp" })
+    dispatch(mut s, .ReturnToClip)
+    assert s.http_body == "old" && s.http_timeout == "0." && s.http_url == "  unfinished"
+    assert s.http_draft_dirty && s.http_body_type == cliptools.ui.BODY_FORM
+    assert cliptools.ui.http_request_from_state(s).body == ""
+}
+
+test "request body formatting preserves numbers and invalid input" {
+    let raw = r#"{"z":123456789012345678901,"a":true}"#
+    let s = cliptools.ui.State { http_body_type: cliptools.ui.BODY_RAW }
+    dispatch(mut s, .HttpBodyChanged { value: raw.clone() })
+    assert cliptools.ui.http_request_from_state(s).body == raw
+    dispatch(mut s, .BodyFormat)
+    assert s.http_body.starts_with("{\n    \"z\": 123456789012345678901,")
+    dispatch(mut s, .HttpBodyChanged { value: "{\n bad" })
+    dispatch(mut s, .BodyFormat)
+    assert s.http_body == "{\n bad" && s.body_error.contains("第 2 行")
+    dispatch(mut s, .HttpBodyTypePicked { index: cliptools.ui.BODY_FORM })
+    assert cliptools.ui.http_request_from_state(s).body == ""
+    dispatch(mut s, .HttpBodyTypePicked { index: cliptools.ui.BODY_RAW })
+    assert cliptools.ui.http_request_from_state(s).body == "{\n bad"
+}
+
+test "switching tools keeps the current monitor and the original foreground target" {
+    let s = cliptools.ui.State { visible: false }
+    dispatch(mut s, .HotkeyActivated { id: 2u32 })
+    assert s.visible && s.focus_pending && s.feature == cliptools.ui.FEATURE_JSON
+    s.focus_pending = false
+    dispatch(mut s, .HotkeyActivated { id: 3u32 })
+    assert s.visible && !s.focus_pending && s.feature == cliptools.ui.FEATURE_HTTP
+    dispatch(mut s, .FeaturePicked { feature: cliptools.ui.FEATURE_CLIPBOARD })
+    assert s.visible && !s.focus_pending
+    dispatch(mut s, .HotkeyActivated { id: 1u32 })
+    assert !s.visible && !s.focus_pending
+    dispatch(mut s, .HotkeyActivated { id: 1u32 })
+    assert s.visible && s.focus_pending
+}

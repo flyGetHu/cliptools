@@ -103,7 +103,7 @@ pub fn Store.open(data_dir: str) -> Store needs { std.sys.Fs } fails { StoreErro
         std.sys.IoError { .. } => fail StoreError { message: "读取历史文件失败" }
         std.Malformed { .. } => fail StoreError { message: "历史文件不是有效 UTF-8" }
     }
-    if text.trim().len == 0u64 { return store }
+    if text.trim().len == 0u64 { fail StoreError { message: "历史文件为空" } }
     try { store.load(text)? } catch { StoreError { message } =>
         fail StoreError { message: "历史文件损坏：${message}" }
     }
@@ -119,24 +119,18 @@ priv fn Store.load(mut store: Store, text: str) fails { StoreError } {
     let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
         fail StoreError { message: message.clone() }
     }
-    match value {
-        .Object { fields } => {
-            for field in fields {
-                if field.key == "entries" {
-                    match field.value {
-                        .Array { items } => {
-                            for item in items {
-                                if parse_entry(item.clone()) is .Some(entry) {
-                                    store.entries.push(entry)
-                                }
-                            }
-                        }
-                        _ => fail StoreError { message: "entries 必须是数组" }
-                    }
+    let rows = field_of(value, "entries") ?? fail StoreError { message: "缺少 entries" }
+    match rows {
+        .Array { items } => {
+            for item in items {
+                let entry = parse_entry(item) ?? fail StoreError { message: "历史条目无效" }
+                if entry.id <= 0i64 || entry.content_hash.len == 0u64 {
+                    fail StoreError { message: "历史条目缺少标识" }
                 }
+                store.entries.push(entry)
             }
         }
-        _ => fail StoreError { message: "顶层必须是对象" }
+        _ => fail StoreError { message: "entries 必须是数组" }
     }
     sort_entries(mut store.entries)
 }
@@ -359,145 +353,6 @@ priv fn delete_blob_if_owned(store: Store, path: str) needs { std.sys.Fs } {
     if parent == store.blobs_dir {
         let _ = std.sys.Fs.remove(path) ?? ()
     }
-}
-
-pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOutcome needs { std.sys.Fs } fails { StoreError } {
-    let next = entry.clone()
-    let has_text = match next.text {
-        .Some(t) => t.trim().len > 0u64
-        .None => false
-    }
-    if !has_text {
-        if next.html is .Some(html) {
-            next.text = .Some(html_to_text(html))
-        } else {
-            next.text = .None
-        }
-    }
-    let hash = ensure_hash(next)
-    next.content_hash = hash.clone()
-    let new_blob_path: Option<str> = .None
-    if next.image_png is .Some(png) {
-        let blob_path = std.path.join(store.blobs_dir, "${hash}.png")
-        try { std.sys.Fs.write(blob_path.clone(), png.clone())? } catch { std.sys.IoError { .. } =>
-            fail StoreError { message: "写入图片文件失败" }
-        }
-        new_blob_path = .Some(blob_path)
-    }
-    let existing: Option<u64> = .None
-    let i = 0u64
-    while i < store.entries.len() {
-        if store.entries[i].content_hash == hash {
-            existing = .Some(i)
-            break
-        }
-        i += 1u64
-    }
-    if existing is .Some(idx) {
-        let updated = store.entries[idx].clone()
-        updated.created_at = now_ms
-        updated.text_length = if updated.text is .Some(t) { char_count(t) } else { 0u64 }
-        // Remove and reinsert so the bumped entry keeps recency ordering.
-        store.entries[idx] = updated.clone()
-        let pos = idx
-        while pos > 0u64 {
-            if is_newer(store.entries[pos], store.entries[pos - 1u64]) {
-                store.entries.swap(pos, pos - 1u64)
-                pos -= 1u64
-            } else {
-                break
-            }
-        }
-        persist(store)?
-        return RecordOutcome.UpdatedExisting { entry: updated }
-    }
-    let inserted = ClipboardEntry {
-        id: store.next_id
-        kind: next.kind
-        text: next.text
-        html: next.html
-        rtf: next.rtf
-        blob_path: new_blob_path
-        files: next.files
-        pinned: false
-        created_at: now_ms
-        content_hash: next.content_hash
-        text_length: 0u64
-        image_width: next.image_width
-        image_height: next.image_height
-    }
-    inserted.text_length = if inserted.text is .Some(t) { char_count(t) } else { 0u64 }
-    store.next_id += 1i64
-    insert_sorted(mut store.entries, inserted.clone())
-    enforce_limit(mut store, HISTORY_LIMIT)
-    persist(store)?
-    RecordOutcome.Inserted { entry: inserted }
-}
-
-pub fn Store.enforce_limit(mut store: Store, keep: i64) needs { std.sys.Fs } {
-    // Entries are ordered newest first, so unpinned entries beyond `keep` are victims.
-    let seen = 0i64
-    let i = 0u64
-    while i < store.entries.len() {
-        if !store.entries[i].pinned {
-            if seen >= keep {
-                let victim = store.entries[i].clone()
-                let _ = store.entries.remove(i) ?? victim.clone()
-                if victim.blob_path is .Some(path) {
-                    delete_blob_if_owned(store, path)
-                }
-                continue
-            }
-            seen += 1i64
-        }
-        i += 1u64
-    }
-}
-
-pub fn Store.clear_unpinned(mut store: Store) needs { std.sys.Fs } fails { StoreError } {
-    enforce_limit(mut store, 0i64)
-    persist(store)?
-}
-
-pub fn Store.get(store: Store, id: i64) -> Option<ClipboardEntry> {
-    for entry in store.entries {
-        if entry.id == id {
-            let found = entry.clone()
-            found.text_length = if found.text is .Some(t) { char_count(t) } else { 0u64 }
-            return .Some(found)
-        }
-    }
-    .None
-}
-
-pub fn Store.toggle_pin(mut store: Store, id: i64) -> Option<ClipboardEntry> needs { std.sys.Fs } fails { StoreError } {
-    let i = 0u64
-    while i < store.entries.len() {
-        if store.entries[i].id == id {
-            store.entries[i].pinned = !store.entries[i].pinned
-            persist(store)?
-            return .Some(store.entries[i].clone())
-        }
-        i += 1u64
-    }
-    .None
-}
-
-pub fn Store.delete(mut store: Store, id: i64) -> bool needs { std.sys.Fs } fails { StoreError } {
-    let i = 0u64
-    while i < store.entries.len() {
-        if store.entries[i].id == id {
-            let victim = store.entries[i].clone()
-            let _ = store.entries.remove(i) ?? victim.clone()
-            if victim.blob_path is .Some(path) {
-                delete_blob_if_owned(store, path)
-            }
-            persist(store)?
-            return true
-        }
-        i += 1u64
-    }
-    false
 }
 
 pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, category: HistoryCategory) -> HistoryPage {

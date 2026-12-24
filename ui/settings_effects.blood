@@ -1,0 +1,145 @@
+namespace cliptools.ui
+
+pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
+    let changed = false
+    if !s.visible || s.feature != FEATURE_SETTINGS {
+        s.recording = NO_HOTKEY_SAVE
+        s.retention_choice = .None
+    }
+    if cliptools.recorded_shortcut(s.recording != NO_HOTKEY_SAVE) is .Some(key) {
+        let i = s.recording
+        s.recording = NO_HOTKEY_SAVE
+        if i < s.hotkey_inputs.len() && key != "cancel" {
+            s.hotkey_inputs[i] = key
+            s.hotkey_status[i] = ""
+            s.settings_message = "按保存应用新快捷键"
+        }
+        changed = true
+    }
+    // Settings: hotkey save and paste gesture.
+    if s.pending_hotkey_save != NO_HOTKEY_SAVE {
+        let which = s.pending_hotkey_save
+        let value = s.pending_hotkey_value.clone()
+        s.pending_hotkey_save = NO_HOTKEY_SAVE
+        if which < 3u64 && which < s.hotkey_inputs.len() {
+            let plugin_id = plugin_id_for_which(which)
+            let old_value = s.settings.settings.hotkey_for(plugin_id) ?? ""
+            let err = save_hotkey(mut s, plugin_id, value.clone())
+            if err.len == 0u64 {
+                s.hotkey_status[which] = ""
+                if handle != 0u64 {
+                    let _ = apply_hotkeys(mut s, handle)
+                    let apply_err = if s.hotkey_status[which].len > 0u64 { s.hotkey_status[which].clone() } else { "" }
+                    if apply_err.len > 0u64 {
+                        let _ = try { Option.Some(s.settings.set_hotkey(plugin_id, old_value.clone())?) } catch { cliptools.SettingsError { .. } => .None }
+                        let _ = apply_hotkeys(mut s, handle)
+                        s.hotkey_inputs[which] = old_value.clone()
+                        s.hotkey_status[which] = "${apply_err}（已恢复原快捷键）"
+                        s.hotkeys_dirty = false
+                        s.settings_error = ""
+                        s.settings_message = ""
+                    } else {
+                        s.hotkey_inputs[which] = value
+                        s.hotkeys_dirty = false
+                        s.settings_error = ""
+                        s.settings_load_error = ""
+                        s.settings_message = "已保存快捷键"
+                    }
+                } else {
+                    s.hotkey_inputs[which] = value
+                    s.hotkeys_dirty = true
+                    s.settings_error = ""
+                    s.settings_message = "已保存快捷键"
+                }
+            } else {
+                s.hotkey_status[which] = err
+                s.settings_error = ""
+                s.settings_message = ""
+            }
+            changed = true
+        }
+    }
+    if s.pending_gesture >= 0i64 {
+        let want_single = s.pending_gesture == 0i64
+        s.pending_gesture = -1i64
+        let current = s.settings.get().paste_gesture
+        let already = (want_single && current is .SingleClick) || (!want_single && current is .DoubleClick)
+        if !already {
+            let gesture: cliptools.PasteGesture = if want_single { .SingleClick } else { .DoubleClick }
+            let err = save_gesture(mut s, gesture)
+            if err.len > 0u64 {
+                s.settings_error = err
+                s.settings_message = ""
+            } else {
+                s.settings_error = ""
+                s.settings_load_error = ""
+                s.settings_message = "已保存粘贴方式"
+            }
+        }
+        changed = true
+    }
+    if s.pending_autostart >= 0i64 {
+        let want = s.pending_autostart != 0i64
+        s.pending_autostart = -1i64
+        if cliptools.autostart_set(want) {
+            s.launch_at_startup = want
+            s.settings_error = ""
+            s.settings_message = if want { "已开启开机自启" } else { "已关闭开机自启" }
+        } else {
+            s.settings_error = "设置开机自启失败：无法写入注册表"
+            s.settings_message = ""
+        }
+        changed = true
+    }
+    if s.hotkeys_dirty && handle != 0u64 {
+        let _ = apply_hotkeys(mut s, handle)
+        s.hotkeys_dirty = false
+        changed = true
+    }
+
+    changed
+}
+
+priv fn plugin_id_for_which(which: u64) -> str {
+    if which == 1u64 { cliptools.PLUGIN_JSON }
+    else if which == 2u64 { cliptools.PLUGIN_HTTP }
+    else { cliptools.PLUGIN_CLIPBOARD }
+}
+
+priv fn save_hotkey(mut s: State, plugin_id: str, value: str) -> str needs { std.sys.Fs } {
+    let valid = try { cliptools.check_conflict(s.settings.settings, plugin_id, value)?; true } catch { cliptools.ShortcutError { message } => return message }
+    let _ = valid
+    let saved = try { s.settings.set_hotkey(plugin_id, value)?; true } catch { cliptools.SettingsError { message } => return message }
+    let _ = saved
+    ""
+}
+
+priv fn save_gesture(mut s: State, gesture: cliptools.PasteGesture) -> str needs { std.sys.Fs } {
+    let saved = try { s.settings.set_paste_gesture(gesture)?; true } catch { cliptools.SettingsError { message } => return message }
+    let _ = saved
+    ""
+}
+
+priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost } {
+    let settings = s.settings.get()
+    let ids = [cliptools.PLUGIN_CLIPBOARD, cliptools.PLUGIN_JSON, cliptools.PLUGIN_HTTP]
+    for i in 0..3u64 {
+        let shortcut = settings.hotkey_for(ids[i]) ?? ""
+        let parsed = try { Option.Some(cliptools.parse_shortcut(shortcut)?) } catch { cliptools.ShortcutError { .. } => .None }
+        if parsed is .Some(key) {
+            let mods = ui.engine.mac_mod_bits(key.ui_mods())
+            let ok = ui.WindowHost.register_hotkey(handle, i + 1u64, key.virtual_key().to_u64(), mods.to_u64()) == 1u64
+            if ok {
+                if i < s.hotkey_status.len() { s.hotkey_status[i] = "" }
+            } else {
+                let err = "快捷键 ${shortcut} 注册失败，可能被其他应用占用"
+                if i < s.hotkey_status.len() { s.hotkey_status[i] = err.clone() }
+            }
+        } else {
+            let _ = ui.WindowHost.unregister_hotkey(handle, i + 1u64)
+            let err = "快捷键无效：${shortcut}"
+            if i < s.hotkey_status.len() { s.hotkey_status[i] = err.clone() }
+        }
+    }
+    true
+}

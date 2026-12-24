@@ -1,0 +1,120 @@
+namespace cliptools.ui
+
+// ---------- JSON tool transitions (pure) ----------
+
+pub fn json_filter_active(s: State) -> bool {
+    let expr = s.json_expr.trim()
+    expr.len > 0u64 && expr != "this"
+}
+
+priv fn reset_json_filter(mut s: State) {
+    s.json_types = .None
+    s.json_expr = ""
+    s.json_original = .None
+    s.json_error = ""
+    s.json_message = ""
+}
+
+pub fn json_format(mut s: State, compact: bool, quiet: bool) {
+    let source = match s.json_original {
+        .Some(original) => original.clone()
+        .None => s.json_text.clone()
+    }
+    if source.trim().len() == 0u64 { return }
+    let outcome = try { Option.Some(cliptools.json.format(source, compact)?) } catch { cliptools.json.Error { message } => fail_ui_json(mut s, message) }
+    if outcome is .Some(result) {
+        s.json_text = result
+        reset_json_filter(mut s)
+        if !quiet {
+            s.json_message = if compact { "已压缩" } else { "已格式化" }
+        }
+    }
+}
+
+priv fn fail_ui_json(mut s: State, message: str) -> Option<str> {
+    s.json_error = message.clone()
+    s.json_message = ""
+    .None
+}
+
+pub fn json_transform(mut s: State, operation: str) {
+    let source = match s.json_original {
+        .Some(original) => original.clone()
+        .None => s.json_text.clone()
+    }
+    if source.trim().len() == 0u64 { return }
+    let outcome = try { Option.Some(cliptools.json.transform(source, operation)?) } catch { cliptools.json.Error { message } => fail_ui_json(mut s, message) }
+    if outcome is .Some(result) {
+        s.json_error = ""
+        if operation == "typescript" {
+            s.json_types = .Some(result)
+            s.json_message = ""
+        } else {
+            s.json_text = result
+            reset_json_filter(mut s)
+            s.json_message = if operation == "escape" { "已转义为 JSON 字符串" } else { "已反转义" }
+        }
+    }
+}
+
+pub fn json_apply_filter(mut s: State) {
+    let expr = s.json_expr.trim()
+    s.json_types = .None
+    s.json_message = ""
+    if !json_filter_active(s) {
+        if s.json_original is .Some(orig) {
+            s.json_text = orig.clone()
+            s.json_original = .None
+        }
+        s.json_error = ""
+        return
+    }
+    let source = match s.json_original {
+        .Some(raw) => raw.clone()
+        .None => s.json_text.clone()
+    }
+    let outcome = try { Option.Some(cliptools.json.filter(source, expr)?) } catch { cliptools.json.Error { message } => failed_filter(mut s, message) }
+    if outcome is .Some(result) {
+        if s.json_original is .None {
+            s.json_original = .Some(source.clone())
+        }
+        s.json_text = result
+        s.json_error = ""
+        s.json_message = ""
+    } else {
+        s.json_original = .None
+        s.json_text = source
+    }
+}
+
+priv fn failed_filter(mut s: State, message: str) -> Option<str> {
+    s.json_error = message.clone()
+    .None
+}
+
+pub fn json_adopt_filter(mut s: State) {
+    if s.json_original is .None || s.json_types is .Some(_) { return }
+    reset_json_filter(mut s)
+    s.json_message = "已用过滤结果替换原文"
+}
+
+pub fn json_reset_filter_action(mut s: State) {
+    if s.json_original is .Some(orig) {
+        s.json_text = orig.clone()
+    }
+    reset_json_filter(mut s)
+}
+
+pub fn json_import_text(mut s: State, text: str) {
+    if text.trim().len() == 0u64 {
+        s.json_message = ""
+        s.json_error = "剪贴板里没有文本，请先复制 JSON"
+        return
+    }
+    reset_json_filter(mut s)
+    s.json_text = text.clone()
+    json_format(mut s, false, true)
+    if s.json_error.len == 0u64 {
+        s.json_message = "已导入并格式化"
+    }
+}

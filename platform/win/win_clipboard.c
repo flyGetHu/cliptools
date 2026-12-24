@@ -75,11 +75,35 @@ static int clip_open(void) {
     }
     return 0;
 }
+// Capture checks privacy flags, sizes and data under one clipboard lock.
+// A busy clipboard is retried by the next UI tick, without blocking the panel.
+static _Thread_local int capturing_clipboard;
+
+uint32_t ct_clip_begin_capture(void) {
+    if (capturing_clipboard || !OpenClipboard(clip_owner())) return 0;
+    capturing_clipboard = 1;
+    return 1;
+}
+
+void ct_clip_end_capture(void) {
+    capturing_clipboard = 0;
+    CloseClipboard();
+}
+
+static int clip_open_read(void) {
+    return capturing_clipboard || clip_open();
+}
+
+static void clip_close_read(void) {
+    if (!capturing_clipboard) CloseClipboard();
+}
+
 static UINT fmt_html(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"HTML Format"); return x; }
 static UINT fmt_rtf(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"Rich Text Format"); return x; }
 static UINT fmt_png(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"PNG"); return x; }
 static UINT fmt_cvi(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"Clipboard Viewer Ignore"); return x; }
 static UINT fmt_excl(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"); return x; }
+static UINT fmt_todesk(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"dyn.com.todesk.owner"); return x; }
 static UINT fmt_concealed(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"org.nspasteboard.ConcealedType"); return x; }
 static UINT fmt_caninclude(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"); return x; }
 
@@ -97,7 +121,7 @@ static int get_global(UINT fmt, CtBuf *out) {
 uint32_t ct_clip_sequence(void) { return (uint32_t)GetClipboardSequenceNumber(); }
 
 uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) {
-    if (!clip_open()) return 0;
+    if (!clip_open_read()) return 0;
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
     CtBuf b = {0};
     int ok = 0;
@@ -107,7 +131,7 @@ uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) {
         if (ok && b.len > 0 && b.data[b.len - 1] == 0) b.len -= 1;
         if (ok && b.len >= 2 && b.data[b.len - 1] == 0 && b.data[b.len - 2] == 0) b.len -= 2;
     }
-    CloseClipboard();
+    clip_close_read();
     uint64_t need = ok ? (uint64_t)b.len : 0;
     if (out && cap > 0 && need > 0) {
         size_t n = need <= cap ? (size_t)need : (size_t)cap;
@@ -119,10 +143,10 @@ uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) {
 
 uint64_t ct_clip_read_format(int which, uint8_t *out, uint64_t cap) {
     UINT fmt = which == 1 ? fmt_html() : which == 2 ? fmt_rtf() : fmt_png();
-    if (!clip_open()) return 0;
+    if (!clip_open_read()) return 0;
     CtBuf b = {0};
     int ok = get_global(fmt, &b);
-    CloseClipboard();
+    clip_close_read();
     if (ok && (which == 1 || which == 2)) {
         while (b.len > 0 && b.data[b.len - 1] == 0) b.len--;
     }
@@ -136,7 +160,7 @@ uint64_t ct_clip_read_format(int which, uint8_t *out, uint64_t cap) {
 }
 
 uint64_t ct_clip_read_files(uint8_t *out, uint64_t cap) {
-    if (!clip_open()) return 0;
+    if (!clip_open_read()) return 0;
     HDROP hd = (HDROP)GetClipboardData(CF_HDROP);
     CtBuf b = {0};
     int ok = 0;
@@ -153,7 +177,7 @@ uint64_t ct_clip_read_files(uint8_t *out, uint64_t cap) {
             free(path);
         }
     }
-    CloseClipboard();
+    clip_close_read();
     uint64_t need = ok ? (uint64_t)b.len : 0;
     if (out && cap > 0 && need > 0) {
         size_t n = need <= cap ? (size_t)need : (size_t)cap;
@@ -169,13 +193,14 @@ static int excludes_history_bytes(const uint8_t *p, size_t n) {
 }
 
 uint32_t ct_clip_is_concealed(void) {
-    if (!clip_open()) return 0;
-    UINT cvi = fmt_cvi(), excl = fmt_excl(), concealed = fmt_concealed(), caninc = fmt_caninclude();
+    if (!clip_open_read()) return 0;
+    UINT todesk = fmt_todesk(), cvi = fmt_cvi(), excl = fmt_excl(), concealed = fmt_concealed(), caninc = fmt_caninclude();
     int result = 0;
     UINT f = 0;
     int has_caninc = 0;
     while ((f = EnumClipboardFormats(f)) != 0) {
-        if (f == cvi || f == excl || f == concealed) { result = 1; break; }
+        // Remote echoes may have lost the original privacy flags. Never change the clipboard itself.
+        if (f == todesk || f == cvi || f == excl || f == concealed) { result = 1; break; }
         if (f == caninc) has_caninc = 1;
     }
     if (!result && has_caninc) {
@@ -185,23 +210,29 @@ uint32_t ct_clip_is_concealed(void) {
             buf_free(&b);
         }
     }
-    CloseClipboard();
+    clip_close_read();
     return (uint32_t)result;
 }
 
 uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap);
 
-uint32_t ct_clip_write_text(const uint8_t *data, uint64_t len) {
-    if (len == 0) return 0;
+static HGLOBAL utf16_global(const uint8_t *data, size_t len) {
     wchar_t *w = utf8_to_wide(data, (size_t)len);
-    if (!w) return 0;
+    if (!w) return NULL;
     size_t wlen = wcslen(w);
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (wlen + 1) * sizeof(wchar_t));
-    if (!mem) { free(w); return 0; }
+    if (!mem) { free(w); return NULL; }
     wchar_t *dst = (wchar_t *)GlobalLock(mem);
-    if (!dst) { GlobalFree(mem); free(w); return 0; }
+    if (!dst) { GlobalFree(mem); free(w); return NULL; }
     memcpy(dst, w, (wlen + 1) * sizeof(wchar_t));
     GlobalUnlock(mem); free(w);
+    return mem;
+}
+
+uint32_t ct_clip_write_text(const uint8_t *data, uint64_t len) {
+    if (len == 0) return 0;
+    HGLOBAL mem = utf16_global(data, (size_t)len);
+    if (!mem) return 0;
     if (!clip_open()) { GlobalFree(mem); return 0; }
     int ok = 0;
     if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != NULL) ok = 1;
@@ -221,30 +252,13 @@ static HGLOBAL utf8_global(const uint8_t *data, size_t len, int nul_terminate) {
     return mem;
 }
 
-static HGLOBAL utf16_global(const uint8_t *data, size_t len, int extra_nul) {
-    wchar_t *w = utf8_to_wide(data, len);
-    if (!w) return NULL;
-    size_t wlen = wcslen(w);
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (wlen + (extra_nul ? 2 : 1)) * sizeof(wchar_t));
-    if (!mem) { free(w); return NULL; }
-    wchar_t *dst = (wchar_t *)GlobalLock(mem);
-    if (!dst) { GlobalFree(mem); free(w); return NULL; }
-    memcpy(dst, w, wlen * sizeof(wchar_t));
-    if (extra_nul) {
-        dst[wlen] = 0;
-        dst[wlen + 1] = 0;
-    }
-    GlobalUnlock(mem); free(w);
-    return mem;
-}
-
 uint32_t ct_clip_write_rich(const uint8_t *text, uint64_t text_len, const uint8_t *html, uint64_t html_len, const uint8_t *rtf, uint64_t rtf_len) {
     if (text_len == 0 && html_len == 0 && rtf_len == 0) return 0;
     if (!clip_open()) return 0;
     if (!EmptyClipboard()) { CloseClipboard(); return 0; }
     int ok = 1;
     if (text_len > 0) {
-        HGLOBAL mem = utf16_global(text, (size_t)text_len, 0);
+        HGLOBAL mem = utf16_global(text, (size_t)text_len);
         if (!mem || !SetClipboardData(CF_UNICODETEXT, mem)) { if (mem) GlobalFree(mem); ok = 0; }
     }
     if (html_len > 0) {
@@ -518,10 +532,15 @@ static HICON app_icon_big(void) {
 
 static BOOL CALLBACK find_own_window(HWND h, LPARAM lp);
 
-void ct_set_window_icon(uint64_t host_handle) {
-    (void)host_handle;
+HWND ct_panel_window(void) {
     HWND h = NULL;
     EnumWindows(find_own_window, (LPARAM)&h);
+    return h;
+}
+
+void ct_set_window_icon(uint64_t host_handle) {
+    (void)host_handle;
+    HWND h = ct_panel_window();
     if (!h || !IsWindow(h)) return;
     HICON hsmall = app_icon_small();
     HICON hbig = app_icon_big();
@@ -573,7 +592,7 @@ static int dib_to_png(const uint8_t *dib, size_t len, CtBuf *out) {
 
 uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
     CtBuf result = {0};
-    if (!clip_open()) return 0;
+    if (!clip_open_read()) return 0;
     CtBuf direct = {0};
     int have = get_global(fmt_png(), &direct);
     if (have && direct.len > 0) {
@@ -586,7 +605,7 @@ uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
             buf_free(&dib);
         }
     }
-    CloseClipboard();
+    clip_close_read();
     uint64_t need = result.len;
     if (out && cap > 0 && need > 0) {
         size_t n = need <= cap ? (size_t)need : (size_t)cap;
@@ -810,16 +829,50 @@ static int send_ctrl_v(void) {
     return sent == 4u ? 1 : 0;
 }
 
+static HWND g_prev_foreground = NULL;
+typedef struct { HWND target; DWORD pid, sequence; } PasteTarget;
+typedef enum { PASTE_NO_TARGET, PASTE_FOCUS_CHANGED, PASTE_CONTENT_CHANGED, PASTE_KEYS_HELD, PASTE_INPUT_FAILED } PasteFailure;
+static void notify_paste_failure(PasteFailure reason);
+
 static DWORD WINAPI paste_thread(LPVOID arg) {
-    (void)arg;
+    PasteTarget target = *(PasteTarget *)arg;
+    free(arg);
     Sleep(180);
-    send_ctrl_v();
+    // Wait for the user to release Alt/Shift before synthesizing Ctrl+V.
+    for (int i = 0; i < 40; ++i) {
+        DWORD pid = 0;
+        if (GetForegroundWindow() != target.target || !GetWindowThreadProcessId(target.target, &pid) || pid != target.pid) {
+            notify_paste_failure(PASTE_FOCUS_CHANGED);
+            return 0;
+        }
+        if (GetClipboardSequenceNumber() != target.sequence) {
+            notify_paste_failure(PASTE_CONTENT_CHANGED);
+            return 0;
+        }
+        if (!((GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_CONTROL)) & 0x8000)) {
+            if (!send_ctrl_v()) notify_paste_failure(PASTE_INPUT_FAILED);
+            return 0;
+        }
+        Sleep(20);
+    }
+    notify_paste_failure(PASTE_KEYS_HELD);
     return 0;
 }
 
 uint32_t ct_schedule_paste(void) {
-    HANDLE t = CreateThread(NULL, 0, paste_thread, NULL, 0, NULL);
-    if (!t) return 0;
+    HWND dest = g_prev_foreground;
+    DWORD pid = 0;
+    if (!dest || !GetWindowThreadProcessId(dest, &pid) || pid == GetCurrentProcessId()) {
+        notify_paste_failure(PASTE_NO_TARGET);
+        return 0;
+    }
+    PasteTarget *target = malloc(sizeof *target);
+    if (!target) { notify_paste_failure(PASTE_INPUT_FAILED); return 0; }
+    target->target = dest;
+    target->pid = pid;
+    target->sequence = GetClipboardSequenceNumber();
+    HANDLE t = CreateThread(NULL, 0, paste_thread, target, 0, NULL);
+    if (!t) { free(target); notify_paste_failure(PASTE_INPUT_FAILED); return 0; }
     CloseHandle(t);
     return 1;
 }
@@ -838,16 +891,45 @@ static BOOL CALLBACK find_own_window(HWND h, LPARAM lp) {
     return TRUE;
 }
 
-uint32_t ct_focus_own_window(void) {
-    HWND h = NULL;
-    EnumWindows(find_own_window, (LPARAM)&h);
-    if (!h) return 0;
-    ShowWindow(h, SW_SHOW);
-    SetForegroundWindow(h);
-    return 1;
+// Move while hidden so Windows applies the target monitor's DPI before we size the panel.
+static void position_panel(HWND panel, int width_pt, int height_pt) {
+    POINT cursor;
+    HMONITOR monitor = GetCursorPos(&cursor)
+        ? MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST)
+        : MonitorFromWindow(panel, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    if (!GetMonitorInfoW(monitor, &info)) return;
+    RECT area = info.rcWork;
+    int width = area.right - area.left;
+    int height = area.bottom - area.top;
+    if (width <= 0 || height <= 0) return;
+
+    UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    if (MonitorFromWindow(panel, MONITOR_DEFAULTTONULL) != monitor) {
+        RECT current;
+        if (!GetWindowRect(panel, &current)) return;
+        int x = area.left + (width - (current.right - current.left)) / 2;
+        int y = area.top + (height - (current.bottom - current.top)) / 2;
+        if (!SetWindowPos(panel, NULL, x, y, 0, 0, flags | SWP_NOSIZE)) return;
+    }
+    UINT dpi = GetDpiForWindow(panel);
+    if (!dpi) dpi = USER_DEFAULT_SCREEN_DPI;
+    int w = MulDiv(width_pt, dpi, USER_DEFAULT_SCREEN_DPI);
+    int h = MulDiv(height_pt, dpi, USER_DEFAULT_SCREEN_DPI);
+    if (w > width) w = width;
+    if (h > height) h = height;
+    SetWindowPos(panel, NULL, area.left + (width - w) / 2, area.top + (height - h) / 2,
+                 w, h, flags);
 }
 
-static HWND g_prev_foreground = NULL;
+uint32_t ct_focus_own_window(uint32_t width_pt, uint32_t height_pt) {
+    HWND panel = ct_panel_window();
+    if (!panel || !width_pt || !height_pt || width_pt > INT_MAX || height_pt > INT_MAX) return 0;
+    position_panel(panel, (int)width_pt, (int)height_pt);
+    ShowWindow(panel, SW_SHOW);
+    SetForegroundWindow(panel);
+    return 1;
+}
 
 static int window_belongs_to_us(HWND h) {
     DWORD pid = 0;
@@ -877,62 +959,41 @@ void ct_clear_foreground(void) {
     g_prev_foreground = NULL;
 }
 
-static void work_area_metrics(double *scale_out, double *left_out, double *top_out, double *w_out, double *h_out) {
-    RECT rc;
-    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &rc, 0)) { rc.left = 0; rc.top = 0; rc.right = 1024; rc.bottom = 768; }
-    UINT dpi = 96;
-    HMODULE shcore = LoadLibraryW(L"Shcore.dll");
-    if (shcore) {
-        typedef HRESULT (WINAPI *GetDpiForMonitorFn)(HMONITOR, int, UINT *, UINT *);
-        GetDpiForMonitorFn fn = (GetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
-        if (fn) {
-            POINT origin = { 0, 0 };
-            HMONITOR mon = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
-            UINT dx = 96, dy = 96;
-            if (SUCCEEDED(fn(mon, 0, &dx, &dy)) && dx >= 48) dpi = dx;
-        }
-        FreeLibrary(shcore);
-    }
-    if (dpi == 96) {
-        HMODULE user = GetModuleHandleW(L"user32.dll");
-        if (user) {
-            typedef UINT (WINAPI *GetDpiForSystemFn)(void);
-            GetDpiForSystemFn fn = (GetDpiForSystemFn)(void *)GetProcAddress(user, "GetDpiForSystem");
-            if (fn) { UINT sys = fn(); if (sys >= 48) dpi = sys; }
-        }
-    }
-    double scale = dpi >= 48 ? (double)dpi / 96.0 : 1.0;
-    *scale_out = scale;
-    *left_out = (double)rc.left / scale;
-    *top_out = (double)rc.top / scale;
-    *w_out = (double)(rc.right - rc.left) / scale;
-    *h_out = (double)(rc.bottom - rc.top) / scale;
-}
-
-int32_t ct_center_x(uint32_t w_pt) {
-    double scale, left, top, w, h;
-    work_area_metrics(&scale, &left, &top, &w, &h);
-    double x = left + (w - (double)w_pt) / 2.0;
-    if (x < left) x = left;
-    return (int32_t)(x + 0.5);
-}
-
-int32_t ct_center_y(uint32_t h_pt) {
-    double scale, left, top, w, h;
-    work_area_metrics(&scale, &left, &top, &w, &h);
-    double y = top + (h - (double)h_pt) / 2.0;
-    if (y < top) y = top;
-    return (int32_t)(y + 0.5);
-}
-
 // ---------- tray icon ----------
 static HANDLE g_tray_thread = NULL;
 static HWND g_tray_hwnd = NULL;
 static volatile LONG g_tray_cmd = 0;
 #define CT_TRAY_MSG (WM_APP + 77)
 #define CT_TRAY_ID 1
+#define CT_PASTE_FAILURE (WM_APP + 78)
+
+static void notify_paste_failure(PasteFailure reason) {
+    if (g_tray_hwnd) PostMessageW(g_tray_hwnd, CT_PASTE_FAILURE, reason, 0);
+}
+
+// Never include clipboard content or a window title in a notification.
+static void paste_notice(HWND h, PasteFailure reason) {
+    const wchar_t *tip;
+    switch (reason) {
+        case PASTE_NO_TARGET: tip = L"没有找到原窗口。请在目标输入框中按 Ctrl+V。"; break;
+        case PASTE_FOCUS_CHANGED: tip = L"目标窗口已切换或关闭。请回到目标输入框后重新粘贴。"; break;
+        case PASTE_CONTENT_CHANGED: tip = L"剪贴板内容已变化。请重新选择要粘贴的记录。"; break;
+        case PASTE_KEYS_HELD: tip = L"请松开组合键，在目标输入框中按 Ctrl+V。"; break;
+        default: tip = L"未能发送粘贴快捷键。请在目标输入框中按 Ctrl+V。"; break;
+    }
+    NOTIFYICONDATAW nid = {0};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = h;
+    nid.uID = CT_TRAY_ID;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    wcscpy_s(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), L"cliptools · 粘贴中断");
+    wcscpy_s(nid.szInfo, ARRAYSIZE(nid.szInfo), tip);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
 
 static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == CT_PASTE_FAILURE) { paste_notice(h, (PasteFailure)w); return 0; }
     if (m == CT_TRAY_MSG) {
         if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK) {
             InterlockedExchange(&g_tray_cmd, 1);

@@ -1,0 +1,352 @@
+// Single panel, UI thread only. Blood owns the document and the layout slots.
+#include <windows.h>
+#include <windowsx.h>
+#include <commdlg.h>
+#include <richedit.h>
+#include <richole.h>
+#include <tom.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <wctype.h>
+
+enum { SOURCE, PREVIEW, SECRET, BODY, SLOT_COUNT };
+typedef struct {
+    HWND edit, gutter, frame;
+    RECT bounds;
+    WNDPROC original;
+    HFONT font;
+    int dpi;
+    BOOL dirty, updating, composing;
+    LONG fold_start, fold_end;
+} Pane;
+static Pane panes[SLOT_COUNT];
+static HWND panel;
+static WNDPROC host_proc;
+static RECT wheel_area;
+static int wheel_delta;
+static UINT quick_slot;
+static BOOL recording;
+static char recorded[80];
+
+static WCHAR *decode(const uint8_t *p, uint64_t len) {
+    if (len > INT_MAX) return NULL;
+    WCHAR *s = calloc(len+1, sizeof(WCHAR));
+    if (s && len) MultiByteToWideChar(CP_UTF8,0,(const char *)p,(int)len,s,(int)len);
+    return s;
+}
+static WCHAR *read_text(Pane *p) {
+    int count = GetWindowTextLengthW(p->edit);
+    WCHAR *s = calloc((size_t)count+2, sizeof(WCHAR));
+    if (!s) return NULL;
+    if (p == &panes[SECRET]) GetWindowTextW(p->edit,s,count+1);
+    else {
+        GETTEXTEX gt = { .cb = (DWORD)((count+2)*sizeof(WCHAR)), .codepage = 1200 };
+        SendMessageW(p->edit,EM_GETTEXTEX,(WPARAM)&gt,(LPARAM)s);
+        for (int i=0; s[i]; ++i) if (s[i]=='\r') s[i]='\n';
+    }
+    return s;
+}
+static LONG caret(HWND h) {
+    CHARRANGE sel;
+    SendMessageW(h,EM_EXGETSEL,0,(LPARAM)&sel);
+    return sel.cpMin;
+}
+static void select_range(HWND h, LONG start, LONG end) {
+    CHARRANGE sel = {start,end};
+    SendMessageW(h,EM_EXSETSEL,0,(LPARAM)&sel);
+}
+#include "editor_style.h"
+
+static void indent(HWND h) {
+    LONG pos = caret(h);
+    LONG start = (LONG)SendMessageW(h,EM_LINEINDEX,SendMessageW(h,EM_EXLINEFROMCHAR,0,pos),0);
+    WCHAR line[1030] = {0};
+    TEXTRANGEW range = { {start,min(start+1024,pos)}, line };
+    int n = (int)SendMessageW(h,EM_GETTEXTRANGE,0,(LPARAM)&range);
+    int i=0;
+    while (i<n && (line[i]==' ' || line[i]=='\t')) ++i;
+    while (n>i && iswspace(line[n-1])) --n;
+    BOOL deeper = n>i && (line[n-1]=='{' || line[n-1]=='[');
+    memmove(line+1,line,i*sizeof(WCHAR));
+    line[0]='\r';
+    if (deeper) { for (int n=0; n<4; ++n) line[++i]=' '; }
+    line[i+1]=0;
+    SendMessageW(h,EM_REPLACESEL,TRUE,(LPARAM)line);
+}
+static BOOL down(int k) { return GetKeyState(k) & 0x8000; }
+static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
+    Pane *p = (Pane *)GetWindowLongPtrW(h,GWLP_USERDATA);
+    BOOL document = p==&panes[SOURCE] || p==&panes[BODY];
+    if (msg==WM_IME_STARTCOMPOSITION) {
+        if (p->fold_end) fold(p,0,0);
+        p->composing=TRUE;
+    }
+    if (msg==WM_IME_ENDCOMPOSITION) p->composing=FALSE;
+    if (msg==WM_KEYDOWN && !p->composing) {
+        if (p==&panes[SECRET] && down(VK_CONTROL) && key=='A')
+            return SendMessageW(h,EM_SETSEL,0,-1);
+        if (document && down(VK_CONTROL) && key=='V')
+            return SendMessageW(h,WM_PASTE,0,0);
+        if (document && key==VK_RETURN && !down(VK_CONTROL)) {
+            if (p->fold_end) fold(p,0,0);
+            if (p==&panes[BODY]) SendMessageW(h,EM_REPLACESEL,TRUE,(LPARAM)L"\r");
+            else indent(h);
+            return 0;
+        }
+        if (document && down(VK_CONTROL) && (key=='Z'||key=='Y')) {
+            if (p->fold_end) fold(p,0,0);
+            return SendMessageW(h,key=='Y'||down(VK_SHIFT)?EM_REDO:EM_UNDO,0,0);
+        }
+        if (key==VK_ESCAPE || (down(VK_CONTROL) && ((key>='1' && key<='3') || key==VK_OEM_COMMA ||
+            key==VK_RETURN || key=='F' || (down(VK_SHIFT) && (key=='C'||key=='H'))))) {
+            if (key=='F' && !down(VK_SHIFT)) SetForegroundWindow(panel);
+            return SendMessageW(panel,msg,key,lp);
+        }
+    }
+    if (p==&panes[SECRET] && msg==WM_CHAR && key==1) return 0;
+    if (msg==WM_CHAR && (key==VK_ESCAPE || key=='\n' || (down(VK_CONTROL) &&
+        (key==6 || (down(VK_SHIFT) && (key==3 || key==26)))))) return 0;
+    if (document && !p->composing) {
+        if (p->fold_end && (msg==WM_CHAR || msg==WM_KEYDOWN || msg==WM_CUT || msg==WM_PASTE))
+            fold(p,0,0);
+        if (msg==WM_CHAR && (key=='\r' || key==26 || key==25 || key==22)) return 0;
+        if (msg==WM_CHAR && key=='\t') return SendMessageW(h,EM_REPLACESEL,TRUE,(LPARAM)(p==&panes[BODY]?L"\t":L"  "));
+        if (msg==WM_PASTE) return SendMessageW(h,EM_PASTESPECIAL,CF_UNICODETEXT,0);
+    }
+    LRESULT r = CallWindowProcW(p->original,h,msg,key,lp);
+    if (p->gutter && (msg==WM_VSCROLL || msg==WM_MOUSEWHEEL || msg==WM_KEYDOWN || msg==WM_CHAR ||
+        msg==WM_SIZE || msg==WM_PAINT)) InvalidateRect(p->gutter,NULL,FALSE);
+    return r;
+}
+
+static void record_key(UINT key) {
+    if (key==VK_SHIFT || key==VK_CONTROL || key==VK_MENU || key==VK_LWIN || key==VK_RWIN) return;
+    char name[16];
+    if (key==VK_ESCAPE) strcpy_s(name,sizeof name,"cancel");
+    else if ((key>='A' && key<='Z') || (key>='0' && key<='9')) snprintf(name,sizeof name,"%c",key);
+    else if (key>=VK_F1 && key<=VK_F24) snprintf(name,sizeof name,"F%u",key-VK_F1+1);
+    else strcpy_s(name,sizeof name,key==VK_SPACE ? "space" : "unsupported");
+    snprintf(recorded,sizeof recorded,"%s%s%s%s%s",down(VK_CONTROL)?"ctrl+":"",down(VK_MENU)?"alt+":"",
+        down(VK_SHIFT)?"shift+":"",down(VK_LWIN)||down(VK_RWIN)?"win+":"",name);
+}
+static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m==WM_KILLFOCUS) {
+        for (int i=0;i<SLOT_COUNT;i++) {
+            if (wp && ((HWND)wp==panes[i].edit || (HWND)wp==panes[i].frame)) return 0;
+        }
+    }
+    if (m==WM_COMMAND && HIWORD(wp)==EN_CHANGE) {
+        for (int i=0;i<SLOT_COUNT;i++) {
+            Pane *p=&panes[i];
+            if ((HWND)lp==p->edit && !p->updating && i!=PREVIEW) {
+                p->dirty=TRUE;
+            }
+        }
+    }
+    if (m==WM_LBUTTONDOWN && GetFocus()!=h) SetFocus(h);
+    if (recording) {
+        if (m==WM_KEYDOWN || m==WM_SYSKEYDOWN || m==WM_HOTKEY) {
+            record_key(m==WM_HOTKEY ? HIWORD(lp) : (UINT)wp);
+            return 0;
+        }
+        if (m==WM_CHAR || m==WM_SYSCHAR) return 0;
+    }
+    // The window host emits character shortcuts only with Ctrl or Win.
+    if (!IsRectEmpty(&wheel_area) && m==WM_SYSKEYDOWN && down(VK_MENU) &&
+        !down(VK_CONTROL) && !down(VK_SHIFT) && wp>='1' && wp<='9') {
+        if (!(lp & (1L<<30))) quick_slot=(UINT)(wp-'0');
+        return 0;
+    }
+    if (m==WM_SYSCHAR && wp>='1' && wp<='9' && !IsRectEmpty(&wheel_area)) return 0;
+    if (m==WM_MOUSEWHEEL) {
+        POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(h,&pt);
+        if (PtInRect(&wheel_area,pt)) { wheel_delta -= GET_WHEEL_DELTA_WPARAM(wp); return 0; }
+    }
+    return CallWindowProcW(host_proc,h,m,wp,lp);
+}
+extern HWND ct_panel_window(void);
+void ct_panel_attach(void) {
+    panel=ct_panel_window();
+    if (!panel) return;
+    host_proc=(WNDPROC)SetWindowLongPtrW(panel,GWLP_WNDPROC,(LONG_PTR)panel_proc);
+    LoadLibraryW(L"Msftedit.dll");
+}
+static RECT pixels(float x,float y,float w,float h) {
+    float k=GetDpiForWindow(panel)/96.f;
+    RECT r={(LONG)(x*k+.5f),(LONG)(y*k+.5f),(LONG)((x+w)*k+.5f),(LONG)((y+h)*k+.5f)};
+    return r;
+}
+uint32_t ct_quick_slot(void) {
+    UINT slot=quick_slot;
+    quick_slot=0;
+    return slot;
+}
+int32_t ct_panel_wheel(float x,float y,float w,float h) {
+    wheel_area=pixels(x,y,w,h);
+    if (!w) wheel_delta=0;
+    int lines=wheel_delta/WHEEL_DELTA;
+    wheel_delta%=WHEEL_DELTA;
+    return lines;
+}
+uint64_t ct_record_key(uint32_t enabled,uint8_t *out,uint64_t cap) {
+    recording=enabled;
+    size_t n=enabled ? strlen(recorded) : 0;
+    if (n>cap) n=0;
+    if (n) { memcpy(out,recorded,n); recording=FALSE; }
+    *recorded=0;
+    return n;
+}
+// The renderer composites over HWND children. An owned frame keeps edit controls
+// above its swapchain and follows the panel when it is hidden or moved.
+static LRESULT CALLBACK frame_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    if (msg==WM_COMMAND || msg==WM_CLOSE) return SendMessageW(panel,msg,w,l);
+    if (msg==WM_CTLCOLOREDIT) {
+        SetTextColor((HDC)w,EDITOR_FG);
+        SetBkColor((HDC)w,EDITOR_BG);
+        SetDCBrushColor((HDC)w,EDITOR_BG);
+        return (LRESULT)GetStockObject(DC_BRUSH);
+    }
+    if (msg==WM_SETFOCUS) {
+        for (int i=0;i<SLOT_COUNT;++i) if (panes[i].frame==h) SetFocus(panes[i].edit);
+    }
+    return DefWindowProcW(h,msg,w,l);
+}
+static BOOL create_pane(Pane *p) {
+    BOOL secret=p==&panes[SECRET];
+    DWORD style=WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL;
+    if (secret) style|=ES_PASSWORD;
+    else style|=WS_VSCROLL|WS_HSCROLL|ES_AUTOVSCROLL|ES_MULTILINE|ES_WANTRETURN|ES_NOHIDESEL;
+    if (p==&panes[PREVIEW]) style|=ES_READONLY;
+    WNDCLASSW cls={.lpfnWndProc=frame_proc,.lpszClassName=L"CliptoolsEditor",.hInstance=GetModuleHandleW(NULL)};
+    RegisterClassW(&cls);
+    p->frame=CreateWindowExW(WS_EX_TOOLWINDOW,cls.lpszClassName,L"",WS_POPUP,0,0,1,1,panel,NULL,cls.hInstance,NULL);
+    if (!p->frame) return FALSE;
+    HWND h=CreateWindowExW(0,secret?L"EDIT":MSFTEDIT_CLASS,L"",style,0,0,1,1,p->frame,NULL,NULL,NULL);
+    if (!h) { DestroyWindow(p->frame); return FALSE; }
+    p->edit=h;
+    SetWindowLongPtrW(h,GWLP_USERDATA,(LONG_PTR)p);
+    p->original=(WNDPROC)SetWindowLongPtrW(h,GWLP_WNDPROC,(LONG_PTR)editor_proc);
+    if (!secret) {
+        SendMessageW(h,EM_EXLIMITTEXT,0,0x7ffffffe);
+        SendMessageW(h,EM_SETBKGNDCOLOR,0,EDITOR_BG);
+        SendMessageW(h,EM_SETEVENTMASK,0,ENM_CHANGE);
+        SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELONG(8,8));
+        p->gutter=make_gutter(p);
+    }
+    return TRUE;
+}
+void ct_editor_hide(uint32_t index) {
+    if (index>=SLOT_COUNT) return;
+    Pane *p=&panes[index];
+    if (!p->edit || !(GetWindowLongW(p->edit,GWL_STYLE)&WS_VISIBLE)) return;
+    if (GetForegroundWindow()==p->frame && IsWindowVisible(panel)) SetForegroundWindow(panel);
+    ShowWindow(p->frame,SW_HIDE);
+    ShowWindow(p->edit,SW_HIDE);
+}
+uint32_t ct_editor_dirty(uint32_t index) {
+    return index<SLOT_COUNT && panes[index].dirty && !panes[index].composing;
+}
+uint64_t ct_editor_read(uint32_t index,uint8_t *out,uint64_t cap) {
+    if (index>=SLOT_COUNT || !panes[index].edit) return 0;
+    Pane *p=&panes[index];
+    WCHAR *s=read_text(p);
+    if (!s) return 0;
+    int len=WideCharToMultiByte(CP_UTF8,0,s,(int)wcslen(s),NULL,0,NULL,NULL);
+    if ((uint64_t)len<=cap) {
+        if (len) WideCharToMultiByte(CP_UTF8,0,s,(int)wcslen(s),(char *)out,len,NULL,NULL);
+        p->dirty=FALSE;
+        if (index==SOURCE || index==BODY) highlight(p,s);
+    }
+    free(s);
+    return len;
+}
+uint32_t ct_editor_show(uint32_t index,float x,float y,float w,float h,uint32_t focus) {
+    if (index>=SLOT_COUNT) return 0;
+    Pane *p=&panes[index];
+    if (!p->edit && !create_pane(p)) return 0;
+    RECT r=pixels(x,y,w,h);
+    int dpi=GetDpiForWindow(panel), gutter=p->gutter?MulDiv(58,dpi,96):0;
+    if (dpi!=p->dpi) {
+        p->dpi=dpi;
+        HFONT old=p->font;
+        p->font=CreateFontW(-MulDiv(15,dpi,96),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
+            0,0,CLEARTYPE_QUALITY,0,L"Consolas");
+        SendMessageW(p->edit,WM_SETFONT,(WPARAM)p->font,TRUE);
+        if (old) DeleteObject(old);
+    }
+    UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW;
+    MapWindowPoints(panel,NULL,(POINT *)&r,2);
+    if (!EqualRect(&r,&p->bounds) || !IsWindowVisible(p->frame)) {
+        p->bounds=r;
+        int width=r.right-r.left, height=r.bottom-r.top;
+        if (gutter) SetWindowPos(p->gutter,NULL,0,0,gutter,height,flags);
+        SetWindowPos(p->edit,NULL,gutter,0,width-gutter,height,flags);
+        SetWindowPos(p->frame,NULL,r.left,r.top,width,height,flags);
+    }
+    if (focus && GetFocus()!=p->edit && (GetForegroundWindow()==panel || GetForegroundWindow()==panes[PREVIEW].frame)) {
+        SetForegroundWindow(p->frame);
+        SetFocus(p->edit);
+    }
+    return 1;
+}
+void ct_editor_set(uint32_t index,uint32_t reset,const uint8_t *data,uint64_t len) {
+    if (index>=SLOT_COUNT) return;
+    Pane *p=&panes[index];
+    if (!p->edit || p->dirty) return;
+    WCHAR *s=decode(data,len);
+    if (!s) return;
+    p->updating=TRUE;
+    if (p->fold_end) fold(p,0,0);
+    if (index==SOURCE || index==BODY) {
+        SendMessageW(p->edit,EM_STOPGROUPTYPING,0,0);
+        select_range(p->edit,0,-1);
+        SendMessageW(p->edit,EM_REPLACESEL,TRUE,(LPARAM)s);
+        select_range(p->edit,0,0);
+        SendMessageW(p->edit,EM_SCROLLCARET,0,0);
+    } else SetWindowTextW(p->edit,s);
+    if (index!=SECRET) {
+        if (reset) SendMessageW(p->edit,EM_EMPTYUNDOBUFFER,0,0);
+        WCHAR *actual=read_text(p);
+        if (actual) { highlight(p,actual); free(actual); }
+    }
+    p->updating=FALSE;
+    free(s);
+}
+uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
+    if (index!=SOURCE && index!=BODY) return 0;
+    Pane *p=&panes[index];
+    WCHAR *s=decode(data,len);
+    if (!s || !p->edit) { free(s); return 0; }
+    if (p->fold_end) fold(p,0,0);
+    FINDTEXTEXW f={.lpstrText=s};
+    SendMessageW(p->edit,EM_EXGETSEL,0,(LPARAM)&f.chrg);
+    f.chrg.cpMin=f.chrg.cpMax;
+    f.chrg.cpMax=-1;
+    LRESULT pos=SendMessageW(p->edit,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&f);
+    if (pos<0) {
+        f.chrg.cpMin=0;
+        pos=SendMessageW(p->edit,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&f);
+    }
+    free(s);
+    if (pos<0) return 0;
+    SendMessageW(p->edit,EM_EXSETSEL,0,(LPARAM)&f.chrgText);
+    SendMessageW(p->edit,EM_SCROLLCARET,0,0);
+    return 1;
+}
+void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
+    WCHAR *s=decode(data,len);
+    int row=0,col=0;
+    if (!s) return;
+    int parsed=swscanf_s(s,L"第 %d 行，第 %d 列",&row,&col);
+    free(s);
+    if (index!=SOURCE && index!=BODY) return;
+    Pane *p=&panes[index];
+    if (parsed!=2 || !p->edit || row<1 || col<1) return;
+    if (p->fold_end) fold(p,0,0);
+    LONG start=(LONG)SendMessageW(p->edit,EM_LINEINDEX,row-1,0);
+    if (start<0) return;
+    LONG at=start+col-1;
+    select_range(p->edit,at,at+1);
+    SendMessageW(p->edit,EM_SCROLLCARET,0,0);
+}

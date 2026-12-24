@@ -1,14 +1,17 @@
 /// Application entry loop: owns services, side effects, timers, and the Runner.
 namespace cliptools.ui
 
+priv const PANEL_WIDTH: u32 = 760u32
+priv const PANEL_HEIGHT: u32 = 640u32
+
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     let spec = ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
-            size: ui.app.Size { w: 760.0, h: 640.0 }
-            origin: .Some(ui.app.Point { x: s.origin_x, y: s.origin_y })
+            size: ui.app.Size { w: PANEL_WIDTH.to_f32(), h: PANEL_HEIGHT.to_f32() }
             min: .Some(ui.app.Size { w: 560.0, h: 480.0 })
             focus: ui.PanelFocus.Activating
-            visible: s.visible
+            // The first reveal waits for native placement on the cursor monitor.
+            visible: s.visible && !s.focus_pending
         }
         theme: .Dark
         capacity: 512u64
@@ -36,20 +39,10 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     if !cliptools.single_instance(data_dir.clone()) {
         return 0u8
     }
-    let opened = try { Option.Some(cliptools.Store.open(data_dir.clone())?) } catch { cliptools.StoreError { .. } => .None }
-    let store = match opened {
-        .Some(found) => found
-        .None => cliptools.Store {
-            data_dir: data_dir.clone()
-            blobs_dir: std.path.join(data_dir.clone(), "blobs")
-            path: std.path.join(data_dir.clone(), "history.json")
-        }
-    }
     let settings = cliptools.SettingsStore.open(data_dir.clone())
-    let ox = cliptools.center_x(760u32).to_f32()
-    let oy = cliptools.center_y(640u32).to_f32()
-    let state = new_state(move store, move settings, ox, oy)
+    let state = new_state(cliptools.Store {}, move settings)
     state.data_dir = data_dir.clone()
+    open_history(mut state)
     let opened_http = try { Option.Some(cliptools.http.HttpStore.open(data_dir.clone())?) } catch { cliptools.http.HttpStoreError { .. } => .None }
     state.http_store = match opened_http {
         .Some(found) => found
@@ -58,20 +51,11 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
             path: std.path.join(data_dir.clone(), "http_history.json")
         }
     }
-    if cliptools.load_http_draft(data_dir.clone()) is .Some(request) {
-        http_load_request(mut state, request)
-    }
-    if cliptools.load_json_draft(data_dir.clone()) is .Some(draft) {
-        state.json_text = draft.text
-        state.json_expr = draft.expr
-        state.json_original = draft.original
-    }
+    load_drafts(mut state)
     refresh_http_list(mut state)
-    state.http_draft_dirty = false
-    state.json_draft_dirty = false
     state.clipboard_seq = cliptools.clip_sequence()
     state.launch_at_startup = cliptools.autostart_enabled()
-    if state.launch_at_startup {
+    if state.launch_at_startup && (std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").len == 0u64 {
         // Refresh the registered command path after updates/moves.
         let _ = cliptools.autostart_set(true)
     }
@@ -83,104 +67,35 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
     defer cliptools.tray_stop()
+    let panes = Editors {}
+    let feedback = Feedback {}
     let handle: u64 = 0u64
     while !state.quit {
         let keep = runner.next(mut state, shell, draw, update)
+        let edited = panes.read_input(mut state)
         if !keep {
-            flush_drafts(mut state)
+            let _ = save_drafts(mut state, true)
             break
         }
         let h = runner.window_handle(ui.app.MAIN)
         if h != 0u64 {
             if handle == 0u64 {
+                cliptools.Win.panel_attach()
                 cliptools.set_window_icon(h)
             }
             handle = h
         }
         let changed = side_effects(mut state, handle)
+        let faded = feedback.expire(mut state)
         let uploaded_thumb = sync_one_thumbnail(mut runner, mut state, handle)
-        if changed || uploaded_thumb {
+        let synced = handle != 0u64 && panes.sync(mut runner, mut state)
+        if faded || edited || synced || changed || uploaded_thumb {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
         }
     }
+    dismiss_undo(mut state)
     0u8
-}
-
-priv fn next_thumb_request(s: State) -> Option<(str, u32, u32)> {
-    if s.clip_detail is .Some(entry) {
-        let d = entry.clone()
-        if d.kind is .Image {
-            if d.blob_path is .Some(path) {
-                if path.len > 0u64 && thumb_for(s, path) is .None {
-                    return .Some((path.clone(), d.image_width, d.image_height))
-                }
-            }
-        }
-    }
-    let total = s.clip_entries.len()
-    if total > 0u64 {
-        let start = if s.clip_window_start < total { s.clip_window_start } else { 0u64 }
-        let left = total - start
-        let count = if left > CLIP_WINDOW { CLIP_WINDOW } else { left }
-        let i = 0u64
-        while i < count {
-            let entry = s.clip_entries[start + i].clone()
-            if entry.kind is .Image {
-                if entry.blob_path is .Some(path) {
-                    if path.len > 0u64 && thumb_for(s, path) is .None {
-                        return .Some((path.clone(), entry.image_width, entry.image_height))
-                    }
-                }
-            }
-            i += 1u64
-        }
-    }
-    .None
-}
-
-priv fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
-    if handle == 0u64 || !s.visible || s.feature != FEATURE_CLIPBOARD { return false }
-    let request = next_thumb_request(s) ?? return false
-    let (path, ew, eh) = request
-    let bytes_opt = try { Option.Some(std.sys.Fs.read(path.clone())?) } catch { std.sys.IoError { .. } => .None }
-    let uploaded_ok = false
-    if bytes_opt is .Some(png_bytes) {
-        let w = ew
-        let h = eh
-        if w == 0u32 || h == 0u32 {
-            let dims = cliptools.png_dimensions(png_bytes)
-            w = dims.0
-            h = dims.1
-        }
-        if w > 0u32 && h > 0u32 {
-            let box = fit_image_box(w, h, 360u32, 240u32)
-            let tw = box.0.to_u32()
-            let th = box.1.to_u32()
-            if tw < 1u32 { tw = 1u32 }
-            if th < 1u32 { th = 1u32 }
-            if cliptools.decode_png_scaled(png_bytes, tw, th) is .Some(img) {
-                let uploaded = ui.ImageId.none()
-                let ok = runner.with_window(ui.app.MAIN, |mut win| {
-                    uploaded = win.upload_image(img.rgba, tw.to_u64(), th.to_u64())
-                })
-                if ok && !uploaded.is_none() {
-                    if s.image_thumbs.len() >= 32u64 {
-                        let old = s.image_thumbs.remove(0u64) ?? ImageThumb {}
-                        if old.image is .Some(old_id) {
-                            let _ = runner.with_window(ui.app.MAIN, |mut win| { win.release_image(old_id) })
-                        }
-                    }
-                    s.image_thumbs.push(ImageThumb { path: path.clone(), image: .Some(uploaded), width: tw, height: th })
-                    uploaded_ok = true
-                }
-            }
-        }
-    }
-    if !uploaded_ok {
-        s.image_thumbs.push(ImageThumb { path: path, image: .None, width: 0u32, height: 0u32 })
-    }
-    uploaded_ok
 }
 
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.
@@ -189,8 +104,20 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
 
     // Pending clipboard text write (JSON/HTTP copy).
     if s.pending_copy_text is .Some(text) {
-        let _ = cliptools.write_clipboard_text(text)
-        s.clipboard_seq = cliptools.clip_sequence()
+        let error = "复制失败，请稍后重试"
+        if cliptools.write_clipboard_text(text) {
+            s.clipboard_seq = cliptools.clip_sequence()
+            if s.feature == FEATURE_JSON && s.json_error == error { s.json_error = "" }
+            if s.feature == FEATURE_HTTP && s.http_error == error { s.http_error = "" }
+        } else {
+            if s.feature == FEATURE_JSON {
+                s.json_message = ""
+                s.json_error = error
+            } else {
+                s.http_message = ""
+                s.http_error = error
+            }
+        }
         s.pending_copy_text = .None
         changed = true
     }
@@ -215,17 +142,20 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     if s.pending_paste_entry != 0i64 {
         let id = s.pending_paste_entry
         s.pending_paste_entry = 0i64
+        let plain = s.paste_plain
+        s.paste_plain = false
         if s.store.get(id) is .Some(entry) {
             let is_image = entry.kind is .Image
-            if cliptools.write_clipboard_entry(entry) {
+            let written = if plain { cliptools.write_clipboard_text(entry.text ?? "") } else { cliptools.write_clipboard_entry(entry) }
+            if written {
                 s.clipboard_seq = cliptools.clip_sequence()
                 s.clip_error = ""
+                let _ = cliptools.schedule_paste()
                 let _ = cliptools.restore_foreground()
                 if handle != 0u64 {
                     let _ = ui.WindowHost.set_visible(handle, 0u64)
                 }
                 s.visible = false
-                let _ = cliptools.schedule_paste()
             } else {
                 s.clip_status = ""
                 s.clip_error = if is_image { "写入剪贴板失败：图片文件缺失或无法读取" } else { "写入剪贴板失败" }
@@ -234,177 +164,23 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         changed = true
     }
 
-    // Pending history mutations.
-    if s.pending_toggle_pin != 0i64 {
-        let id = s.pending_toggle_pin
-        s.pending_toggle_pin = 0i64
-        let result = try { s.store.toggle_pin(id)? } catch { cliptools.StoreError { .. } => .None }
-        if result is .Some(entry) {
-            s.clip_error = ""
-            s.clip_status = if entry.pinned { "已收藏" } else { "已取消收藏" }
-        } else {
-            s.clip_status = ""
-            s.clip_error = "收藏状态保存失败：请检查 history.json 是否被占用或数据目录是否可写"
-        }
-        refresh_clipboard(mut s)
-        changed = true
-    }
-    if s.pending_delete != 0i64 {
-        let id = s.pending_delete
-        s.pending_delete = 0i64
-        let old_index = clip_index_of(s, id)
-        let deleted = try { s.store.delete(id)? } catch { cliptools.StoreError { .. } => false }
-        refresh_clipboard(mut s)
-        if deleted {
-            s.clip_error = ""
-            if s.clip_entries.len() > 0u64 {
-                let target: u64 = match old_index {
-                    .Some(i) => if i < s.clip_entries.len() { i } else { s.clip_entries.len() - 1u64 }
-                    .None => 0u64
-                }
-                s.clip_selected = s.clip_entries[target].id
-                ensure_clip_visible(mut s)
-                refresh_detail(mut s)
-            }
-            s.clip_status = "已删除"
-        } else {
-            s.clip_status = ""
-            s.clip_error = "删除失败：无法写入 history.json 或记录不存在"
-        }
-        changed = true
-    }
-    if s.pending_clear {
-        s.pending_clear = false
-        let cleared = try { Option.Some(s.store.clear_unpinned()?) } catch { cliptools.StoreError { .. } => .None }
-        refresh_clipboard(mut s)
-        if cleared is .Some(_) {
-            s.clip_error = ""
-            s.clip_status = "已清空未收藏记录"
-        } else {
-            s.clip_status = ""
-            s.clip_error = "清空失败：请检查 history.json 是否被占用或数据目录是否可写"
-        }
-        changed = true
-    }
+    if history_effects(mut s) { changed = true }
 
-    // Settings: hotkey save and paste gesture.
-    if s.pending_hotkey_save != NO_HOTKEY_SAVE {
-        let which = s.pending_hotkey_save
-        let value = s.pending_hotkey_value.clone()
-        s.pending_hotkey_save = NO_HOTKEY_SAVE
-        if which < 3u64 && which < s.hotkey_inputs.len() {
-            let plugin_id = plugin_id_for_which(which)
-            let old_value = s.settings.settings.hotkey_for(plugin_id) ?? ""
-            let err = save_hotkey(mut s, plugin_id, value.clone())
-            if err.len == 0u64 {
-                s.hotkey_status[which] = ""
-                if handle != 0u64 {
-                    let _ = apply_hotkeys(mut s, handle)
-                    let apply_err = if s.hotkey_status[which].len > 0u64 { s.hotkey_status[which].clone() } else { "" }
-                    if apply_err.len > 0u64 {
-                        let _ = try { Option.Some(s.settings.set_hotkey(plugin_id, old_value.clone())?) } catch { cliptools.SettingsError { .. } => .None }
-                        let _ = apply_hotkeys(mut s, handle)
-                        s.hotkey_inputs[which] = old_value.clone()
-                        s.hotkey_status[which] = "${apply_err}（已恢复原快捷键）"
-                        s.hotkeys_dirty = false
-                        s.settings_error = ""
-                        s.settings_message = ""
-                    } else {
-                        s.hotkey_inputs[which] = value
-                        s.hotkeys_dirty = false
-                        s.settings_error = ""
-                        s.settings_load_error = ""
-                        s.settings_message = "已保存快捷键"
-                    }
-                } else {
-                    s.hotkey_inputs[which] = value
-                    s.hotkeys_dirty = true
-                    s.settings_error = ""
-                    s.settings_message = "已保存快捷键"
-                }
-            } else {
-                s.hotkey_status[which] = err
-                s.settings_error = ""
-                s.settings_message = ""
-            }
-            changed = true
-        }
-    }
-    if s.pending_gesture >= 0i64 {
-        let want_single = s.pending_gesture == 0i64
-        s.pending_gesture = -1i64
-        let current = s.settings.get().paste_gesture
-        let already = (want_single && current is .SingleClick) || (!want_single && current is .DoubleClick)
-        if !already {
-            let gesture: cliptools.PasteGesture = if want_single { .SingleClick } else { .DoubleClick }
-            let err = save_gesture(mut s, gesture)
-            if err.len > 0u64 {
-                s.settings_error = err
-                s.settings_message = ""
-            } else {
-                s.settings_error = ""
-                s.settings_load_error = ""
-                s.settings_message = "已保存粘贴方式"
-            }
-        }
-        changed = true
-    }
-    if s.pending_autostart >= 0i64 {
-        let want = s.pending_autostart != 0i64
-        s.pending_autostart = -1i64
-        if cliptools.autostart_set(want) {
-            s.launch_at_startup = want
-            s.settings_error = ""
-            s.settings_message = if want { "已开启开机自启" } else { "已关闭开机自启" }
-        } else {
-            s.settings_error = "设置开机自启失败：无法写入注册表"
-            s.settings_message = ""
-        }
-        changed = true
-    }
-    if s.hotkeys_dirty && handle != 0u64 {
-        let _ = apply_hotkeys(mut s, handle)
-        s.hotkeys_dirty = false
-        changed = true
-    }
-
-    // Clipboard watcher poll.
-    let seq = cliptools.clip_sequence()
-    if seq != s.clipboard_seq {
-        s.clipboard_seq = seq
-        if !cliptools.clip_is_concealed() {
-            if cliptools.read_clipboard_entry() is .Some(entry) {
-                let follow_newest = s.clip_query.len == 0u64
-                    && (s.clip_entries.len() == 0u64 || (s.clip_selected != 0i64 && s.clip_entries[0u64].id == s.clip_selected))
-                let now_ms = cliptools.tick_ms().to_i64()
-                let outcome = try { Option.Some(s.store.record(entry, now_ms)?) } catch { cliptools.StoreError { .. } => .None }
-                if outcome is .Some(_) {
-                    s.clip_error = ""
-                    refresh_clipboard_after_new(mut s, follow_newest)
-                } else {
-                    s.clip_error = "剪贴板历史保存失败：请检查 history.json 是否被占用或数据目录是否可写"
-                    refresh_clipboard_after_new(mut s, follow_newest)
-                }
-                changed = true
-            }
-        }
-    }
+    if settings_effects(mut s, handle) { changed = true }
 
     // JSON / cURL import from the system clipboard.
     if s.pending_json_import {
         s.pending_json_import = false
         let text = cliptools.clipboard_text()
         json_import_text(mut s, text)
-        s.json_draft_dirty = true
-        s.json_draft_idle = 0u64
+        mark_json_draft(mut s)
         changed = true
     }
     if s.pending_import_curl {
         s.pending_import_curl = false
         let text = cliptools.clipboard_text()
         http_import_curl(mut s, text)
-        s.http_draft_dirty = true
-        s.http_draft_idle = 0u64
+        schedule_http_draft(mut s)
         changed = true
     }
 
@@ -417,8 +193,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             s.http_response = .None
             s.http_error = ""
             s.http_message = "已载入历史请求"
-            s.http_draft_dirty = true
-            s.http_draft_idle = 0u64
+            schedule_http_draft(mut s)
         }
         changed = true
     }
@@ -499,6 +274,8 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             let raw = cliptools.http_take_result()
             let parsed = cliptools.http.decode_response(raw)
             if parsed is .Some(resp) {
+                s.http_pretty = response_preview(resp)
+                s.http_raw = false
                 s.http_response = .Some(resp)
                 s.http_error = ""
             } else {
@@ -520,40 +297,27 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
 
     // Another launch for the same data directory woke this instance.
     if cliptools.instance_activate_poll() {
-        s.feature = FEATURE_CLIPBOARD
-        s.visible = true
-        s.focus_pending = true
-        s.focus_field_ticks = 3u64
-        s.confirm_clear = false
+        if s.visible { prepare_clipboard_show(mut s) }
+        show_feature(mut s, FEATURE_CLIPBOARD)
         s.http_request_expanded = false
-        prepare_clipboard_show(mut s)
         changed = true
     }
 
     // Tray menu actions.
     let tray_cmd = cliptools.tray_poll()
     if tray_cmd >= 1i32 && tray_cmd <= 3i32 {
-        let was_visible = s.visible
-        let target = (tray_cmd - 1i32).to_u64()
-        s.feature = target
-        s.visible = true
-        s.focus_pending = true
-        s.focus_field_ticks = 3u64
-        s.confirm_clear = false
-        if !was_visible && target == FEATURE_CLIPBOARD {
-            prepare_clipboard_show(mut s)
-        }
+        show_feature(mut s, (tray_cmd - 1i32).to_u64())
         changed = true
     } else if tray_cmd == 4i32 {
         s.quit = true
-        flush_drafts(mut s)
+        let _ = save_drafts(mut s, true)
         return true
     }
 
     // Show/focus/hide reconciliation.
-    if s.visible && s.focus_pending {
+    if s.visible && s.focus_pending && handle != 0u64 {
         let _ = cliptools.remember_foreground()
-        let _ = cliptools.focus_own_window()
+        let _ = cliptools.focus_own_window(PANEL_WIDTH, PANEL_HEIGHT)
         s.focus_pending = false
         s.shown_ms = cliptools.tick_ms()
         changed = true
@@ -562,109 +326,29 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         let _ = cliptools.restore_foreground()
         let _ = ui.WindowHost.set_visible(handle, 0u64)
         s.confirm_clear = false
+        s.http_clear_confirm = false
     }
     if s.visible && handle != 0u64 {
         let elapsed = cliptools.tick_ms().wrapping_sub(s.shown_ms)
         if elapsed > 350u32 && !cliptools.foreground_is_ours() {
             s.visible = false
             s.confirm_clear = false
+            s.http_clear_confirm = false
             cliptools.clear_foreground()
             let _ = ui.WindowHost.set_visible(handle, 0u64)
             changed = true
         }
     }
 
-    // Drafts are written after a short idle period, and immediately when the panel hides or quits.
-    if s.http_draft_dirty {
-        s.http_draft_idle += 1u64
-        if s.http_draft_idle >= DRAFT_IDLE_TICKS || !s.visible || s.quit {
-            flush_http_draft(mut s)
-            changed = true
-        }
+    if !s.visible || s.feature != FEATURE_HTTP || s.http_tab != TAB_HEADERS || s.http_list_mode != HTTP_LIST_RESPONSE || s.http_pending_send || s.http_sending {
+        s.revealed_header = .None
     }
-    if s.json_draft_dirty {
-        s.json_draft_idle += 1u64
-        if s.json_draft_idle >= DRAFT_IDLE_TICKS || !s.visible || s.quit {
-            flush_json_draft(mut s)
-            changed = true
-        }
-    }
-    changed
-}
 
-priv fn flush_http_draft(mut s: State) needs { std.sys.Fs } {
-    let request = http_request_from_state(s)
-    let ok = try { cliptools.save_http_draft(s.data_dir.clone(), request)?; true } catch { cliptools.DraftError { .. } => false }
-    if ok {
-        if s.persist_error == "HTTP 草稿保存失败" { s.persist_error = "" }
-    } else {
-        s.persist_error = "HTTP 草稿保存失败"
-    }
-    s.http_draft_dirty = false
-    s.http_draft_idle = 0u64
-}
-
-priv fn flush_json_draft(mut s: State) needs { std.sys.Fs } {
-    let ok = try { cliptools.save_json_draft(s.data_dir.clone(), s.json_text.clone(), s.json_expr.clone(), s.json_original.clone())?; true } catch { cliptools.DraftError { .. } => false }
-    if ok {
-        if s.persist_error == "JSON 草稿保存失败" { s.persist_error = "" }
-    } else {
-        s.persist_error = "JSON 草稿保存失败"
-    }
-    s.json_draft_dirty = false
-    s.json_draft_idle = 0u64
-}
-
-priv fn flush_drafts(mut s: State) needs { std.sys.Fs } {
-    if s.http_draft_dirty { flush_http_draft(mut s) }
-    if s.json_draft_dirty { flush_json_draft(mut s) }
+    let saved = save_drafts(mut s, s.quit)
+    changed || saved
 }
 
 priv fn failed_http_start(mut s: State, message: str) -> Option<cliptools.http.BuiltRequest> {
     s.http_error = message.clone()
     .None
-}
-
-priv fn plugin_id_for_which(which: u64) -> str {
-    if which == 1u64 { cliptools.PLUGIN_JSON }
-    else if which == 2u64 { cliptools.PLUGIN_HTTP }
-    else { cliptools.PLUGIN_CLIPBOARD }
-}
-
-priv fn save_hotkey(mut s: State, plugin_id: str, value: str) -> str needs { std.sys.Fs } {
-    let valid = try { cliptools.check_conflict(s.settings.settings, plugin_id, value)?; true } catch { cliptools.ShortcutError { message } => return message }
-    let _ = valid
-    let saved = try { s.settings.set_hotkey(plugin_id, value.clone())?; true } catch { cliptools.SettingsError { message } => return message }
-    let _ = saved
-    ""
-}
-
-priv fn save_gesture(mut s: State, gesture: cliptools.PasteGesture) -> str needs { std.sys.Fs } {
-    let saved = try { s.settings.set_paste_gesture(gesture)?; true } catch { cliptools.SettingsError { message } => return message }
-    let _ = saved
-    ""
-}
-
-priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost } {
-    let settings = s.settings.get()
-    let ids = [cliptools.PLUGIN_CLIPBOARD, cliptools.PLUGIN_JSON, cliptools.PLUGIN_HTTP]
-    for i in 0..3u64 {
-        let shortcut = settings.hotkey_for(ids[i]) ?? ""
-        let parsed = try { Option.Some(cliptools.parse_shortcut(shortcut.clone())?) } catch { cliptools.ShortcutError { .. } => .None }
-        if parsed is .Some(key) {
-            let mods = ui.engine.mac_mod_bits(key.ui_mods())
-            let ok = ui.WindowHost.register_hotkey(handle, i + 1u64, key.virtual_key().to_u64(), mods.to_u64()) == 1u64
-            if ok {
-                if i < s.hotkey_status.len() { s.hotkey_status[i] = "" }
-            } else {
-                let err = "快捷键 ${shortcut} 注册失败，可能被其他应用占用"
-                if i < s.hotkey_status.len() { s.hotkey_status[i] = err.clone() }
-            }
-        } else {
-            let _ = ui.WindowHost.unregister_hotkey(handle, i + 1u64)
-            let err = "快捷键无效：${shortcut}"
-            if i < s.hotkey_status.len() { s.hotkey_status[i] = err.clone() }
-        }
-    }
-    true
 }

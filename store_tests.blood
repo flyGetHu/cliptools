@@ -13,7 +13,12 @@ priv fn try_pin(mut store: cliptools.Store, id: i64) -> Option<cliptools.Clipboa
 }
 
 priv fn try_delete(mut store: cliptools.Store, id: i64) -> bool needs { std.sys.Fs } {
-    try { store.delete(id)? } catch { cliptools.StoreError { .. } => false }
+    let removed = try { store.detach(id)? } catch { cliptools.StoreError { .. } => .None }
+    if removed is .Some(item) {
+        store.discard_removed(item)
+        return true
+    }
+    false
 }
 
 priv fn inserted_id(outcome: Option<cliptools.RecordOutcome>) -> i64 {
@@ -158,7 +163,7 @@ test "list orders by recency and pin trimming keeps favorites" {
             let _ = try_record(mut store, text_entry("e${i}"), 30i64 + i)
             i += 1i64
         }
-        store.enforce_limit(3i64)
+        store.enforce_limit(3i64)?
         let after = store.history_page(10i64, 0i64, "", .All).entries
         assert after.len() == 4u64
         let has_pinned = false
@@ -181,7 +186,7 @@ test "enforce limit trims oldest unpinned and cleans blob" {
             let _ = try_record(mut store, text_entry("e${i}"), 1i64 + i)
             i += 1i64
         }
-        store.enforce_limit(3i64)
+        store.enforce_limit(3i64)?
         let list = store.history_page(10i64, 0i64, "", .All).entries
         assert list.len() == 3u64
         for entry in list { assert !(entry.kind is .Image) }
@@ -283,5 +288,77 @@ test "history survives reopening from disk" {
         assert list[0].files.len() == 2u64
         assert list[0].files[0] == "C:\\A.txt"
         assert list[1].text == .Some("持久化 文本\n第二行")
+    }
+}
+
+test "retention preserves favorites and unknown dates, undo merges a fresh copy" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-prune")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let old = cliptools.FIRST_EPOCH_MS
+        let recent = old + cliptools.DAY_MS
+        let _ = try_record(mut store, text_entry("unknown"), 1i64)
+        let _ = try_record(mut store, text_entry("expired"), old)
+        let favorite = inserted_id(try_record(mut store, text_entry("favorite"), old))
+        let _ = try_pin(mut store, favorite)
+        let _ = try_record(mut store, text_entry("recent"), recent)
+        let ok = try { store.prune(.Some(recent))? } catch { cliptools.StoreError { .. } => false }
+        assert ok
+        assert store.entries.len() == 3u64
+        let removed = try { store.detach(favorite)? } catch { cliptools.StoreError { .. } => .None }
+        let fresh = inserted_id(try_record(mut store, text_entry("favorite"), recent))
+        if removed is .Some(item) {
+            let id = try { store.restore(item)? } catch { cliptools.StoreError { .. } => 0i64 }
+            assert id == fresh
+        } else { assert false }
+        let reopened = cliptools.Store.open(dir)?
+        assert reopened.entries.len() == 3u64
+        assert reopened.entries[0u64].pinned
+        assert reopened.entries[0u64].id == fresh
+    }
+}
+
+test "unreadable history never becomes a writable empty history" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-protected")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let path = std.path.join(dir, "history.json")
+        for invalid in ["", "{", "{}", "{\"entries\":[null]}", "{\"entries\":[{}]}"] {
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(invalid))?
+            let s = cliptools.ui.State { data_dir: dir.clone() }
+            cliptools.ui.open_history(mut s)
+            assert s.history_load_error.len > 0u64
+            assert s.store.path == ""
+            assert std.sys.Fs.read_text(path)? == invalid
+        }
+    }
+}
+
+test "failed clipboard writes restore ordering, ids and image blobs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-rollback")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let picture = cliptools.NewEntry { kind: .Image, image_png: .Some([1u8, 2u8]), content_hash: "picture" }
+        let first = inserted_id(try_record(mut store, picture, 1i64))
+        let _ = try_record(mut store, text_entry("recent"), 2i64)
+        let blob = (store.entries[1u64].blob_path ?? "").clone()
+        store.path = dir.clone()
+        let saved = try { store.enforce_limit(1i64)?; true } catch { cliptools.StoreError { .. } => false }
+        assert !saved
+        assert std.sys.Fs.exists(blob)?
+        assert try_record(mut store, picture, 3i64) is .None
+        assert try_record(mut store, text_entry("new"), 4i64) is .None
+        assert store.entries.len() == 2u64
+        assert store.entries[1u64].id == first
+        assert store.entries[1u64].created_at == 1i64
+        assert store.next_id == 3i64
+        let reopened = cliptools.Store.open(dir)?
+        assert reopened.entries.len() == 2u64
+        assert std.sys.Fs.exists(blob)?
     }
 }

@@ -2,6 +2,19 @@
 namespace cliptools
 
 pub extern service Win {
+    fn panel_attach() = "ct_panel_attach"
+    fn quick_slot() -> u32 = "ct_quick_slot"
+    fn panel_wheel(x: f32, y: f32, w: f32, h: f32) -> i32 = "ct_panel_wheel"
+    fn record_key(enabled: u32, mut out: [u8]) -> u64 = "ct_record_key"
+    fn editor_hide(index: u32) = "ct_editor_hide"
+    fn editor_show(index: u32, x: f32, y: f32, w: f32, h: f32, focus: u32) -> u32 = "ct_editor_show"
+    fn editor_dirty(index: u32) -> u32 = "ct_editor_dirty"
+    fn editor_read(index: u32, mut out: [u8]) -> u64 = "ct_editor_read"
+    fn editor_set(index: u32, reset: u32, data: [u8]) = "ct_editor_set"
+    fn editor_error(index: u32, data: [u8]) = "ct_editor_error"
+    fn editor_find(index: u32, data: [u8]) -> u32 = "ct_editor_find"
+    fn clip_begin_capture() -> u32 = "ct_clip_begin_capture"
+    fn clip_end_capture() = "ct_clip_end_capture"
     fn clip_sequence() -> u32 = "ct_clip_sequence"
     fn clip_read_text(mut out: [u8]) -> u64 = "ct_clip_read_text"
     fn clip_read_format(which: i32, mut out: [u8]) -> u64 = "ct_clip_read_format"
@@ -15,7 +28,7 @@ pub extern service Win {
     fn clip_write_png(png: [u8]) -> u32 = "ct_clip_write_png"
     fn single_instance(key: [u8]) -> u32 = "ct_single_instance"
     fn set_window_icon(hwnd: u64) = "ct_set_window_icon"
-    fn instance_activate_poll() -> u32 = "ct_instance_activate_poll"
+    fn instance_activate_poll() -> u32 = "ct_instance_act ivate_poll"
     fn has_arg(arg: [u8]) -> u32 = "ct_has_arg"
     fn autostart_enabled() -> u32 = "ct_autostart_enabled"
     fn autostart_set(enabled: u32) -> u32 = "ct_autostart_set"
@@ -25,12 +38,10 @@ pub extern service Win {
     fn foreground_is_ours() -> u32 = "ct_foreground_is_ours"
     fn schedule_paste() -> u32 = "ct_schedule_paste"
     fn send_paste_now() -> u32 = "ct_send_paste_now"
-    fn focus_own_window() -> u32 = "ct_focus_own_window"
+    fn focus_own_window(width: u32, height: u32) -> u32 = "ct_focus_own_window"
     fn remember_foreground() -> u32 = "ct_remember_foreground"
     fn restore_foreground() -> u32 = "ct_restore_foreground"
     fn clear_foreground() = "ct_clear_foreground"
-    fn center_x(w: u32) -> i32 = "ct_center_x"
-    fn center_y(h: u32) -> i32 = "ct_center_y"
     fn tray_start() -> u32 = "ct_tray_start"
     fn tray_poll() -> i32 = "ct_tray_poll"
     fn tray_stop() = "ct_tray_stop"
@@ -231,8 +242,8 @@ pub fn schedule_paste() -> bool needs { Win } {
     Win.schedule_paste() != 0u32
 }
 
-pub fn focus_own_window() -> bool needs { Win } {
-    Win.focus_own_window() != 0u32
+pub fn focus_own_window(width: u32, height: u32) -> bool needs { Win } {
+    Win.focus_own_window(width, height) != 0u32
 }
 
 pub fn remember_foreground() -> bool needs { Win } {
@@ -245,14 +256,6 @@ pub fn restore_foreground() -> bool needs { Win } {
 
 pub fn clear_foreground() needs { Win } {
     Win.clear_foreground()
-}
-
-pub fn center_x(w: u32) -> i32 needs { Win } {
-    Win.center_x(w)
-}
-
-pub fn center_y(h: u32) -> i32 needs { Win } {
-    Win.center_y(h)
 }
 
 pub fn tray_start() -> bool needs { Win } {
@@ -313,4 +316,31 @@ pub fn http_take_error() -> str needs { Win } {
     }
     Win.http_result_free()
     out
+}
+
+pub const SOURCE_EDITOR: u32 = 0u32
+pub const PREVIEW_EDITOR: u32 = 1u32
+pub const SECRET_EDITOR: u32 = 2u32
+pub const BODY_EDITOR: u32 = 3u32
+
+pub fn editor_input(index: u32) -> Option<str> needs { Win } {
+    if Win.editor_dirty(index) == 0u32 { return .None }
+    let empty = std.bytes.Bytes.zeroed(0u64)
+    let none = empty.slice_mut(0u64, 0u64)
+    let need = Win.editor_read(index, mut none)
+    if need == 0u64 { return .Some("") }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst = raw.slice_mut(0u64, need)
+    let got = Win.editor_read(index, mut dst)
+    raw.truncate(got)
+    .Some(raw.into_str_lossy())
+}
+
+pub fn recorded_shortcut(enabled: bool) -> Option<str> needs { Win } {
+    let raw = std.bytes.Bytes.zeroed(80u64)
+    let dst = raw.slice_mut(0u64, 80u64)
+    let got = Win.record_key(if enabled { 1u32 } else { 0u32 }, mut dst)
+    if got == 0u64 { return .None }
+    raw.truncate(got)
+    .Some(raw.into_str_lossy())
 }

@@ -1,78 +1,83 @@
-/// JSON editor view: edit, format, filter, transform, inspect, and copy.
+/// Keep source editing, the current result and its copy action together.
 namespace cliptools.ui
 
 pub fn draw_json(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
-    v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 8.0, style: root_st }, { mut v =>
-        v.row("json_actions1", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            action_button(mut v, "json_fmt", "格式化", .Primary, false, .JsonFormat { compact: false })
-            action_button(mut v, "json_min", "压缩", .Secondary, false, .JsonFormat { compact: true })
-            action_button(mut v, "json_escape", "转义", .Secondary, false, .JsonEscape)
-            action_button(mut v, "json_unescape", "反转义", .Secondary, false, .JsonUnescape)
-            action_button(mut v, "json_ts", "TypeScript 类型", .Secondary, false, .JsonTypescript)
-            v.spacer("json_actions1_gap", .Fill, .Fixed { pt: 1.0 })
-            small_label(mut v, "json_hint1", "Ctrl+Enter 格式化 · Ctrl+Shift+C 复制", t)
-        })
-        v.row("json_actions2", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            action_button(mut v, "json_copy", "复制", .Secondary, false, .JsonCopy)
+    let t = panel_theme()
+    let filtering = json_filter_active(s)
+    let types = s.json_types is .Some(_)
+    let failed = filtering && s.json_original is .None
+    let source = s.json_original ?? s.json_text.clone()
+    let empty = source.len == 0u64
+    let compact = v.width() < 680.0
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
+    v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: root_st }, { mut v =>
+        if s.json_visit is .Some(_) { draw_visit(mut v, s, t) }
+        v.row("actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+            action_button(mut v, "json_fmt", if compact { "格式化" } else { "格式化  Ctrl+Enter" }, .Primary, empty, .JsonFormat { compact: false })
+            action_button(mut v, "json_min", "压缩", .Secondary, empty, .JsonFormat { compact: true })
+            action_button(mut v, "json_escape", "转义", .Ghost, empty, .JsonEscape)
+            action_button(mut v, "json_unescape", "反转义", .Ghost, empty, .JsonUnescape)
+            action_button(mut v, "json_ts", "TypeScript 类型", .Ghost, empty, .JsonTypescript)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard)
-            action_button(mut v, "json_adopt", "采用过滤结果", .Ghost, s.json_original is .None, .JsonAdoptFilter)
-            action_button(mut v, "json_reset", "恢复原文", .Ghost, s.json_original is .None, .JsonResetFilter)
-            v.spacer("json_actions2_gap", .Fill, .Fixed { pt: 1.0 })
-            if s.json_original is .Some(_) {
-                small_label(mut v, "json_hint2", "过滤预览只读；编辑上方原文会实时更新预览", t)
-            } else {
-                small_label(mut v, "json_hint2", "Ctrl+V 粘贴 JSON", t)
-            }
         })
         let spec = field_spec(mut v, t, .Fill)
-        let field_value = match s.json_original {
-            .Some(original) => original.clone()
-            .None => s.json_text.clone()
-        }
-        v.field("json_text", "JSON 文本", field_value, spec, |move value| .JsonTextChanged { value })
-        v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
-        v.on_key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
-        let expr_spec = field_spec(mut v, t, .Fill)
-        v.row("json_filter_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            small_label(mut v, "json_filter_label", "过滤", t)
-            v.field("json_expr", "过滤表达式，例如 .rows.filter(x=>x.enabled)", s.json_expr, expr_spec, |move value| .JsonExprChanged { value })
+        v.row("json_filter_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            small_label(mut v, "label", "过滤", t)
+            v.field("json_expr", "例如 .items[0].name", s.json_expr, spec, |move value| .JsonExprChanged { value })
+            action_button(mut v, "search", "查找", .Ghost, false, .JsonFind)
+            if s.json_expr.len > 0u64 {
+                if filtering && !failed && !types {
+                    action_button(mut v, "adopt", "采用结果", .Secondary, false, .JsonAdoptFilter)
+                }
+                action_button(mut v, "reset", "清除过滤", .Ghost, false, .JsonResetFilter)
+            }
         })
         if s.json_error.len > 0u64 {
             let err_st = error_style(mut v, t)
             v.text("json_error", s.json_error, err_st)
-        } else if s.json_message.len > 0u64 {
-            let msg_st = ok_style(mut v, t)
-            v.text("json_msg", s.json_message, msg_st)
         }
-        if s.persist_error.len > 0u64 {
+        if s.json_retry_at > 0u64 {
             let err_st = error_style(mut v, t)
-            v.text("json_persist_error", s.persist_error, err_st)
+            v.text("json_persist_error", "JSON 草稿未保存，请检查目录权限或文件占用。将自动重试。", err_st)
         }
-        let area_st = v.style(ui.Style {
-            bg: .Some(t.surface)
-            border_w: 1.0
-            border: .Some(t.border)
-            radius: 8.0
-            pad: ui.Insets.all(10.0)
-        })
-        v.col("json_area", ui.Box { w: .Fill, h: .Fill, style: area_st }, { mut v =>
-            if s.json_types is .Some(types) {
-                v.row("json_ts_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-                    section_label(mut v, "json_ts_label", "TypeScript 类型", t)
-                    action_button(mut v, "json_ts_copy", "复制类型", .Secondary, false, .JsonCopy)
-                    action_button(mut v, "json_ts_back", "返回编辑", .Ghost, false, .JsonCloseTypes)
-                })
-                v.scroll("json_ts_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-                    draw_text_lines(mut v, "json_ts_lines", types, t.text, 12.5, ui.FACE_MONO, 400u64)
-                })
-            } else {
-                section_label(mut v, "json_preview_label", if s.json_original is .Some(_) { "过滤预览（只读）" } else { "预览 / 当前内容" }, t)
-                v.scroll("json_preview_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-                    draw_text_lines(mut v, "json_preview_lines", s.json_text, t.text, 12.5, ui.FACE_MONO, 400u64)
-                })
+        if s.finding {
+            v.row("find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                v.field("query", "查找原文", s.find_text, spec, |move value| .JsonFindChanged { value })
+                v.on_key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext)
+                v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+                action_button(mut v, "next", "下一个", .Secondary, s.find_text.len == 0u64, .JsonFindNext)
+                action_button(mut v, "close", "关闭", .Ghost, false, .JsonFind)
+            })
+        }
+        v.spacer("editor", .Fill, .Fill)
+        v.row("result", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            if types || (filtering && !failed) {
+                section_label(mut v, "title", if types { "TypeScript 类型" } else { "过滤结果" }, t)
+            } else if empty {
+                small_label(mut v, "hint", "在上方输入或粘贴 JSON，按 Ctrl+Enter 格式化", t)
+            } else if s.json_message.len == 0u64 {
+                if source.len > 16384u64 {
+                    small_label(mut v, "hint", "大文本简化高亮   ·   Ctrl+F 查找", t)
+                } else {
+                    small_label(mut v, "hint", "Ctrl+F 查找   ·   点击行号折叠", t)
+                }
+            }
+            if s.json_message.len > 0u64 && s.json_error.len == 0u64 {
+                let ok = ok_style(mut v, t)
+                v.text("message", s.json_message, ok)
+            }
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            if types {
+                action_button(mut v, "back", "返回 JSON", .Ghost, false, .JsonCloseTypes)
+            }
+            if !failed || types {
+                let copy = if types { "复制类型" } else { "复制结果" }
+                action_button(mut v, "copy", if compact { copy } else { "${copy}  Ctrl+Shift+C" }, .Secondary, empty, .JsonCopy)
             }
         })
+        if types || (filtering && !failed) {
+            v.spacer("preview", .Fill, .Fill)
+        }
     })
 }

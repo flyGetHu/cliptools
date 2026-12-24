@@ -1,0 +1,99 @@
+namespace cliptools
+
+pub fn Store.get(store: Store, id: i64) -> Option<ClipboardEntry> {
+    for entry in store.entries {
+        if entry.id == id {
+            let found = entry.clone()
+            found.text_length = if found.text is .Some(t) { char_count(t) } else { 0u64 }
+            return .Some(found)
+        }
+    }
+    .None
+}
+
+pub fn Store.toggle_pin(mut store: Store, id: i64) -> Option<ClipboardEntry> needs { std.sys.Fs } fails { StoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            store.entries[i].pinned = !store.entries[i].pinned
+            try { persist(store)? } catch { StoreError { message } => {
+                store.entries[i].pinned = !store.entries[i].pinned
+                fail StoreError { message }
+            } }
+            return .Some(store.entries[i].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+// Older releases stored uptime instead of a date. Never expire undated entries.
+pub const FIRST_EPOCH_MS: i64 = 946684800000i64
+pub const DAY_MS: i64 = 86400000i64
+
+pub fn Store.prune(mut store: Store, before: Option<i64>) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let victims: Vec<ClipboardEntry> = []
+    let keep: Vec<ClipboardEntry> = []
+    for item in store.entries {
+        let expired = match before {
+            .Some(cutoff) => item.created_at >= FIRST_EPOCH_MS && item.created_at < cutoff
+            .None => true
+        }
+        if expired && !item.pinned { victims.push(item.clone()) }
+        else { keep.push(item.clone()) }
+    }
+    if victims.len() == 0u64 { return false }
+    store.entries = keep
+    try { persist(store)? } catch { StoreError { message } => {
+        for item in victims { insert_sorted(mut store.entries, item) }
+        fail StoreError { message }
+    } }
+    for item in victims { store.discard_removed(item) }
+    true
+}
+
+pub fn Store.clear_unpinned(mut store: Store) needs { std.sys.Fs } fails { StoreError } {
+    let _ = store.prune(.None)?
+}
+
+// Keep an image on disk only until its undo action is dismissed.
+pub fn Store.detach(mut store: Store, id: i64) -> Option<ClipboardEntry> needs { std.sys.Fs } fails { StoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            let victim = store.entries.remove(i) ?? return .None
+            try { persist(store)? } catch { StoreError { message } => {
+                insert_sorted(mut store.entries, victim)
+                fail StoreError { message }
+            } }
+            return .Some(victim)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn Store.discard_removed(store: Store, item: ClipboardEntry) needs { std.sys.Fs } {
+    if item.blob_path is .Some(path) {
+        for live in store.entries {
+            if live.blob_path is .Some(other) && other == path { return }
+        }
+        delete_blob_if_owned(store, path)
+    }
+}
+
+pub fn Store.restore(mut store: Store, item: ClipboardEntry) -> i64 needs { std.sys.Fs } fails { StoreError } {
+    for live in store.entries {
+        if live.content_hash == item.content_hash {
+            let id = live.id
+            if item.pinned && !live.pinned { let _ = store.toggle_pin(id)? }
+            return id
+        }
+    }
+    insert_sorted(mut store.entries, item)
+    try { persist(store)? } catch { StoreError { message } => {
+        remove_record(mut store, item.id)
+        fail StoreError { message }
+    } }
+    item.id
+}

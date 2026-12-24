@@ -1,0 +1,97 @@
+namespace cliptools.ui
+
+priv fn clear_query(mut s: State) {
+    s.clip_query = ""
+    s.confirm_clear = false
+    s.clip_status = ""
+    refresh_clipboard_select_first(mut s)
+    s.focus_field_ticks = 3u64
+}
+
+priv fn handle_escape(mut s: State) {
+    if s.feature == FEATURE_CLIPBOARD {
+        if s.confirm_clear {
+            s.confirm_clear = false
+        } else if s.clip_query.len > 0u64 {
+            clear_query(mut s)
+        } else {
+            s.visible = false
+        }
+    } else if s.feature == FEATURE_JSON {
+        if s.finding {
+            s.finding = false
+            s.focus_field_ticks = 1u64
+        } else if s.json_types is .Some(_) {
+            s.json_types = .None
+            s.json_message = ""
+        } else if s.json_expr.len > 0u64 || s.json_original is .Some(_) {
+            json_reset_filter_action(mut s)
+            mark_json_draft(mut s)
+        } else if s.json_visit is .Some(_) {
+            return_to_clip(mut s)
+        } else {
+            s.visible = false
+        }
+    } else if s.feature == FEATURE_SETTINGS {
+        if s.retention_choice is .Some(_) {
+            s.retention_choice = .None
+            return
+        }
+        s.feature = s.settings_back_feature
+        s.focus_field_ticks = 3u64
+    } else if s.feature == FEATURE_HTTP && s.http_method_open {
+        s.http_method_open = false
+    } else if s.feature == FEATURE_HTTP && s.http_clear_confirm {
+        s.http_clear_confirm = false
+    } else if body_visible(s) && s.body_finding {
+        s.body_finding = false
+        s.focus_body = true
+    } else if s.feature == FEATURE_HTTP && s.http_request_expanded {
+        s.http_request_expanded = false
+        s.focus_field_ticks = 3u64
+    } else if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE {
+        s.http_list_mode = HTTP_LIST_RESPONSE
+        s.http_clear_confirm = false
+        s.focus_field_ticks = 3u64
+    } else if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) && !s.http_sending {
+        return_to_clip(mut s)
+    } else {
+        s.visible = false
+    }
+}
+
+priv fn handle_hotkey(mut s: State, id: u32) {
+    let target = if id == 1u32 { FEATURE_CLIPBOARD } else if id == 2u32 { FEATURE_JSON } else if id == 3u32 { FEATURE_HTTP } else { 99u64 }
+    if target == 99u64 { return }
+    if s.visible && s.feature == target {
+        s.visible = false
+        s.confirm_clear = false
+        return
+    }
+    show_feature(mut s, target)
+}
+
+// Only a hidden-to-visible transition needs a new monitor and a return target.
+priv fn show_feature(mut s: State, target: u64) {
+    s.http_clear_confirm = false
+    s.feature = target
+    s.focus_field_ticks = 3u64
+    s.confirm_clear = false
+    if s.visible { return }
+    s.visible = true
+    s.focus_pending = true
+    if target == FEATURE_CLIPBOARD { prepare_clipboard_show(mut s) }
+}
+
+priv fn handle_entry_click(mut s: State, id: i64) {
+    let double_click = s.last_click_id == id && s.tick_count <= s.last_click_tick + 3u64
+    s.clip_selected = id
+    s.last_click_id = id
+    s.last_click_tick = s.tick_count
+    refresh_detail(mut s)
+    s.clip_status = ""
+    let gesture = s.settings.settings.paste_gesture
+    if gesture is .SingleClick || double_click {
+        s.pending_paste_entry = id
+    }
+}

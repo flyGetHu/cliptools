@@ -1,0 +1,104 @@
+namespace cliptools.ui
+
+priv fn next_thumb_request(s: State) -> Option<(str, u32, u32)> {
+    if s.clip_detail is .Some(entry) {
+        let d = entry.clone()
+        if d.kind is .Image {
+            if d.blob_path is .Some(path) {
+                if path.len > 0u64 && thumb_for(s, path) is .None {
+                    return .Some((path.clone(), d.image_width, d.image_height))
+                }
+            }
+        }
+    }
+    let total = s.clip_entries.len()
+    if total > 0u64 {
+        let start = if s.clip_window_start < total { s.clip_window_start } else { 0u64 }
+        let left = total - start
+        let count = if left > CLIP_WINDOW { CLIP_WINDOW } else { left }
+        let i = 0u64
+        while i < count {
+            let entry = s.clip_entries[start + i].clone()
+            if entry.kind is .Image {
+                if entry.blob_path is .Some(path) {
+                    if path.len > 0u64 && thumb_for(s, path) is .None {
+                        return .Some((path.clone(), entry.image_width, entry.image_height))
+                    }
+                }
+            }
+            i += 1u64
+        }
+    }
+    .None
+}
+
+pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
+    if handle == 0u64 || !s.visible || s.feature != FEATURE_CLIPBOARD { return false }
+    let request = next_thumb_request(s) ?? return false
+    let (path, ew, eh) = request
+    let bytes_opt = try { Option.Some(std.sys.Fs.read(path.clone())?) } catch { std.sys.IoError { .. } => .None }
+    let uploaded_ok = false
+    if bytes_opt is .Some(png_bytes) {
+        let w = ew
+        let h = eh
+        if w == 0u32 || h == 0u32 {
+            let dims = cliptools.png_dimensions(png_bytes)
+            w = dims.0
+            h = dims.1
+        }
+        if w > 0u32 && h > 0u32 {
+            let box = fit_image_box(w, h, 360u32, 240u32)
+            let tw = box.0.to_u32()
+            let th = box.1.to_u32()
+            if tw < 1u32 { tw = 1u32 }
+            if th < 1u32 { th = 1u32 }
+            if cliptools.decode_png_scaled(png_bytes, tw, th) is .Some(img) {
+                let uploaded = ui.ImageId.none()
+                let ok = runner.with_window(ui.app.MAIN, |mut win| {
+                    uploaded = win.upload_image(img.rgba, tw.to_u64(), th.to_u64())
+                })
+                if ok && !uploaded.is_none() {
+                    if s.image_thumbs.len() >= 32u64 {
+                        let old = s.image_thumbs.remove(0u64) ?? ImageThumb {}
+                        if old.image is .Some(old_id) {
+                            let _ = runner.with_window(ui.app.MAIN, |mut win| { win.release_image(old_id) })
+                        }
+                    }
+                    s.image_thumbs.push(ImageThumb { path: path.clone(), image: .Some(uploaded), width: tw, height: th })
+                    uploaded_ok = true
+                }
+            }
+        }
+    }
+    if !uploaded_ok {
+        s.image_thumbs.push(ImageThumb { path: path, image: .None, width: 0u32, height: 0u32 })
+    }
+    uploaded_ok
+}
+
+pub fn thumb_for(s: State, path: str) -> Option<ImageThumb> {
+    if path.len == 0u64 { return .None }
+    for thumb in s.image_thumbs {
+        if thumb.path == path { return .Some(thumb.clone()) }
+    }
+    .None
+}
+
+pub fn fit_image_box(w: u32, h: u32, max_w: u32, max_h: u32) -> (f32, f32) {
+    if w == 0u32 || h == 0u32 {
+        let mw = if max_w == 0u32 { 1u32 } else { max_w }
+        let mh = if max_h == 0u32 { 1u32 } else { max_h }
+        return (mw.to_f32(), mh.to_f32())
+    }
+    if w <= max_w && h <= max_h {
+        return (w.to_f32(), h.to_f32())
+    }
+    let scaled_w = (w.to_u64() * max_h.to_u64()) / h.to_u64()
+    if scaled_w <= max_w.to_u64() {
+        let sw = if scaled_w < 1u64 { 1u64 } else { scaled_w }
+        return (sw.to_f32(), max_h.to_f32())
+    }
+    let scaled_h = (h.to_u64() * max_w.to_u64()) / w.to_u64()
+    let sh = if scaled_h < 1u64 { 1u64 } else { scaled_h }
+    (max_w.to_f32(), sh.to_f32())
+}

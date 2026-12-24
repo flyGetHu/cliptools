@@ -7,11 +7,14 @@ pub const FEATURE_HTTP: u64 = 2u64
 pub const FEATURE_SETTINGS: u64 = 3u64
 
 pub const NO_HOTKEY_SAVE: u64 = 99u64
-pub const CLIP_WINDOW: u64 = 8u64
+pub const CLIP_WINDOW: u64 = 9u64
 pub const HTTP_LIST_RESPONSE: u64 = 0u64
 pub const HTTP_LIST_HISTORY: u64 = 1u64
 pub const HTTP_LIST_FAVORITES: u64 = 2u64
 pub const HTTP_HISTORY_WINDOW: u64 = 6u64
+pub const AUTH_NONE: u64 = 0u64
+pub const AUTH_BASIC: u64 = 1u64
+pub const AUTH_BEARER: u64 = 2u64
 pub const DRAFT_IDLE_TICKS: u64 = 6u64
 
 pub enum Msg {
@@ -23,6 +26,8 @@ pub enum Msg {
     Escape
     QuitApp
     HotkeyActivated { id: u32 }
+    ReloadHistory
+    ClearQuery
     ClipQueryChanged { value: str }
     ClipCategoryPicked { index: u64 }
     EntryClicked { id: i64 }
@@ -38,9 +43,24 @@ pub enum Msg {
     HttpHistoryClearAsk
     HttpHistoryClearConfirm
     HttpHistoryClearCancel
+    HttpRevealHeader { index: u64 }
+    HttpMethodMenu
+    HttpChooseMethod { value: str }
+    HttpTab { index: u64 }
+    HttpSearch { value: str }
+    HttpRawToggle
+    HttpHeadersToggle
     HttpExpandToggle
     CopySelected
     PasteSelected
+    PastePlain
+    QuickPaste { index: u64 }
+    UndoDelete
+    ToggleCapture
+    RetentionPicked { index: u64 }
+    ApplyRetention
+    CancelRetention
+    RecordShortcut { which: u64 }
     CopyEntry { id: i64 }
     PasteEntry { id: i64 }
     TogglePin { id: i64 }
@@ -55,6 +75,12 @@ pub enum Msg {
     ToggleAutostart
     HotkeyInputChanged { which: u64, value: str }
     SaveHotkey { which: u64 }
+    OpenClipTool
+    ReturnToClip
+    KeepClipDraft
+    JsonFind
+    JsonFindChanged { value: str }
+    JsonFindNext
     JsonTextChanged { value: str }
     JsonExprChanged { value: str }
     JsonFormat { compact: bool }
@@ -78,6 +104,10 @@ pub enum Msg {
     HttpFormToggle { index: u64 }
     HttpFormAdd
     HttpFormRemove { index: u64 }
+    BodyFind
+    BodyFindChanged { value: str }
+    BodyFindNext
+    BodyFormat
     HttpBodyTypePicked { index: u64 }
     HttpBodyChanged { value: str }
     HttpAuthPicked { index: u64 }
@@ -103,8 +133,6 @@ pub struct ImageThumb {
 
 pub struct State {
     pub visible: bool = true,
-    pub origin_x: f32 = 0.0,
-    pub origin_y: f32 = 0.0,
     pub feature: u64 = FEATURE_CLIPBOARD,
     pub settings_back_feature: u64 = FEATURE_CLIPBOARD,
     pub tick_count: u64 = 0u64,
@@ -122,8 +150,13 @@ pub struct State {
     pub clip_total: i64 = 0i64,
     pub clip_favorites: i64 = 0i64,
     pub clip_selected: i64 = 0i64,
+    pub clip_tool: ClipTool = .None,
+    pub json_visit: Option<JsonVisit> = .None,
+    pub http_visit: Option<HttpVisit> = .None,
     pub clip_detail: Option<cliptools.ClipboardEntry> = .None,
     pub clip_status: str = "",
+    pub history_load_error: str = "",
+    pub reload_history: bool = false,
     pub clip_error: str = "",
     pub image_thumbs: Vec<ImageThumb> = [],
     pub confirm_clear: bool = false,
@@ -133,6 +166,16 @@ pub struct State {
     pub pending_copy_entry: i64 = 0i64,
     pub pending_paste_entry: i64 = 0i64,
     pub pending_toggle_pin: i64 = 0i64,
+    pub paste_plain: bool = false,
+    pub removed: Option<cliptools.ClipboardEntry> = .None,
+    pub undo_until: u64 = 0u64,
+    pub undo_requested: bool = false,
+    pub capture_toggle: bool = false,
+    pub retention_choice: Option<i64> = .None,
+    pub retention_apply: bool = false,
+    pub recording: u64 = NO_HOTKEY_SAVE,
+    pub clock_ms: i64 = 0i64,
+    pub prune_after: i64 = 0i64,
     pub pending_delete: i64 = 0i64,
     pub pending_clear: bool = false,
     pub clipboard_seq: u32 = 0u32,
@@ -151,6 +194,9 @@ pub struct State {
     pub settings_load_error: str = "",
     pub hotkeys_dirty: bool = true,
     // JSON editor
+    pub finding: bool = false,
+    pub find_next: bool = false,
+    pub find_text: str = "",
     pub json_text: str = "",
     pub json_expr: str = "",
     pub json_original: Option<str> = .None,
@@ -158,13 +204,26 @@ pub struct State {
     pub json_message: str = "",
     pub json_error: str = "",
     // HTTP tool
+    pub revealed_header: Option<u64> = .None,
+    pub http_method_open: bool = false,
+    pub http_tab: u64 = TAB_HEADERS,
+    pub http_search: str = "",
+    pub http_pretty: Option<str> = .None,
+    pub http_raw: bool = false,
     pub http_method: str = "GET",
     pub http_url: str = "",
     pub http_headers: Vec<cliptools.http.Pair> = [],
-    pub http_body_type: u64 = 0u64,
+    pub http_body_type: u64 = BODY_NONE,
+    pub body_finding: bool = false,
+    pub body_find_text: str = "",
+    pub body_find_next: bool = false,
+    pub body_error: str = "",
+    pub focus_body: bool = false,
+    pub reset_body: bool = false,
+    pub reset_source: bool = false,
     pub http_body: str = "",
     pub http_form: Vec<cliptools.http.Pair> = [],
-    pub http_auth_kind: u64 = 0u64,
+    pub http_auth_kind: u64 = AUTH_NONE,
     pub http_auth_user: str = "",
     pub http_auth_pass: str = "",
     pub http_auth_token: str = "",
@@ -173,7 +232,6 @@ pub struct State {
     pub http_insecure: bool = false,
     pub http_sending: bool = false,
     pub http_cancel_requested: bool = false,
-    pub http_pending_cancel: bool = false,
     pub http_pending_send: bool = false,
     pub http_response: Option<cliptools.http.HttpResponse> = .None,
     pub http_error: str = "",
@@ -190,20 +248,25 @@ pub struct State {
     pub http_history_count: i64 = 0i64,
     pub http_favorite_count: i64 = 0i64,
     pub http_clear_confirm: bool = false,
+    pub http_show_headers: bool = false,
     pub http_request_expanded: bool = false,
     pub http_pending_load: i64 = 0i64,
     pub http_pending_favorite: i64 = 0i64,
     pub http_pending_delete: i64 = 0i64,
     pub http_pending_clear: bool = false,
     pub http_draft_dirty: bool = false,
-    pub http_draft_idle: u64 = 0u64,
+    pub http_draft_due: u64 = 0u64,
+    pub http_retry_at: u64 = 0u64,
+    pub http_recovering: bool = false,
     pub json_draft_dirty: bool = false,
-    pub json_draft_idle: u64 = 0u64,
+    pub json_draft_due: u64 = 0u64,
+    pub json_retry_at: u64 = 0u64,
+    pub json_recovering: bool = false,
     pub persist_error: str = "",
 }
 
-pub fn new_state(move store: cliptools.Store, move settings: cliptools.SettingsStore, ox: f32, oy: f32) -> State {
-    let state = State { store, settings, origin_x: ox, origin_y: oy }
+pub fn new_state(move store: cliptools.Store, move settings: cliptools.SettingsStore) -> State {
+    let state = State { store, settings }
     let saved = state.settings.get()
     if state.settings.load_error.len > 0u64 {
         state.settings_load_error = state.settings.load_error.clone()
@@ -250,6 +313,7 @@ pub fn refresh_clipboard_select_first(mut s: State) {
 }
 
 pub fn refresh_clipboard_after_new(mut s: State, follow_newest: bool) {
+    s.clip_status = ""
     refresh_clipboard(mut s)
     if follow_newest && s.clip_entries.len() > 0u64 {
         s.clip_selected = s.clip_entries[0u64].id
@@ -296,8 +360,17 @@ pub fn ensure_clip_visible(mut s: State) {
 pub fn refresh_detail(mut s: State) {
     if s.clip_selected == 0i64 {
         s.clip_detail = .None
+        s.clip_tool = .None
     } else {
-        s.clip_detail = s.store.get(s.clip_selected)
+        let detail = s.store.get(s.clip_selected)
+        if detail is .Some(entry) {
+            if s.clip_detail is .Some(previous) && previous.id == entry.id && previous.content_hash == entry.content_hash {
+                s.clip_detail = detail
+                return
+            }
+            s.clip_tool = clip_tool(entry)
+        } else { s.clip_tool = .None }
+        s.clip_detail = detail
     }
 }
 
@@ -351,385 +424,14 @@ pub fn clip_page(mut s: State, delta: i64) {
     move_selection(mut s, delta * CLIP_WINDOW.to_i64())
 }
 
-pub fn refresh_http_list(mut s: State) {
-    let favorites_only = s.http_list_mode == HTTP_LIST_FAVORITES
-    let rows: Vec<cliptools.http.HttpHistoryEntry> = []
-    let total = 0i64
-    for entry in s.http_store.entries {
-        if favorites_only && !entry.favorite { continue }
-        rows.push(entry.clone())
-        total += 1i64
-    }
-    s.http_list_entries = rows
-    s.http_list_total = total
-    s.http_history_count = s.http_store.entries.len().to_i64()
-    s.http_favorite_count = s.http_store.favorite_count()
-    if http_list_index_of(s, s.http_list_selected) is .None {
-        s.http_list_selected = if s.http_list_entries.len() > 0u64 { s.http_list_entries[0u64].id } else { 0i64 }
-    }
-    ensure_http_list_visible(mut s)
-}
-
-pub fn http_list_index_of(s: State, id: i64) -> Option<u64> {
-    let i = 0u64
-    while i < s.http_list_entries.len() {
-        if s.http_list_entries[i].id == id { return .Some(i) }
-        i += 1u64
-    }
-    .None
-}
-
-pub fn ensure_http_list_visible(mut s: State) {
-    let n = s.http_list_entries.len()
-    if n == 0u64 {
-        s.http_list_window_start = 0u64
-        return
-    }
-    let max_start = if n > HTTP_HISTORY_WINDOW { n - HTTP_HISTORY_WINDOW } else { 0u64 }
-    if s.http_list_window_start > max_start { s.http_list_window_start = max_start }
-    if http_list_index_of(s, s.http_list_selected) is .Some(idx) {
-        if idx < s.http_list_window_start {
-            s.http_list_window_start = idx
-        } else if idx >= s.http_list_window_start + HTTP_HISTORY_WINDOW {
-            s.http_list_window_start = idx - HTTP_HISTORY_WINDOW + 1u64
-        }
-    }
-    if s.http_list_window_start > max_start { s.http_list_window_start = max_start }
-}
-
-pub fn move_http_selection(mut s: State, delta: i64) {
-    if s.http_list_entries.len() == 0u64 { return }
-    let cur: u64 = match http_list_index_of(s, s.http_list_selected) {
-        .Some(i) => i
-        .None => 0u64
-    }
-    let next: i64 = cur.to_i64() + delta
-    let max_i = s.http_list_entries.len().to_i64() - 1i64
-    if next < 0i64 { s.http_list_selected = s.http_list_entries[0u64].id }
-    else if next > max_i { s.http_list_selected = s.http_list_entries[s.http_list_entries.len() - 1u64].id }
-    else { s.http_list_selected = s.http_list_entries[next.to_u64()].id }
-    ensure_http_list_visible(mut s)
-}
-
-pub fn http_list_page(mut s: State, delta: i64) {
-    move_http_selection(mut s, delta * HTTP_HISTORY_WINDOW.to_i64())
-}
-
-pub fn thumb_for(s: State, path: str) -> Option<ImageThumb> {
-    if path.len == 0u64 { return .None }
-    for thumb in s.image_thumbs {
-        if thumb.path == path { return .Some(thumb.clone()) }
-    }
-    .None
-}
-
-pub fn fit_image_box(w: u32, h: u32, max_w: u32, max_h: u32) -> (f32, f32) {
-    if w == 0u32 || h == 0u32 {
-        let mw = if max_w == 0u32 { 1u32 } else { max_w }
-        let mh = if max_h == 0u32 { 1u32 } else { max_h }
-        return (mw.to_f32(), mh.to_f32())
-    }
-    if w <= max_w && h <= max_h {
-        return (w.to_f32(), h.to_f32())
-    }
-    let scaled_w = (w.to_u64() * max_h.to_u64()) / h.to_u64()
-    if scaled_w <= max_w.to_u64() {
-        let sw = if scaled_w < 1u64 { 1u64 } else { scaled_w }
-        return (sw.to_f32(), max_h.to_f32())
-    }
-    let scaled_h = (h.to_u64() * max_w.to_u64()) / w.to_u64()
-    let sh = if scaled_h < 1u64 { 1u64 } else { scaled_h }
-    (max_w.to_f32(), sh.to_f32())
-}
-
 pub fn primary_field_id(feature: u64) -> ui.Id {
     if feature == FEATURE_CLIPBOARD {
         ui.key("root").child("clip").child("clip_search_row").child("clip_search")
     } else if feature == FEATURE_JSON {
-        ui.key("root").child("json_view").child("json_text")
+        ui.Id.none()
     } else if feature == FEATURE_HTTP {
         ui.key("root").child("http_view").child("http_request_card").child("http_url_row").child("http_url")
     } else {
         ui.Id.none()
     }
-}
-pub fn status_of_request(entry: cliptools.ClipboardEntry) -> str {
-    match entry.kind {
-        .Text => "文本"
-        .RichText => "富文本"
-        .Image => "图像"
-        .Files => "文件"
-    }
-}
-
-/// Snippet centered around the first case-insensitive match of `query`, or None if not found.
-pub fn search_window(text: str, query: str, max_chars: u64, before: u64) -> Option<str> {
-    let q = query.trim()
-    if q.len == 0u64 || text.len == 0u64 || max_chars == 0u64 { return .None }
-    let lower_text = std.text.lower(text)
-    let lower_q = std.text.lower(q)
-    let byte_pos = lower_text.find(lower_q) ?? return .None
-    let at = 0u64
-    let match_char = 0u64
-    while at < text.len && at < byte_pos {
-        let c = std.text.decode_char(text, at)
-        at += c.len
-        match_char += 1u64
-    }
-    let start = if match_char > before { match_char - before } else { 0u64 }
-    let out = ""
-    let idx = 0u64
-    let taken = 0u64
-    let more = false
-    let walk = 0u64
-    while walk < text.len {
-        let c = std.text.decode_char(text, walk)
-        if idx >= start {
-            if taken < max_chars {
-                if c.c == 10u32 || c.c == 13u32 || c.c == 9u32 {
-                    out.push_scalar(32u32)
-                } else {
-                    out.push_scalar(c.c)
-                }
-                taken += 1u64
-            } else {
-                more = true
-                break
-            }
-        }
-        idx += 1u64
-        walk += c.len
-    }
-    let result = ""
-    if start > 0u64 { result.push("…") }
-    result.push(out)
-    if more { result.push("…") }
-    .Some(result)
-}
-
-pub fn one_line(text: str, max_chars: u64) -> str {
-    let out = ""
-    let count = 0u64
-    let ended = false
-    for c in std.text.chars(text) {
-        if count >= max_chars {
-            out.push("…")
-            ended = true
-            break
-        }
-        if c == 10u32 || c == 13u32 || c == 9u32 {
-            out.push(" ")
-        } else if c == 32u32 {
-            out.push(" ")
-        } else {
-            out.push_scalar(c)
-        }
-        count += 1u64
-    }
-    let _ = ended
-    out
-}
-
-// ---------- JSON tool transitions (pure) ----------
-
-pub fn reset_json_filter(mut s: State) {
-    s.json_expr = ""
-    s.json_original = .None
-    s.json_error = ""
-}
-
-pub fn json_format(mut s: State, compact: bool, quiet: bool) {
-    let source = match s.json_original {
-        .Some(original) => original.clone()
-        .None => s.json_text.clone()
-    }
-    if source.trim().len() == 0u64 { return }
-    let outcome = try { Option.Some(cliptools.json.format(source, compact)?) } catch { cliptools.json.Error { message } => fail_ui_json(mut s, message) }
-    if outcome is .Some(result) {
-        s.json_text = result
-        reset_json_filter(mut s)
-        if !quiet {
-            s.json_message = if compact { "已压缩" } else { "已格式化" }
-        }
-    }
-}
-
-priv fn fail_ui_json(mut s: State, message: str) -> Option<str> {
-    s.json_error = message.clone()
-    s.json_message = ""
-    .None
-}
-
-pub fn json_transform(mut s: State, operation: str) {
-    let source = match s.json_original {
-        .Some(original) => original.clone()
-        .None => s.json_text.clone()
-    }
-    if source.trim().len() == 0u64 { return }
-    let outcome = try { Option.Some(cliptools.json.transform(source, operation)?) } catch { cliptools.json.Error { message } => fail_ui_json(mut s, message) }
-    if outcome is .Some(result) {
-        s.json_error = ""
-        if operation == "typescript" {
-            s.json_types = .Some(result)
-            s.json_message = ""
-        } else {
-            s.json_types = .None
-            s.json_text = result
-            reset_json_filter(mut s)
-            s.json_message = if operation == "escape" { "已转义为 JSON 字符串" } else { "已反转义" }
-        }
-    }
-}
-
-pub fn json_apply_filter(mut s: State) {
-    let expr = s.json_expr.trim()
-    if expr.len == 0u64 || expr == "this" {
-        if s.json_original is .Some(orig) {
-            s.json_text = orig.clone()
-            s.json_original = .None
-        }
-        s.json_error = ""
-        return
-    }
-    let source = match s.json_original {
-        .Some(raw) => raw.clone()
-        .None => s.json_text.clone()
-    }
-    let outcome = try { Option.Some(cliptools.json.filter(source.clone(), expr)?) } catch { cliptools.json.Error { message } => failed_filter(mut s, message) }
-    if outcome is .Some(result) {
-        if s.json_original is .None {
-            s.json_original = .Some(source.clone())
-        }
-        s.json_text = result
-        s.json_error = ""
-        s.json_message = ""
-    } else {
-        s.json_text = source
-    }
-}
-
-priv fn failed_filter(mut s: State, message: str) -> Option<str> {
-    s.json_error = message.clone()
-    .None
-}
-
-pub fn json_adopt_filter(mut s: State) {
-    s.json_expr = ""
-    s.json_original = .None
-    s.json_error = ""
-    s.json_message = "已把过滤结果作为新的编辑内容，不再能恢复"
-}
-
-pub fn json_reset_filter_action(mut s: State) {
-    if s.json_original is .Some(orig) {
-        s.json_text = orig.clone()
-    }
-    s.json_expr = ""
-    s.json_original = .None
-    s.json_error = ""
-}
-
-pub fn json_import_text(mut s: State, text: str) {
-    if text.trim().len() == 0u64 { return }
-    s.json_expr = ""
-    s.json_original = .None
-    s.json_error = ""
-    let formatted = try { Option.Some(cliptools.json.format(text, false)?) } catch { cliptools.json.Error { .. } => .None }
-    if formatted is .Some(out) {
-        s.json_text = out
-        s.json_message = "已读取剪贴板中的 JSON"
-    } else {
-        s.json_text = text.clone()
-        s.json_message = "已读取剪贴板文本（JSON 无效）"
-    }
-}
-
-// ---------- HTTP tool transitions ----------
-
-pub fn timeout_ms_from_text(text: str) -> u64 {
-    let trimmed = text.trim()
-    if trimmed.len == 0u64 { return 0u64 }
-    let parsed = std.num.parse_f64(trimmed) ?? 0.0
-    if !std.f64.is_finite(parsed) || parsed < 0.1 || parsed > 300.0 { return 0u64 }
-    (parsed * 1000.0 + 0.5).to_u64()
-}
-
-pub fn http_request_from_state(s: State) -> cliptools.http.HttpRequest {
-    let request = cliptools.http.new_request()
-    request.method = s.http_method.trim()
-    request.url = s.http_url.trim()
-    request.headers = s.http_headers.clone()
-    request.form = s.http_form.clone()
-    request.timeout_ms = timeout_ms_from_text(s.http_timeout)
-    request.follow_redirects = s.http_follow
-    request.insecure = s.http_insecure
-    if s.http_body_type == 1u64 {
-        request.body_type = .Raw
-        request.body = s.http_body.clone()
-    } else if s.http_body_type == 2u64 {
-        request.body_type = .Form
-    } else {
-        request.body_type = .None
-    }
-    if s.http_auth_kind == 1u64 {
-        request.auth = cliptools.http.Auth { kind: .Basic, username: s.http_auth_user.clone(), password: s.http_auth_pass.clone(), token: "" }
-    } else if s.http_auth_kind == 2u64 {
-        request.auth = cliptools.http.Auth { kind: .Bearer, username: "", password: "", token: s.http_auth_token.clone() }
-    }
-    request
-}
-
-pub fn format_timeout_seconds(ms: u64) -> str {
-    let whole = ms / 1000u64
-    let rem = ms % 1000u64
-    if rem == 0u64 {
-        let out = ""
-        std.text.push_u64(mut out, whole)
-        return out
-    }
-    let frac = ""
-    if rem < 100u64 { frac.push("0") }
-    if rem < 10u64 { frac.push("0") }
-    std.text.push_u64(mut frac, rem)
-    let trimmed = frac.clone()
-    loop {
-        if trimmed.ends_with("0") {
-            trimmed = trimmed[0u64..trimmed.len - 1u64].clone()
-        } else {
-            break
-        }
-    }
-    "${whole}.${trimmed}"
-}
-
-pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
-    s.http_method = request.method.clone()
-    s.http_url = request.url.clone()
-    s.http_headers = request.headers.clone()
-    s.http_body_type = if request.body_type is .Raw { 1u64 } else if request.body_type is .Form { 2u64 } else { 0u64 }
-    s.http_body = request.body.clone()
-    s.http_form = request.form.clone()
-    s.http_auth_kind = if request.auth.kind is .Basic { 1u64 } else if request.auth.kind is .Bearer { 2u64 } else { 0u64 }
-    s.http_auth_user = request.auth.username.clone()
-    s.http_auth_pass = request.auth.password.clone()
-    s.http_auth_token = request.auth.token.clone()
-    s.http_timeout = format_timeout_seconds(request.timeout_ms)
-    s.http_follow = request.follow_redirects
-    s.http_insecure = request.insecure
-}
-
-pub fn http_import_curl(mut s: State, source: str) {
-    let outcome = try { Option.Some(cliptools.http.import_curl(source)?) } catch { cliptools.http.CurlError { message } => failed_curl(mut s, message) }
-    if outcome is .Some(request) {
-        http_load_request(mut s, request)
-        s.http_error = ""
-        s.http_response = .None
-        s.http_message = "已导入 cURL（未自动发送）"
-    }
-}
-
-priv fn failed_curl(mut s: State, message: str) -> Option<cliptools.http.HttpRequest> {
-    s.http_error = message.clone()
-    s.http_message = ""
-    .None
 }

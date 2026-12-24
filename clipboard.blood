@@ -1,6 +1,15 @@
 /// High-level clipboard entry capture and restore on top of the platform layer.
 namespace cliptools
 
+/// Leave the sequence pending if another application still owns the clipboard lock.
+pub fn poll_clipboard(mut sequence: u32) -> Option<NewEntry> needs { cliptools.Win } {
+    if clip_sequence() == sequence || Win.clip_begin_capture() == 0u32 { return .None }
+    defer Win.clip_end_capture()
+    let entry = read_clipboard_entry()
+    sequence = clip_sequence()
+    entry
+}
+
 /// Reads the current clipboard into a history record, or None when concealed or unsupported.
 pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
     if clip_is_concealed() { return .None }

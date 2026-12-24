@@ -1,0 +1,110 @@
+namespace cliptools
+
+pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOutcome needs { std.sys.Fs } fails { StoreError } {
+    let next = entry.clone()
+    let has_text = match next.text {
+        .Some(t) => t.trim().len > 0u64
+        .None => false
+    }
+    if !has_text {
+        if next.html is .Some(html) {
+            next.text = .Some(html_to_text(html))
+        } else {
+            next.text = .None
+        }
+    }
+    let hash = ensure_hash(next)
+    next.content_hash = hash.clone()
+    let created_blob = false
+    let new_blob_path: Option<str> = .None
+    if next.image_png is .Some(png) {
+        let blob_path = std.path.join(store.blobs_dir, "${hash}.png")
+        let exists = try { std.sys.Fs.exists(blob_path)? } catch { std.sys.IoError { .. } =>
+            fail StoreError { message: "无法检查图片文件" }
+        }
+        created_blob = !exists
+        try { std.sys.Fs.write_atomic(blob_path.clone(), png.clone())? } catch { std.sys.IoError { .. } =>
+            fail StoreError { message: "写入图片文件失败" }
+        }
+        new_blob_path = .Some(blob_path)
+    }
+    let existing: Option<u64> = .None
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].content_hash == hash {
+            existing = .Some(i)
+            break
+        }
+        i += 1u64
+    }
+    if existing is .Some(idx) {
+        let previous = store.entries[idx].clone()
+        let updated = previous.clone()
+        updated.created_at = now_ms
+        let _ = store.entries.remove(idx) ?? previous.clone()
+        insert_sorted(mut store.entries, updated)
+        try { persist(store)? } catch { StoreError { message } => {
+            remove_record(mut store, updated.id)
+            insert_sorted(mut store.entries, previous)
+            fail StoreError { message }
+        } }
+        return RecordOutcome.UpdatedExisting { entry: updated }
+    }
+    let inserted = ClipboardEntry {
+        id: store.next_id
+        kind: next.kind
+        text: next.text
+        html: next.html
+        rtf: next.rtf
+        blob_path: new_blob_path
+        files: next.files
+        pinned: false
+        created_at: now_ms
+        content_hash: next.content_hash
+        text_length: 0u64
+        image_width: next.image_width
+        image_height: next.image_height
+    }
+    inserted.text_length = if inserted.text is .Some(t) { char_count(t) } else { 0u64 }
+    insert_sorted(mut store.entries, inserted.clone())
+    try { store.enforce_limit(HISTORY_LIMIT)? } catch { StoreError { message } => {
+        remove_record(mut store, inserted.id)
+        if created_blob { store.discard_removed(inserted) }
+        fail StoreError { message }
+    } }
+    store.next_id += 1i64
+    RecordOutcome.Inserted { entry: inserted }
+}
+
+priv fn remove_record(mut store: Store, id: i64) {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            let _ = store.entries.remove(i) ?? ClipboardEntry {}
+            return
+        }
+        i += 1u64
+    }
+}
+
+// The old index must still resolve every blob until the atomic replacement succeeds.
+pub fn Store.enforce_limit(mut store: Store, keep: i64) needs { std.sys.Fs } fails { StoreError } {
+    let victims: Vec<ClipboardEntry> = []
+    let seen = 0i64
+    let i = 0u64
+    while i < store.entries.len() {
+        if !store.entries[i].pinned {
+            if seen >= keep {
+                victims.push(store.entries.remove(i) ?? ClipboardEntry {})
+                continue
+            }
+            seen += 1i64
+        }
+        i += 1u64
+    }
+    try { persist(store)? } catch { StoreError { message } => {
+        for victim in victims { insert_sorted(mut store.entries, victim) }
+        fail StoreError { message }
+    } }
+    for victim in victims { store.discard_removed(victim) }
+}

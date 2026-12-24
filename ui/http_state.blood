@@ -1,0 +1,258 @@
+namespace cliptools.ui
+
+pub const BODY_NONE: u64 = 0u64
+pub const BODY_RAW: u64 = 1u64
+pub const BODY_FORM: u64 = 2u64
+
+pub const TAB_HEADERS: u64 = 0u64
+pub const TAB_BODY: u64 = 1u64
+pub const TAB_AUTH: u64 = 2u64
+pub const TAB_OPTIONS: u64 = 3u64
+
+pub fn response_preview(response: cliptools.http.HttpResponse) -> Option<str> {
+    if response.is_binary || response.truncated || response.body.len > 262144u64 { return .None }
+    let text = response.body.trim()
+    if !text.starts_with("{") && !text.starts_with("[") { return .None }
+    try { Option.Some(cliptools.json.format(text, false)?) } catch { cliptools.json.Error { .. } => .None }
+}
+
+pub fn refresh_http_list(mut s: State) {
+    let favorites_only = s.http_list_mode == HTTP_LIST_FAVORITES
+    let rows: Vec<cliptools.http.HttpHistoryEntry> = []
+    let total = 0i64
+    let query = std.text.lower(s.http_search.trim())
+    for entry in s.http_store.entries {
+        if query.len > 0u64 && !std.text.lower("${entry.request.method} ${entry.request.url}").contains(query) { continue }
+        if favorites_only && !entry.favorite { continue }
+        rows.push(entry.clone())
+        total += 1i64
+    }
+    s.http_list_entries = rows
+    s.http_list_total = total
+    s.http_history_count = s.http_store.entries.len().to_i64()
+    s.http_favorite_count = s.http_store.favorite_count()
+    if http_list_index_of(s, s.http_list_selected) is .None {
+        s.http_list_selected = if s.http_list_entries.len() > 0u64 { s.http_list_entries[0u64].id } else { 0i64 }
+    }
+    ensure_http_list_visible(mut s)
+}
+
+pub fn http_list_index_of(s: State, id: i64) -> Option<u64> {
+    let i = 0u64
+    while i < s.http_list_entries.len() {
+        if s.http_list_entries[i].id == id { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn ensure_http_list_visible(mut s: State) {
+    let n = s.http_list_entries.len()
+    if n == 0u64 {
+        s.http_list_window_start = 0u64
+        return
+    }
+    let max_start = if n > HTTP_HISTORY_WINDOW { n - HTTP_HISTORY_WINDOW } else { 0u64 }
+    if s.http_list_window_start > max_start { s.http_list_window_start = max_start }
+    if http_list_index_of(s, s.http_list_selected) is .Some(idx) {
+        if idx < s.http_list_window_start {
+            s.http_list_window_start = idx
+        } else if idx >= s.http_list_window_start + HTTP_HISTORY_WINDOW {
+            s.http_list_window_start = idx - HTTP_HISTORY_WINDOW + 1u64
+        }
+    }
+    if s.http_list_window_start > max_start { s.http_list_window_start = max_start }
+}
+
+pub fn move_http_selection(mut s: State, delta: i64) {
+    if s.http_list_entries.len() == 0u64 { return }
+    let cur: u64 = match http_list_index_of(s, s.http_list_selected) {
+        .Some(i) => i
+        .None => 0u64
+    }
+    let next: i64 = cur.to_i64() + delta
+    let max_i = s.http_list_entries.len().to_i64() - 1i64
+    if next < 0i64 { s.http_list_selected = s.http_list_entries[0u64].id }
+    else if next > max_i { s.http_list_selected = s.http_list_entries[s.http_list_entries.len() - 1u64].id }
+    else { s.http_list_selected = s.http_list_entries[next.to_u64()].id }
+    ensure_http_list_visible(mut s)
+}
+
+pub fn http_list_page(mut s: State, delta: i64) {
+    move_http_selection(mut s, delta * HTTP_HISTORY_WINDOW.to_i64())
+}
+
+// ---------- HTTP tool transitions ----------
+
+pub fn timeout_ms_from_text(text: str) -> u64 {
+    let trimmed = text.trim()
+    if trimmed.len == 0u64 { return 0u64 }
+    let parsed = std.num.parse_f64(trimmed) ?? 0.0
+    if !std.f64.is_finite(parsed) || parsed < 0.1 || parsed > 300.0 { return 0u64 }
+    (parsed * 1000.0 + 0.5).to_u64()
+}
+
+pub fn http_request_from_state(s: State) -> cliptools.http.HttpRequest {
+    let request = cliptools.http.new_request()
+    request.method = s.http_method.trim()
+    request.url = s.http_url.trim()
+    request.headers = s.http_headers.clone()
+    request.form = s.http_form.clone()
+    request.timeout_ms = timeout_ms_from_text(s.http_timeout)
+    request.follow_redirects = s.http_follow
+    request.insecure = s.http_insecure
+    if s.http_body_type == BODY_RAW {
+        request.body_type = .Raw
+        request.body = s.http_body.clone()
+    } else if s.http_body_type == BODY_FORM {
+        request.body_type = .Form
+    } else {
+        request.body_type = .None
+    }
+    if s.http_auth_kind == AUTH_BASIC {
+        request.auth = cliptools.http.Auth { kind: .Basic, username: s.http_auth_user.clone(), password: s.http_auth_pass.clone(), token: "" }
+    } else if s.http_auth_kind == AUTH_BEARER {
+        request.auth = cliptools.http.Auth { kind: .Bearer, username: "", password: "", token: s.http_auth_token.clone() }
+    }
+    request
+}
+
+pub fn format_timeout_seconds(ms: u64) -> str {
+    let whole = ms / 1000u64
+    let rem = ms % 1000u64
+    if rem == 0u64 {
+        let out = ""
+        std.text.push_u64(mut out, whole)
+        return out
+    }
+    let frac = ""
+    if rem < 100u64 { frac.push("0") }
+    if rem < 10u64 { frac.push("0") }
+    std.text.push_u64(mut frac, rem)
+    let trimmed = frac.clone()
+    loop {
+        if trimmed.ends_with("0") {
+            trimmed = trimmed[0u64..trimmed.len - 1u64].clone()
+        } else {
+            break
+        }
+    }
+    "${whole}.${trimmed}"
+}
+
+pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
+    s.revealed_header = .None
+    s.http_method_open = false
+    s.http_list_mode = HTTP_LIST_RESPONSE
+    s.http_tab = if request.auth.kind is .Basic || request.auth.kind is .Bearer { TAB_AUTH }
+        else if request.body_type is .Raw || request.body_type is .Form { TAB_BODY }
+        else { TAB_HEADERS }
+    s.http_request_expanded = false
+    s.http_show_headers = false
+    s.http_clear_confirm = false
+    s.http_method = request.method.clone()
+    s.http_url = request.url.clone()
+    s.http_headers = request.headers.clone()
+    s.http_body_type = if request.body_type is .Raw { BODY_RAW } else if request.body_type is .Form { BODY_FORM } else { BODY_NONE }
+    s.body_error = ""
+    s.body_finding = false
+    s.body_find_next = false
+    s.reset_body = true
+    s.focus_body = false
+    s.http_body = request.body.clone()
+    s.http_form = request.form.clone()
+    s.http_auth_kind = if request.auth.kind is .Basic { AUTH_BASIC } else if request.auth.kind is .Bearer { AUTH_BEARER } else { AUTH_NONE }
+    s.http_auth_user = request.auth.username.clone()
+    s.http_auth_pass = request.auth.password.clone()
+    s.http_auth_token = request.auth.token.clone()
+    s.http_timeout = format_timeout_seconds(request.timeout_ms)
+    s.http_follow = request.follow_redirects
+    s.http_insecure = request.insecure
+}
+
+pub fn http_import_curl(mut s: State, source: str) {
+    let outcome = try { Option.Some(cliptools.http.import_curl(source)?) } catch { cliptools.http.CurlError { message } => failed_curl(mut s, message) }
+    if outcome is .Some(request) {
+        http_load_request(mut s, request)
+        s.http_list_mode = HTTP_LIST_RESPONSE
+        s.http_error = ""
+        s.http_response = .None
+        s.http_message = "已导入，未发送"
+    }
+}
+
+priv fn failed_curl(mut s: State, message: str) -> Option<cliptools.http.HttpRequest> {
+    s.http_error = message.clone()
+    s.http_message = ""
+    .None
+}
+
+pub fn sensitive_header(name: str) -> bool {
+    let key = std.text.lower(name.trim())
+    key == "authorization" || key == "proxy-authorization" || key == "cookie" || key == "x-api-key" || key == "x-auth-token"
+}
+
+priv fn update_header_name(mut s: State, index: u64, value: str) {
+    if index < s.http_headers.len() {
+        s.http_headers[index].name = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn update_header_value(mut s: State, index: u64, value: str) {
+    if index < s.http_headers.len() {
+        s.http_headers[index].value = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn toggle_header(mut s: State, index: u64) {
+    if index < s.http_headers.len() {
+        s.http_headers[index].enabled = !s.http_headers[index].enabled
+    }
+}
+priv fn remove_header(mut s: State, index: u64) {
+    if index < s.http_headers.len() {
+        let _ = s.http_headers.remove(index) ?? cliptools.http.Pair {}
+    }
+}
+priv fn update_form_name(mut s: State, index: u64, value: str) {
+    if index < s.http_form.len() {
+        s.http_form[index].name = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn update_form_value(mut s: State, index: u64, value: str) {
+    if index < s.http_form.len() {
+        s.http_form[index].value = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn toggle_form(mut s: State, index: u64) {
+    if index < s.http_form.len() {
+        s.http_form[index].enabled = !s.http_form[index].enabled
+    }
+}
+priv fn remove_form(mut s: State, index: u64) {
+    if index < s.http_form.len() {
+        let _ = s.http_form.remove(index) ?? cliptools.http.Pair {}
+    }
+}
+
+priv fn body_visible(s: State) -> bool {
+    s.feature == FEATURE_HTTP && s.http_tab == TAB_BODY && s.http_body_type == BODY_RAW &&
+        (s.http_request_expanded || (s.http_list_mode == HTTP_LIST_RESPONSE && s.http_response is .None))
+}
+
+priv fn format_body(mut s: State) {
+    let outcome = try { Option.Some(cliptools.json.format(s.http_body, false)?) }
+        catch { cliptools.json.Error { message } => {
+            s.body_error = message
+            .None
+        } }
+    if outcome is .Some(text) {
+        s.http_body = text
+        s.body_error = ""
+        mark_http_draft(mut s)
+    }
+    s.body_finding = false
+    s.focus_body = true
+}

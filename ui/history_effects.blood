@@ -1,0 +1,178 @@
+namespace cliptools.ui
+
+pub fn open_history(mut s: State) needs { std.sys.Fs } {
+    s.reload_history = false
+    let loaded = try { Option.Some(cliptools.Store.open(s.data_dir)?) } catch {
+        cliptools.StoreError { message } => {
+            s.history_load_error = message
+            Option<cliptools.Store>.None
+        }
+    }
+    if move loaded is .Some(store) {
+        s.store = store
+        s.history_load_error = ""
+        s.clip_error = ""
+        refresh_clipboard_select_first(mut s)
+    }
+}
+
+pub fn dismiss_undo(mut s: State) needs { std.sys.Fs } {
+    if s.removed is .Some(item) { s.store.discard_removed(item) }
+    s.removed = .None
+}
+
+pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+    let changed = false
+    s.clock_ms = cliptools.epoch_ms().to_i64()
+    if s.capture_toggle || s.retention_apply {
+        let current = s.settings.get()
+        let paused = if s.capture_toggle { !current.paused } else { current.paused }
+        let days = if s.retention_apply { s.retention_choice ?? current.retention_days } else { current.retention_days }
+        let saved = try { s.settings.save_capture(paused, days)?; true } catch { cliptools.SettingsError { .. } => false }
+        if s.capture_toggle {
+            if saved {
+                s.clipboard_seq = cliptools.clip_sequence()
+                s.clip_status = if paused { "已暂停记录，仍可粘贴" } else { "已恢复记录" }
+                s.clip_error = ""
+            } else { s.clip_error = "设置保存失败，记录状态未改变" }
+        } else if saved {
+            s.prune_after = 0i64
+            s.settings_error = ""
+            s.settings_message = "已保存保留期限"
+            s.retention_choice = .None
+        } else { s.settings_error = "保留期限保存失败" }
+        s.capture_toggle = false
+        s.retention_apply = false
+        changed = true
+    }
+    if s.reload_history {
+        open_history(mut s)
+        changed = true
+    }
+    if s.history_load_error.len > 0u64 {
+        if s.settings.settings.paused { s.clipboard_seq = cliptools.clip_sequence() }
+        return changed
+    }
+    if s.clock_ms >= s.prune_after && s.settings.settings.retention_days > 0i64 {
+        s.prune_after = s.clock_ms + 3600000i64
+        let cutoff = s.clock_ms - s.settings.settings.retention_days * cliptools.DAY_MS
+        let result = try { Option.Some(s.store.prune(.Some(cutoff))?) } catch { cliptools.StoreError { .. } => .None }
+        if result is .Some(pruned) {
+            if pruned { refresh_clipboard(mut s) }
+        } else {
+            s.clip_error = "未能清理过期历史，请检查数据目录"
+            s.settings_error = s.clip_error.clone()
+        }
+        changed = true
+    }
+    if s.removed is .Some(item) {
+        if s.tick_count >= s.undo_until {
+            dismiss_undo(mut s)
+            changed = true
+        } else if s.undo_requested {
+            let id = try { s.store.restore(item)? } catch { cliptools.StoreError { .. } => 0i64 }
+            if id != 0i64 {
+                s.removed = .None
+                s.clip_selected = id
+                refresh_clipboard(mut s)
+                s.clip_error = ""
+                s.clip_status = "已恢复记录"
+            } else { s.clip_error = "恢复失败，请检查数据目录" }
+            changed = true
+        }
+    }
+    s.undo_requested = false
+    // Pending history mutations.
+    if s.pending_toggle_pin != 0i64 {
+        let id = s.pending_toggle_pin
+        s.pending_toggle_pin = 0i64
+        let result = try { s.store.toggle_pin(id)? } catch { cliptools.StoreError { .. } => .None }
+        if result is .Some(entry) {
+            s.clip_error = ""
+            s.clip_status = if entry.pinned { "已收藏" } else { "已取消收藏" }
+        } else {
+            s.clip_status = ""
+            s.clip_error = "收藏状态保存失败：请检查 history.json 是否被占用或数据目录是否可写"
+        }
+        refresh_clipboard(mut s)
+        changed = true
+    }
+    if s.pending_delete != 0i64 {
+        let id = s.pending_delete
+        s.pending_delete = 0i64
+        let old_index = clip_index_of(s, id)
+        let deleted = try { s.store.detach(id)? } catch { cliptools.StoreError { .. } => .None }
+        refresh_clipboard(mut s)
+        if deleted is .Some(item) {
+            dismiss_undo(mut s)
+            s.removed = .Some(item)
+            s.undo_until = s.tick_count + 40u64
+            s.clip_error = ""
+            if s.clip_entries.len() > 0u64 {
+                let target: u64 = match old_index {
+                    .Some(i) => if i < s.clip_entries.len() { i } else { s.clip_entries.len() - 1u64 }
+                    .None => 0u64
+                }
+                s.clip_selected = s.clip_entries[target].id
+                ensure_clip_visible(mut s)
+                refresh_detail(mut s)
+            }
+            s.clip_status = "已删除"
+        } else {
+            s.clip_status = ""
+            s.clip_error = "删除失败：无法写入 history.json 或记录不存在"
+        }
+        changed = true
+    }
+    if s.pending_clear {
+        s.pending_clear = false
+        let cleared = try { Option.Some(s.store.clear_unpinned()?) } catch { cliptools.StoreError { .. } => .None }
+        refresh_clipboard(mut s)
+        if cleared is .Some(_) {
+            dismiss_undo(mut s)
+            s.clip_error = ""
+            s.clip_status = "已清空未收藏记录"
+        } else {
+            s.clip_status = ""
+            s.clip_error = "清空失败：请检查 history.json 是否被占用或数据目录是否可写"
+        }
+        changed = true
+    }
+
+    // Clipboard watcher poll.
+    if s.settings.settings.paused {
+        s.clipboard_seq = cliptools.clip_sequence()
+    } else if cliptools.poll_clipboard(mut s.clipboard_seq) is .Some(entry) {
+        let follow_newest = s.clip_query.len == 0u64
+            && (s.clip_entries.len() == 0u64 || (s.clip_selected != 0i64 && s.clip_entries[0u64].id == s.clip_selected))
+        let now_ms = cliptools.epoch_ms().to_i64()
+        let outcome = try { Option.Some(s.store.record(entry, now_ms)?) } catch { cliptools.StoreError { .. } => .None }
+        s.clip_error = if outcome is .Some(_) { "" } else { "剪贴板历史保存失败，请检查数据目录是否可写" }
+        refresh_clipboard_after_new(mut s, follow_newest)
+        changed = true
+    }
+
+    changed
+}
+
+pub struct Feedback {
+    pub previous: str = ""
+    pub until: u64 = 0u64
+}
+
+pub fn Feedback.expire(mut f: Feedback, mut s: State) -> bool {
+    let text = "${s.clip_status}|${s.json_message}|${s.http_message}|${s.settings_message}"
+    if text != f.previous {
+        f.previous = text
+        f.until = s.tick_count + 17u64
+    } else if f.until != 0u64 && s.tick_count >= f.until {
+        f.until = 0u64
+        if text == "|||" { return false }
+        s.clip_status = ""
+        s.json_message = ""
+        s.http_message = ""
+        s.settings_message = ""
+        return true
+    }
+    false
+}
