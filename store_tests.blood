@@ -30,6 +30,26 @@ priv fn inserted_id(outcome: Option<cliptools.RecordOutcome>) -> i64 {
     } else { 0i64 }
 }
 
+test "touching a pasted entry moves it to the top without duplicating" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-touch")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let first = try_record(mut store, text_entry("alpha"), 100i64)
+        let second = try_record(mut store, text_entry("beta"), 200i64)
+        let first_id = inserted_id(first)
+        assert inserted_id(second) != first_id
+        assert (store.history_page(10i64, 0i64, "", .All).entries[0u64].text ?? "") == "beta"
+        let ok = try { store.touch(first_id, 300i64)?; true } catch { cliptools.StoreError { .. } => false }
+        assert ok
+        let page = store.history_page(10i64, 0i64, "", .All)
+        assert page.entries.len() == 2u64
+        assert page.entries[0u64].id == first_id
+        assert page.entries[0u64].created_at == 300i64
+    }
+}
+
 test "search matches unicode case in text and file paths" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-unicode")?

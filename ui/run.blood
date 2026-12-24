@@ -163,6 +163,10 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             let written = if plain { cliptools.write_clipboard_text(entry.text ?? "") } else { cliptools.write_clipboard_entry(entry) }
             if written {
                 s.clipboard_seq = cliptools.clip_sequence()
+                let touched = try {
+                    Option.Some(s.store.touch(id, cliptools.epoch_ms().to_i64())?)
+                } catch { cliptools.StoreError { .. } => .None }
+                if touched is .Some(_) { refresh_clipboard(mut s) }
                 s.clip_error = ""
                 log_event(.Paste)
                 let _ = cliptools.schedule_paste()

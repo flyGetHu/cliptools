@@ -76,6 +76,33 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
     RecordOutcome.Inserted { entry: inserted }
 }
 
+/// Mark an existing entry as recently used without re-reading or duplicating the clipboard.
+pub fn Store.touch(mut store: Store, id: i64, now_ms: i64) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            let previous = store.entries[i].clone()
+            let updated = previous.clone()
+            let stamp = if store.entries.len() > 0u64 && store.entries[0u64].created_at >= now_ms {
+                store.entries[0u64].created_at + 1i64
+            } else {
+                now_ms
+            }
+            updated.created_at = stamp
+            let _ = store.entries.remove(i) ?? previous.clone()
+            insert_sorted(mut store.entries, updated.clone())
+            try { persist(store)? } catch { StoreError { message } => {
+                remove_record(mut store, updated.id)
+                insert_sorted(mut store.entries, previous)
+                fail StoreError { message }
+            } }
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
 priv fn remove_record(mut store: Store, id: i64) {
     let i = 0u64
     while i < store.entries.len() {
