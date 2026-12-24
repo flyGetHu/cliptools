@@ -32,6 +32,7 @@ pub enum Msg {
     ClipCategoryPicked { index: u64 }
     EntryClicked { id: i64 }
     OpenImageViewer { path: str }
+    OpenSelectedImage
     CloseImageViewer
     ToggleImageFit
     MoveSelection { delta: i64 }

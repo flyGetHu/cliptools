@@ -38,6 +38,15 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.image_view = .Some(ImageViewer { path })
             s.focus_field_ticks = 0u64
         }
+        .OpenSelectedImage => {
+            let detail = s.clip_detail.clone()
+            if detail is .Some(entry) {
+                if thumb_path_for(entry) is .Some(path) {
+                    s.image_view = .Some(ImageViewer { path })
+                    s.focus_field_ticks = 0u64
+                }
+            }
+        }
         .CloseImageViewer => {
             s.image_view = .None
             s.focus_field_ticks = 3u64

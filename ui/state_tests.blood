@@ -15,6 +15,26 @@ test "fit image box preserves aspect ratio inside bounds" {
     assert native.1 == 48.0f32
 }
 
+test "right arrow opens the viewer only for image entries" {
+    let s = cliptools.ui.State {
+        clip_detail: .Some(cliptools.ClipboardEntry {
+            kind: .Files
+            files: ["C:\\pictures\\photo.JPG"]
+        })
+    }
+    dispatch(mut s, .OpenSelectedImage)
+    if s.image_view is .Some(view) {
+        assert view.path == "C:\\pictures\\photo.JPG"
+    } else {
+        assert false
+    }
+    let text = cliptools.ui.State {
+        clip_detail: .Some(cliptools.ClipboardEntry { kind: .Text, text: .Some("hello") })
+    }
+    dispatch(mut text, .OpenSelectedImage)
+    assert text.image_view is .None
+}
+
 test "arrow selection and paste work while search is active" {
     let s = cliptools.ui.State {
         clip_query: "needle"

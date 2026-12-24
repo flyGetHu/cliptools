@@ -40,6 +40,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             v.on_key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
             v.on_key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
             v.on_key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
+            v.on_key(ui.KeyIn.Right, ui.Mods {}, .OpenSelectedImage)
             v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
             if s.clip_query.len == 0u64 {
                 v.on_key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
@@ -98,7 +99,10 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             } else if total_n > 0u64 {
                 small_label(mut v, "clip_counts", "${s.clip_total} 条", t)
                 if v.width() >= 740.0 {
-                    small_label(mut v, "clip_hint", "Alt+数字 快速粘贴    Shift+Enter 纯文本", t)
+                    let zoom_hint = if s.clip_detail is .Some(d) {
+                        if thumb_path_for(d) is .Some(_) { "    → 看大图" } else { "" }
+                    } else { "" }
+                    small_label(mut v, "clip_hint", "Alt+数字 快速粘贴    Shift+Enter 纯文本${zoom_hint}", t)
                 }
             }
             v.spacer("clip_status_gap", .Fill, .Fixed { pt: 1.0 })
