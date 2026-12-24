@@ -39,6 +39,8 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     if !cliptools.single_instance(data_dir.clone()) {
         return 0u8
     }
+    cliptools.Win.log_start(std.bytes.of_str(data_dir))
+    defer cliptools.Win.log_stop()
     let settings = cliptools.SettingsStore.open(data_dir.clone())
     let state = new_state(cliptools.Store {}, move settings)
     state.data_dir = data_dir.clone()
@@ -62,7 +64,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     let background_launch = cliptools.has_arg("--autostart")
     state.visible = !background_launch
     state.focus_pending = !background_launch
-    state.shown_ms = cliptools.tick_ms()
+    log_event(if background_launch { .Background } else { .Launch })
     let _ = cliptools.tray_start()
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -70,10 +72,13 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     let panes = Editors {}
     let feedback = Feedback {}
     let handle: u64 = 0u64
+    let last_feature: Option<u64> = .None
+    let was_visible = false
     while !state.quit {
         let keep = runner.next(mut state, shell, draw, update)
         let edited = panes.read_input(mut state)
         if !keep {
+            log_event(.RunnerStop)
             let _ = save_drafts(mut state, true)
             break
         }
@@ -86,6 +91,13 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
             handle = h
         }
         let changed = side_effects(mut state, handle)
+        if state.visible && (!was_visible || last_feature != .Some(state.feature)) {
+            log_feature(state.feature)
+            last_feature = .Some(state.feature)
+        } else if was_visible && !state.visible {
+            log_event(.Hidden)
+        }
+        was_visible = state.visible
         let faded = feedback.expire(mut state)
         let uploaded_thumb = sync_one_thumbnail(mut runner, mut state, handle)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
@@ -150,6 +162,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             if written {
                 s.clipboard_seq = cliptools.clip_sequence()
                 s.clip_error = ""
+                log_event(.Paste)
                 let _ = cliptools.schedule_paste()
                 let _ = cliptools.restore_foreground()
                 if handle != 0u64 {
@@ -296,7 +309,9 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     }
 
     // Another launch for the same data directory woke this instance.
-    if cliptools.instance_activate_poll() {
+    let activated = cliptools.instance_activate_poll()
+    if activated {
+        log_event(.RepeatLaunch)
         if s.visible { prepare_clipboard_show(mut s) }
         show_feature(mut s, FEATURE_CLIPBOARD)
         s.http_request_expanded = false
@@ -305,19 +320,25 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
 
     // Tray menu actions.
     let tray_cmd = cliptools.tray_poll()
-    if tray_cmd >= 1i32 && tray_cmd <= 3i32 {
+    let tray_show = tray_cmd >= 1i32 && tray_cmd <= 3i32
+    if tray_show {
+        log_event(.Tray)
         show_feature(mut s, (tray_cmd - 1i32).to_u64())
         changed = true
     } else if tray_cmd == 4i32 {
+        log_event(.TrayQuit)
         s.quit = true
         let _ = save_drafts(mut s, true)
         return true
     }
 
     // Show/focus/hide reconciliation.
-    if s.visible && s.focus_pending && handle != 0u64 {
+    let refocus = (activated || tray_show) && !cliptools.foreground_is_ours()
+    if s.visible && (s.focus_pending || refocus) && handle != 0u64 {
+        log_event(.Show)
         let _ = cliptools.remember_foreground()
-        let _ = cliptools.focus_own_window(PANEL_WIDTH, PANEL_HEIGHT)
+        s.had_foreground = cliptools.focus_own_window(PANEL_WIDTH, PANEL_HEIGHT)
+        log_event(if s.had_foreground { .Focused } else { .AwaitingFocus })
         s.focus_pending = false
         s.shown_ms = cliptools.tick_ms()
         changed = true
@@ -329,11 +350,13 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.http_clear_confirm = false
     }
     if s.visible && handle != 0u64 {
-        let elapsed = cliptools.tick_ms().wrapping_sub(s.shown_ms)
-        if elapsed > 350u32 && !cliptools.foreground_is_ours() {
+        let focused = cliptools.foreground_is_ours()
+        if focused && !s.had_foreground { log_event(.Focused); changed = true }
+        if panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
             s.visible = false
             s.confirm_clear = false
             s.http_clear_confirm = false
+            log_event(.Blur)
             cliptools.clear_foreground()
             let _ = ui.WindowHost.set_visible(handle, 0u64)
             changed = true

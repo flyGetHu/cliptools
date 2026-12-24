@@ -138,7 +138,7 @@ pub struct State {
     pub tick_count: u64 = 0u64,
     pub focus_pending: bool = false,
     pub focus_field_ticks: u64 = 3u64,
-    pub grace_ticks: u64 = 0u64,
+    pub had_foreground: bool = false,
     pub shown_ms: u32 = 0u32,
     pub quit: bool = false,
     // clipboard view

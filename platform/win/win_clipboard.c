@@ -662,6 +662,8 @@ uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
 // ---------- single instance per data directory ----------
 static HANDLE g_instance_mutex = NULL;
 static HANDLE g_activate_event = NULL;
+static wchar_t g_activation_name[96];
+static const wchar_t tray_class[] = L"CliptoolsTrayWindow";
 
 static uint64_t fnv1a_bytes(const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ULL;
@@ -669,26 +671,49 @@ static uint64_t fnv1a_bytes(const uint8_t *p, size_t n) {
     return h;
 }
 
+// A launch from Explorer may transfer foreground permission to the existing
+// instance. Only grant it to the same executable and data-directory instance.
+static void allow_instance_foreground(void) {
+    HWND tray = FindWindowExW(HWND_MESSAGE, NULL, tray_class, g_activation_name);
+    DWORD pid = 0;
+    if (!tray || !GetWindowThreadProcessId(tray, &pid) || !pid) return;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return;
+    wchar_t own[MAX_PATH], other[MAX_PATH];
+    DWORD count = ARRAYSIZE(other);
+    DWORD length = GetModuleFileNameW(NULL, own, ARRAYSIZE(own));
+    if (length && length < ARRAYSIZE(own) &&
+        QueryFullProcessImageNameW(process, 0, other, &count) &&
+        _wcsicmp(own, other) == 0) {
+        AllowSetForegroundWindow(pid);
+    }
+    CloseHandle(process);
+}
+
 uint32_t ct_single_instance(const uint8_t *key, uint64_t len) {
     if (g_instance_mutex) return 1;
     uint64_t h = fnv1a_bytes(key, (size_t)len);
     wchar_t mname[96];
-    wchar_t ename[96];
     _snwprintf(mname, 96, L"Local\\cliptools_mutex_%016llx", (unsigned long long)h);
-    _snwprintf(ename, 96, L"Local\\cliptools_activate_%016llx", (unsigned long long)h);
+    _snwprintf(g_activation_name, ARRAYSIZE(g_activation_name), L"Local\\cliptools_activate_%016llx", (unsigned long long)h);
     HANDLE m = CreateMutexW(NULL, TRUE, mname);
     if (!m) return 1;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(m);
         for (int i = 0; i < 30; i++) {
-            HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, ename);
-            if (ev) { SetEvent(ev); CloseHandle(ev); break; }
+            HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, g_activation_name);
+            if (ev) {
+                allow_instance_foreground();
+                SetEvent(ev);
+                CloseHandle(ev);
+                break;
+            }
             Sleep(10);
         }
         return 0;
     }
     g_instance_mutex = m;
-    g_activate_event = CreateEventW(NULL, FALSE, FALSE, ename);
+    g_activate_event = CreateEventW(NULL, FALSE, FALSE, g_activation_name);
     return 1;
 }
 
@@ -812,10 +837,8 @@ uint64_t ct_format_local_time(uint64_t epoch_ms, uint8_t *out, uint64_t cap) {
 
 uint32_t ct_foreground_is_ours(void) {
     HWND fg = GetForegroundWindow();
-    if (!fg) return 0;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    return pid == GetCurrentProcessId() ? 1u : 0u;
+    // The panel and native editors share the UI thread. The tray menu does not.
+    return fg && IsWindowVisible(fg) && GetWindowThreadProcessId(fg, NULL) == GetCurrentThreadId();
 }
 
 static int send_ctrl_v(void) {
@@ -925,10 +948,15 @@ static void position_panel(HWND panel, int width_pt, int height_pt) {
 uint32_t ct_focus_own_window(uint32_t width_pt, uint32_t height_pt) {
     HWND panel = ct_panel_window();
     if (!panel || !width_pt || !height_pt || width_pt > INT_MAX || height_pt > INT_MAX) return 0;
-    position_panel(panel, (int)width_pt, (int)height_pt);
-    ShowWindow(panel, SW_SHOW);
-    SetForegroundWindow(panel);
-    return 1;
+    if (!IsWindowVisible(panel)) {
+        position_panel(panel, (int)width_pt, (int)height_pt);
+        ShowWindow(panel, SW_SHOW);
+    }
+    if (!SetForegroundWindow(panel)) {
+        // Allow a click to activate the panel without stealing keyboard input.
+        SetWindowPos(panel, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    return ct_foreground_is_ours();
 }
 
 static int window_belongs_to_us(HWND h) {
@@ -1028,9 +1056,9 @@ static DWORD WINAPI tray_thread(LPVOID arg) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = tray_proc; wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"CliptoolsTrayWindow";
+    wc.lpszClassName = tray_class;
     RegisterClassW(&wc);
-    HWND w = CreateWindowExW(0, wc.lpszClassName, L"cliptools tray", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    HWND w = CreateWindowExW(0, wc.lpszClassName, g_activation_name, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     if (!w) { CoUninitialize(); return 0; }
     g_tray_hwnd = w;
     NOTIFYICONDATAW nid; memset(&nid, 0, sizeof(nid));

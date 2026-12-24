@@ -239,3 +239,18 @@ test "switching tools keeps the current monitor and the original foreground targ
     dispatch(mut s, .HotkeyActivated { id: 1u32 })
     assert s.visible && s.focus_pending
 }
+
+test "a visible panel waits for activation before it can lose focus" {
+    let s = cliptools.ui.State { shown_ms: 100u32 }
+    assert !cliptools.ui.panel_lost_focus(mut s, false, 700u32)
+    assert !cliptools.ui.panel_lost_focus(mut s, false, 5000u32)
+    assert !cliptools.ui.panel_lost_focus(mut s, true, 5100u32)
+    assert cliptools.ui.panel_lost_focus(mut s, false, 5300u32)
+}
+
+test "an activated panel tolerates a brief focus transition while opening" {
+    let s = cliptools.ui.State { shown_ms: 100u32, had_foreground: true }
+    assert !cliptools.ui.panel_lost_focus(mut s, false, 200u32)
+    assert !cliptools.ui.panel_lost_focus(mut s, true, 500u32)
+    assert cliptools.ui.panel_lost_focus(mut s, false, 600u32)
+}

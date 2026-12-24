@@ -2,6 +2,9 @@
 namespace cliptools
 
 pub extern service Win {
+    fn log_start(dir: [u8]) = "ct_log_start"
+    fn log_event(name: [u8]) = "ct_log_event"
+    fn log_stop() = "ct_log_stop"
     fn panel_attach() = "ct_panel_attach"
     fn quick_slot() -> u32 = "ct_quick_slot"
     fn panel_wheel(x: f32, y: f32, w: f32, h: f32) -> i32 = "ct_panel_wheel"
@@ -28,7 +31,7 @@ pub extern service Win {
     fn clip_write_png(png: [u8]) -> u32 = "ct_clip_write_png"
     fn single_instance(key: [u8]) -> u32 = "ct_single_instance"
     fn set_window_icon(hwnd: u64) = "ct_set_window_icon"
-    fn instance_activate_poll() -> u32 = "ct_instance_act ivate_poll"
+    fn instance_activate_poll() -> u32 = "ct_instance_activate_poll"
     fn has_arg(arg: [u8]) -> u32 = "ct_has_arg"
     fn autostart_enabled() -> u32 = "ct_autostart_enabled"
     fn autostart_set(enabled: u32) -> u32 = "ct_autostart_set"

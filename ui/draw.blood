@@ -58,6 +58,9 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
             nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
             v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
+            if s.visible && !s.focus_pending && !s.had_foreground {
+                small_label(mut v, "activate_hint", "点击面板后输入", t)
+            }
             nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
             action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
         })

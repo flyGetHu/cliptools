@@ -1,0 +1,50 @@
+namespace cliptools.ui
+
+// Only these fixed labels can reach the local log. Never pass a message payload.
+priv enum LogEvent {
+    Launch
+    Background
+    RepeatLaunch
+    Tray
+    Show
+    Focused
+    AwaitingFocus
+    Blur
+    Paste
+    Hidden
+    Clipboard
+    Json
+    Http
+    Settings
+    TrayQuit
+    RunnerStop
+}
+
+priv fn log_event(event: LogEvent) needs { cliptools.Win } {
+    let name = match event {
+        .Launch => "launch"
+        .Background => "background"
+        .RepeatLaunch => "repeat_launch"
+        .Tray => "tray"
+        .Show => "show"
+        .Focused => "focused"
+        .AwaitingFocus => "awaiting_focus"
+        .Blur => "blur"
+        .Paste => "paste_requested"
+        .Hidden => "hidden"
+        .Clipboard => "clipboard"
+        .Json => "json"
+        .Http => "http"
+        .Settings => "settings"
+        .TrayQuit => "tray_quit"
+        .RunnerStop => "runner_stop"
+    }
+    cliptools.Win.log_event(std.bytes.of_str(name))
+}
+
+priv fn log_feature(feature: u64) needs { cliptools.Win } {
+    if feature == FEATURE_CLIPBOARD { log_event(.Clipboard) }
+    else if feature == FEATURE_JSON { log_event(.Json) }
+    else if feature == FEATURE_HTTP { log_event(.Http) }
+    else if feature == FEATURE_SETTINGS { log_event(.Settings) }
+}

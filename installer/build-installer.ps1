@@ -80,7 +80,7 @@ public class CliptoolsIconResource {
 
     static IntPtr ResId(int id) { return new IntPtr(id); }
 
-    public static string Inject(string exe, string ico) {
+    public static string Inject(string exe, string ico, string buildId) {
         byte[] b = File.ReadAllBytes(ico);
         if (b.Length < 6) return "icon file is too short";
         int count = BitConverter.ToUInt16(b, 4);
@@ -88,6 +88,9 @@ public class CliptoolsIconResource {
         IntPtr h = BeginUpdateResourceW(exe, false);
         if (h == IntPtr.Zero) return "BeginUpdateResource failed: " + Marshal.GetLastWin32Error();
         try {
+            byte[] buildBytes = System.Text.Encoding.ASCII.GetBytes(buildId);
+            if (!UpdateResourceW(h, ResId(10), ResId(100), 0, buildBytes, (uint)buildBytes.Length))
+                throw new Exception("UpdateResource build identifier failed: " + Marshal.GetLastWin32Error());
             using (MemoryStream ms = new MemoryStream()) {
                 BinaryWriter w = new BinaryWriter(ms);
                 w.Write((ushort)0);
@@ -134,7 +137,7 @@ if (-not $SkipBuild) {
     $blood = Find-Blood
     Push-Location $root
     try {
-        & $blood build cliptools.main -o $exePath
+        & $blood build cliptools.main --symbols -o $exePath
         if ($LASTEXITCODE -ne 0) { throw "blood build failed with exit code $LASTEXITCODE." }
     } finally {
         Pop-Location
@@ -144,7 +147,15 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $exePath)) { throw "Missing $exePath" }
 if (-not (Test-Path $icoPath)) { throw "Missing $icoPath" }
 
-$iconResult = [CliptoolsIconResource]::Inject($exePath, $icoPath)
+$sha = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $hash = $sha.ComputeHash([System.IO.File]::ReadAllBytes($exePath))
+    $fingerprint = [BitConverter]::ToString($hash, 0, 8).Replace('-', '')
+} finally {
+    $sha.Dispose()
+}
+$buildId = "$($version.Version)-$fingerprint"
+$iconResult = [CliptoolsIconResource]::Inject($exePath, $icoPath, $buildId)
 if ($iconResult -ne 'ok') {
     throw "Icon injection failed (close cliptools.exe if it is running): $iconResult"
 }
@@ -156,6 +167,15 @@ if ($subsystem -ne 2) {
     throw "Expected Windows GUI subsystem (2), got $subsystem."
 }
 
+# Keep the exact executable and PDB together for offline crash symbolication.
+# The installer includes only the executable.
+if (-not $SkipBuild) {
+    $symbols = Join-Path $buildDir "symbols\$buildId"
+    $pdb = [IO.Path]::ChangeExtension($exePath, '.pdb')
+    New-Item -ItemType Directory -Path $symbols -Force | Out-Null
+    Copy-Item -LiteralPath $exePath, $pdb -Destination $symbols
+    Write-Output "Local symbols: $symbols"
+}
 $iscc = Find-Iscc
 & $iscc "/DAppVersion=$($version.Version)" "/DAppVersionQuad=$($version.Quad)" $issPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
