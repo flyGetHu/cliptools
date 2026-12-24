@@ -1,5 +1,0 @@
-[
-  { "id": "com.cliptools.clipboard", "directory": "clipboard", "defaultHotkey": "alt+space" },
-  { "id": "com.cliptools.json", "directory": "json", "defaultHotkey": "ctrl+alt+j" },
-  { "id": "com.cliptools.http", "directory": "http", "defaultHotkey": "ctrl+alt+h" }
-]

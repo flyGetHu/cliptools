@@ -1,95 +1,129 @@
 # cliptools
 
-Windows / macOS 内置效率工具箱，使用 Tauri 2 + Rust + Vue 3 + TypeScript。所有功能均为仓库中的第一方插件，随应用安装、更新，打开即可使用；当前不支持第三方插件。
+使用 Blood 0.0.21 编写的 Windows 效率工具箱：原生桌面面板（`pkg/ui`），内置剪贴板历史、JSON 格式化与 HTTP 调试。系统能力通过 Thin C 适配层（`platform/win/*.c`，经 Blood FFI 调用 Win32 / WIC / WinHTTP）实现，单个原生可执行文件交付。
 
-| 内置功能 | 默认快捷键 |
-|---|---|
-| 剪贴板历史：搜索、收藏、复制与回贴 | Alt + Space |
-| JSON 编辑器：格式化、过滤、压缩、转义与复制 | Ctrl + Alt + J |
-| HTTP 调试：cURL 导入、发送请求、响应查看与收藏 | Ctrl + Alt + H |
+> 当前仅实现 Windows 10/11 平台层；macOS 平台适配层（NSPasteboard、全局快捷键、辅助功能粘贴、托盘等）尚未实现。
 
-快捷键可在「功能快捷键」中分别修改。再次按当前功能的快捷键隐藏面板，按另一个功能的快捷键直接切换。也可通过顶部功能列表和托盘菜单打开。
+## 快速开始
 
-面板无边框，拖动顶部空白处可移动；切回其他应用自动隐藏。插件切换保留内容，同时暂停隐藏页面的定时刷新。
-
-## 剪贴板操作
-
-界面借鉴 uTools 官方剪贴板的分类和列表交互，由本项目独立实现。
-
-- 全部 / 文本（含富文本）/ 图像 / 文件 / 收藏，支持搜索完整正文和文件路径。
-- 分类在数据库中筛选，向下滚动继续加载，旧收藏不会受最近记录数量限制。搜索支持 Unicode 大小写匹配，长正文显示命中附近的预览并高亮关键词。
-- 单击选中；双击或 Enter 粘贴到原应用；↑↓ 选择。
-- Ctrl / ⌘ C 复制，Ctrl / ⌘ P 收藏；在列表内按 Space 查看完整内容，按 `/` 返回搜索。
-- 列表内 ←→ 切换分类；搜索框内使用 Alt + ←→ 切换分类。
-- 右键打开操作菜单；Delete 删除选中记录，清空按钮仅删除未收藏历史，均有确认提示。
-- 删除只影响历史和应用保存的图片副本，不会删除文件条目对应的原文件。
-
-## JSON 编辑器
-
-JSON 编辑器参考 uTools 官方插件的浅色代码区和底部操作栏。支持行号、高亮、括号匹配、折叠、查找替换（Ctrl / ⌘ F）、撤销和自动换行。首次进入空编辑区时尝试载入剪贴板中的有效 JSON；整段粘贴会自动格式化，切换插件保留草稿。
-
-底部过滤支持 `.key.subkey`、`[0][1]`、`["含点的.key"]`、`.map(x=>x.val)`、`.filter(x=>x.enabled)` 及 `===` / `!==` 等值比较，可组合链式使用。过滤为只读预览，点击 `this` 回原文，点击「采用结果」继续编辑；这里实现的是这些常用表达式，不是任意 JavaScript 执行环境。
-
-工具栏提供四空格格式化（Ctrl / ⌘ Enter）、压缩、转义 / 反转义、TypeScript 类型生成和复制。JSON 数据处理在 Rust 中执行，保留大整数和字段顺序。当前未加入官方插件的 XML / YAML / URL Params 自动转换。
-
-## HTTP 调试
-
-直接在地址栏粘贴 cURL，或使用「导入 cURL」/「从剪贴板导入」。导入只填充请求，不自动发送。Ctrl / ⌘ Enter 发送，Ctrl / ⌘ L 定位地址，Ctrl / ⌘ S 收藏。切换工具、隐藏与重新启动保留请求草稿。
-
-- 编辑 URL、Params、Headers、Raw JSON / 文本、URL 编码表单、Basic / Bearer 认证；重复参数与请求头按列表保留。
-- Rust 直接访问 localhost、局域网及 HTTPS 服务，不受浏览器 CORS 限制，不使用系统代理。支持取消、0.1–300 秒超时、可选重定向及调试用证书校验开关（默认校验）。隐藏面板或切换插件不会中断正在发送的请求。
-- 响应显示状态码、耗时、实际读取字节数、Headers 与正文。JSON 支持高亮、折叠、查找、原文切换和复制，格式化保留大整数；最多读取解压后 4 MB，超出明确标记截断，二进制响应显示类型与大小。
-- 最近 100 条已获得响应的请求及最多 50 条收藏保存在本机；历史另有约 8 MB 文本预算，超过时从旧记录开始清理。响应正文不持久化。草稿、历史和收藏包含请求里的认证信息，使用现有插件存储保存，未加密。
-- cURL 支持 Bash 引号、反斜杠续行与常用 Windows CMD 引号 / `^` 续行；覆盖 `-X/-H/-d/-b/-u/-G/-I/-L/-k`、`--data-raw/--data-binary/--data-urlencode/--json/--url-query/--max-time` 等常用参数。复制为 cURL 输出 Bash 格式。
-- 当前版本不支持 shell 变量/命令替换、多请求命令、`@文件`、multipart 文件上传、自定义代理和脚本；不支持的参数会报错，导入失败保留原请求。`Content-Length` / `Transfer-Encoding` 由客户端根据实际正文生成。
-
-cURL 短参数展开逻辑改编自 Yaak，交互参考 Restfox；版权与 MIT 许可证随插件产物分发，见 [开源声明](plugins/http/public/THIRD_PARTY_NOTICES.txt)。CodeMirror 组件由 HTTP 和 JSON 插件共用，依赖仍按插件页面加载。
-
-## 开发
-
-```bash
-pnpm install
-pnpm tauri dev
+```sh
+blood check
+blood test          # 59 个测试
+blood build cliptools.main -o ./build/cliptools.exe
+./build/cliptools.exe
 ```
 
-| 操作 | 命令 |
-|---|---|
-| 构建全部内置插件 | `pnpm build:plugins` |
-| 前端类型检查与构建、同步打包资源 | `pnpm build` |
-| Rust 检查 | `cd src-tauri && cargo check` |
-| Rust lint / 测试 | `cd src-tauri && cargo clippy` / `cargo test` |
-| cURL 导入导出测试（Node 22.18+） | `pnpm --filter @cliptools/http-plugin test` |
-| 本地 HTTP 联调服务 | `node plugins/http/tests/fixture-server.mjs` |
-| 重新导出应用图标 | `pnpm icons:generate` |
-| 检查所有版本一致 | `pnpm version:check` |
-| 只递增版本，不打包 | `pnpm version:bump` |
-| 构建当前版本的安装包 | `pnpm build:app` |
-| 递增版本并构建安装包 | `pnpm release` |
-| 版本与构建脚本测试 | `pnpm test:scripts` |
+- 需要 Blood 0.0.21（含 Clang / Windows SDK 链接环境，已在 Windows 11 实测）。
+- 依赖固定在 `package.lock`；首次构建如本机没有缓存会按 `.Blood` 源拉取官方包。
+- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_history.json`、`http_draft.json`、`json_draft.json`；只读写当前格式，不迁移旧数据。
+- 开发/测试时可设置环境变量 `CLIPTOOLS_DATA_DIR` 指向独立目录，避免改动真实数据。
 
-## 版本与构建
+## 键盘操作
 
-根目录 `package.json` 的版本作为基准，应用、Rust 包及锁文件、内置插件描述文件和 `plugins/*` workspace 包保持同一版本。`cliptoolsApi` 是独立的接口版本，不随应用升版改变；pnpm 锁文件中的 workspace 链接不需要改动。
+- **全局快捷键**：默认 `Alt+Space` 剪贴板、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP；隐藏时显示对应功能，显示当前功能时再按一次收起。`Esc` 收起面板（剪贴板有搜索词时先清空搜索，JSON 有过滤/类型结果时先退出对应状态，设置页先返回功能页，HTTP 历史/收藏列表先返回响应视图）。收起或粘贴后焦点会回到打开面板前的应用。剪贴板页底部始终显示当前保存的全局快捷键，隐藏后也可从托盘菜单重新打开。
+- **面板内切换**：`Ctrl+1` / `Ctrl+2` / `Ctrl+3` 切换剪贴板 / JSON / HTTP，并自动把焦点放到主输入框（搜索框 / JSON 文本框 / URL 框）；`Ctrl+,` 从任意页面打开设置；顶部按钮上也标注了这些快捷键。同一数据目录只运行一个实例，重复启动会唤醒已有窗口。
+- **剪贴板**：直接输入即搜索；`↑` / `↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 首尾，`Enter` 粘贴回原应用，`Ctrl+C` 复制，`Ctrl+P` 收藏，`Delete` 删除（搜索为空时）；鼠标双击或单击粘贴，取决于设置。
+- **JSON**：`Ctrl+V` 粘贴后 `Ctrl+Enter` 格式化，`Ctrl+Shift+C` 复制当前结果（TypeScript 类型视图下复制类型）；过滤框输入即时预览，`Esc` 依次关闭类型结果 / 恢复原文 / 收起。
+- **HTTP**：URL 框自动聚焦（路径/参数中的非 ASCII 字符和空格会自动百分号编码），`Ctrl+Enter` 发送，`Ctrl+Shift+C` 复制响应正文；`Ctrl+Shift+H` 打开历史、`Ctrl+Shift+F` 打开收藏，列表中 `↑` / `↓` 选择、`PgUp` / `PgDn` 翻页、`Home` / `End` 首尾、`Enter` 或点击载入、`Ctrl+P` 收藏、`Ctrl+Shift+D` 删除，`Esc` 先收起「展开请求」、再返回响应视图；发送中可点击取消，面板收起后请求仍在后台继续。
+- **设置**：快捷键输入后按回车或点保存即时校验、检测冲突并注册；若被其他应用占用会提示并自动恢复原快捷键。粘贴方式切换立即保存。
 
-```bash
-pnpm release                 # 默认递增补丁版本，然后检查并打包
-pnpm release minor           # 次版本：0.1.1 → 0.2.0
-pnpm release major           # 主版本：0.2.0 → 1.0.0
-pnpm release 1.2.0           # 指定一个比当前版本更高的版本
-pnpm release --dry-run       # 仅查看计划，不改版本、不构建
-pnpm version:bump minor      # 只同步递增版本
-pnpm version:bump --dry-run  # 预览默认补丁版本及受影响文件
-pnpm build:app               # 不升版，检查并构建当前版本
+## 已实现能力
+
+### 剪贴板历史
+
+- 约 180 ms 轮询系统剪贴板序列号；支持文本、富文本（HTML / RTF）、文件列表、图片（注册 PNG 格式或 DIB/DIBV5，经 WIC 转 PNG）。
+- 检测并跳过密码管理器隐私格式（`Clipboard Viewer Ignore`、`ExcludeClipboardContentFromMonitorProcessing`、`org.nspasteboard.ConcealedType`、`CanIncludeInClipboardHistory=0`）。
+- 去重置顶、收藏、500 条未收藏上限（收藏不淘汰）、图片 blob 随条目清理且不删除文件条目的原文件。
+- 全部 / 文本 / 图像 / 文件 / 收藏分类；按完整正文与文件路径做 Unicode 大小写不敏感搜索；列表预览 500 字并在命中附近截取，长文全文仍可查看/复制/回贴。
+- 历史持久化在 `history.json` + `blobs/`；原子写入，重启恢复；每次打开面板会清空上次搜索、回到「全部」分类并选中最新记录，新剪贴板内容在未手动浏览时自动跟随置顶。
+- 列表按每页 8 条的窗口显示并自动跟随选中项，支持 `PgUp`/`PgDn`、`Home`/`End` 和上页/下页按钮；多行预览也不会把选中行裁出视口。图像条目显示尺寸和文件尾标识（如 `64×48 · 7aa93395.png`），详情显示尺寸与 PNG 路径。
+- 历史写入失败（文件被占用/目录不可写）时在界面显示红色错误提示并保留已捕获的内存记录，不会静默丢数据；解锁后下一次操作会重新落盘。
+- 复制条目回系统剪贴板（按类型写文件列表 / 图片 / 富文本 / 纯文本）；粘贴回原应用（隐藏面板前恢复原前台窗口 → 180 ms → SendInput Ctrl+V）。
+- 单击选中；默认双击或 Enter 粘贴；设置页可切「单击粘贴 / 双击粘贴」并持久化。
+- 打开面板时记录当前前台窗口，收起面板或粘贴时把焦点还给原应用；避免隐藏面板后焦点落到桌面或其他软件。
+
+### 全局快捷键与托盘
+
+- 默认：`Alt+Space` 剪贴板、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP；通过 `ui.Window.register_hotkey` / `WindowHost` 注册。
+- 隐藏时按快捷键显示对应功能；显示当前功能再按隐藏；显示其他功能时直接切换。
+- 设置页可修改快捷键字符串并保存：校验格式、检查功能间冲突、注册失败（被其他应用占用）时在对应行显示原因并自动回滚到原快捷键；成功即写 `settings.json` 并重新注册。
+- 托盘常驻图标与右键菜单（剪贴板 / JSON / HTTP / 退出）；左键打开剪贴板。托盘图标使用系统默认图标。
+
+### JSON 编辑器
+
+- 无损解析/格式化/压缩：保留任意精度数字原文和对象字段顺序；错误信息带行列。
+- 转义 / 反转义；TypeScript 类型生成（数组联合类型去重排序、空数组 `unknown[]`、保留字段顺序）。
+- 过滤表达式：`.key`、`[n]`、`["带点的.key"]`、`['key']`、`.map(x=>...)`、`.filter(x=>...)`、`=== / !== / == / !=` 与 JSON 字面量比较；不是 JS 执行环境。
+- 从剪贴板导入、复制结果、过滤预览 / 采用结果 / 恢复原文。
+- 当前文本、过滤表达式和过滤前原文保存在 `json_draft.json`，停止输入短暂空闲后、收起面板或退出时写入，重启后恢复；过滤预览期间上方文本框显示并可编辑原文，过滤预览只读并随原文实时更新，按 `Esc` 恢复原文不会丢失编辑。
+
+### HTTP 调试
+
+- 基于 WinHTTP 的异步发送（独立线程，不阻塞 UI）：支持取消、0.1–300 秒超时（连接超时上限 15 秒）、自动解压（gzip/deflate）、最多 4 MB 响应读取并标记截断、禁止系统代理、重定向开关（默认最多 10 次）、跳过证书校验开关（默认校验）。
+- 请求编辑：方法、URL、可启用/停用的请求头列表、请求体（无 / 原始文本 / 表单编码）、认证（无 / Basic / Bearer）、超时、重定向与证书校验开关；认证与 `Authorization` 请求头冲突会提示。
+- 响应查看：状态码、耗时、读取字节数、截断标记、最终 URL、响应头与正文（二进制不显示正文）；响应区固定在请求区下方直接可见，请求详细设置可在上方卡片内滚动，或点「展开请求」全屏编辑请求设置再收起返回；历史和收藏列表模式下请求设置折叠为提示行，避免半截裁切。支持按钮或 `Ctrl+Shift+C` 复制响应正文。发送表单无效或新一次发送开始时会清掉旧响应，避免误看过期结果。
+- 请求超时按总耗时计时：到达设定超时时间会中止请求并显示超时错误，不依赖 WinHTTP 默认的分段空闲超时；默认发送 `User-Agent: cliptools/0.1`。
+- cURL 导入/导出：兼容 Bash 与 Windows CMD 引号和续行、常用参数、表单与重复头；只解析文本，不执行 shell、不读文件、不执行变量/命令替换。
+- 每次成功发起请求都会写入 `http_history.json`（按完整请求去重并置顶，未收藏最多保留 100 条）；历史/收藏列表支持载入、收藏/取消收藏、删除、清空未收藏，收藏不会随历史上限淘汰。
+- 当前请求草稿保存在 `http_draft.json`，停止输入短暂空闲后、收起面板或退出时写入，重启后恢复；草稿和历史中的认证信息按明文保存在本地数据目录，不要在共享机器上保存敏感凭据。
+
+### 设置
+
+- 剪贴板粘贴方式；三个功能快捷键的输入与保存；对应状态/错误提示。
+- 设置文件只使用当前格式（`pluginHotkeys`、`clipboardPasteGesture`），未知字段忽略，不读取或迁移旧字段；单个字段值无效时保留其他可用设置，整份文件不是有效 JSON 时使用默认值并在设置页提示。
+
+## 当前边界
+
+- **平台**：系统适配层只有 Windows 实现（`platform/win/*.c` 与 `package.blood` 中的 `windows: Link`）；macOS 需要补一套 `ct_*` 平台实现，当前在 macOS 上无法构建。
+- **UI**：单窗口原生界面，三个功能编译在同一二进制内，无 WebView / Node / 插件运行时。
+- **编辑器**：JSON/HTTP 的文本输入是单行输入框 + 只读多行预览，没有行号、语法高亮、折叠、查找替换；JSON 过滤改表达式后立即应用。
+- **HTTP**：响应复制只复制正文（不含响应头）；历史/收藏/草稿文件损坏或格式不符时按空数据启动，不做修复迁移。
+- **剪贴板**：无列表右键菜单、无图像缩略图预览（图像条目显示尺寸、文件尾标识和 PNG 路径）、快捷键修改用文本框输入而非按键录制、无开机自启开关、托盘使用系统默认图标、暂停/恢复监听未提供；长列表使用每页 8 条的分页窗口而不是连续滚轮。
+- **数据迁移**：不读取或迁移任何旧版数据；所有功能都使用当前文件格式，首次运行使用空历史/草稿。
+
+## 代码结构
+
+```text
+package.blood            依赖、FFI 链接配置（ui / ui.app / ui.desktop + ct_* C 适配层）
+main.blood               入口：provide Host / WindowHost / Win 后调用 ui.run
+types.blood              数据类型、HTML→文本、xxHash64、内容指纹
+settings.blood           设置读写（settings.json，当前格式，原子写入）
+hotkeys.blood            快捷键解析/校验/冲突检测/Windows 虚拟键与 ui.Mods 映射
+store.blood              剪贴板历史（history.json + blobs，去重/收藏/搜索/分页/清理）
+drafts.blood             JSON/HTTP 草稿读写（json_draft.json / http_draft.json）
+clipboard.blood          剪贴板条目捕获与按类型回写
+platform_win.blood       ct_* C 函数的 Blood FFI 声明与缓冲/字符串包装
+platform/win/
+  win_clipboard.c         剪贴板富格式/HDROP/PNG+DIB(WIC)、前台判断、粘贴模拟、居中、托盘
+  win_http.c              异步 WinHTTP 发送、取消、超时、重定向、解压、响应二进制编码
+json/                     无损 JSON AST/解析/格式化、过滤表达式、转义与 TypeScript 类型
+http/
+  model.blood             请求/认证模型、URL 查询与表单编码
+  curl.blood              cURL 导入导出（只解析文本）
+  client.blood            请求校验构建、WinHTTP 结果解析、错误文案
+  store.blood             HTTP 历史/收藏持久化、请求 JSON 编解码、去重与上限
+ui/
+  state.blood             State / Msg 与纯状态转换（剪贴板/JSON/HTTP）
+  update.blood            消息处理与副作用意图
+  draw.blood              根视图/快捷键/设置页
+  draw_clipboard.blood    剪贴板视图
+  draw_json.blood         JSON 视图
+  draw_http.blood         HTTP 视图
+  run.blood               Runner 主循环、服务副作用、定时器、托盘、快捷键注册
+  widgets.blood           文本/输入框/按钮辅助
+*_tests.blood             各模块单元测试（`blood test` 全部执行）
+package.lock              依赖锁定（Blood 0.0.21 官方包）
 ```
 
-构建脚本依次运行前端类型检查与构建、Rust check / Clippy / 格式检查、脚本与 cURL 测试、Rust 测试，然后以 release 模式打包。Rust 使用 `--locked`，前端仅构建一次；全部检查通过才生成安装包。脚本只在 Windows / macOS 本机构建，格式沿用 Tauri 配置：Windows 为 NSIS `.exe` 与 MSI `.msi`，macOS 为 `.app` / `.dmg`。
+## 验证
 
-安装包额外归档至 `release/<版本>/windows-<架构>/` 或 `release/<版本>/macos-<架构>/`，附带 `SHA256SUMS.txt`；macOS 归档可分发的 DMG，APP 保留在 Tauri 原输出目录。只收集本轮生成且版本匹配的产物，不会把旧包当作新包。`release/` 已加入 Git 忽略。
+```sh
+blood check
+blood test
+blood lint
+blood build cliptools.main -o ./build/cliptools.exe
+```
 
-打包失败会保留已递增的版本，修复后运行 `pnpm build:app` 重试；再次执行 `pnpm release` 会继续升版。版本操作与完整构建互斥，避免同时启动两次构建；正常结束或构建报错会释放锁，强制终止后按错误提示清理遗留锁。脚本不会创建 Git 提交、标签或上传产物。
-
-当前仅支持稳定版 `X.Y.Z`，拒绝同版本、降级和预发布后缀。为兼容 Windows MSI，主/次版本上限为 255，补丁版本上限为 65535，参见 [Windows Installer 版本规则](https://learn.microsoft.com/en-us/windows/win32/msi/productversion)。
-
-新增功能时，在 `plugins/` 开发并加入 `plugins/builtin.json`；构建与宿主只使用这份清单。开发版与安装版共用 appdata，请避免同时运行。
-
-详见 [内置插件架构](docs/design/plugin-architecture.md)及[技术选型](docs/design/feasibility-and-tech-selection.md)。macOS 需单独进行平台实测与签名分发准备。
+- 59 个 Blood 单元测试覆盖 JSON、cURL、设置、快捷键解析、剪贴板存储与搜索片段、富文本片段/PNG 尺寸解析、HTTP 请求构建/URL 编码/响应解析、HTTP 历史/收藏、草稿读写和 Windows 平台 FFI 冒烟。
+- Windows 11 实际窗口联调已验证：剪贴板文本/文件列表/图片捕获与回写、收藏、搜索与键盘选择/分页/Home/End、`Ctrl+C`/`Ctrl+P`/`Esc`/`Delete`、粘贴回另一个应用（键盘 Enter、双击、单击粘贴均验证）、收起后前台窗口恢复；JSON 粘贴/格式化/复制结果/过滤/采用/TypeScript/错误提示、草稿重启恢复；cURL 导入 + 本地 HTTP 请求 + 响应展示/复制响应/取消/无效 URL 清旧响应、HTTP 历史/收藏/载入/清空/删除、草稿重启恢复；设置保存、无效/冲突校验、被其他应用占用时回滚；全局快捷键显示/隐藏与 `Ctrl+1/2/3` 切换；退出应用。
+- `blood lint` 退出码为 0（仍会打印来自官方依赖包与本项目的部分 advice，属于风格建议，不阻塞构建）。
