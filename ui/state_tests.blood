@@ -15,6 +15,23 @@ test "fit image box preserves aspect ratio inside bounds" {
     assert native.1 == 48.0f32
 }
 
+test "arrow selection and paste work while search is active" {
+    let s = cliptools.ui.State {
+        clip_query: "needle"
+        clip_entries: [
+            cliptools.ClipboardEntry { id: 1i64, text: .Some("first") },
+            cliptools.ClipboardEntry { id: 2i64, text: .Some("second") }
+        ]
+        clip_selected: 1i64
+    }
+    dispatch(mut s, .MoveSelection { delta: 1i64 })
+    assert s.clip_selected == 2i64
+    dispatch(mut s, .PasteSelected)
+    assert s.pending_paste_entry == 2i64
+    dispatch(mut s, .FocusPrimary)
+    assert s.focus_field_ticks > 0u64
+}
+
 test "image viewer opens, toggles fit, and closes without hiding the panel" {
     let s = cliptools.ui.State {}
     dispatch(mut s, .OpenImageViewer { path: "C:\\pictures\\photo.jpg" })

@@ -340,6 +340,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         log_event(.Show)
         let _ = cliptools.remember_foreground()
         s.had_foreground = cliptools.focus_own_window(PANEL_WIDTH, PANEL_HEIGHT)
+        if s.had_foreground { s.focus_field_ticks = 3u64 }
         log_event(if s.had_foreground { .Focused } else { .AwaitingFocus })
         s.focus_pending = false
         s.shown_ms = cliptools.tick_ms()

@@ -38,7 +38,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.image_view = .Some(ImageViewer { path })
             s.focus_field_ticks = 0u64
         }
-        .CloseImageViewer => s.image_view = .None
+        .CloseImageViewer => {
+            s.image_view = .None
+            s.focus_field_ticks = 3u64
+        }
         .ToggleImageFit => {
             if s.image_view is .Some(view) {
                 let next = view.clone()

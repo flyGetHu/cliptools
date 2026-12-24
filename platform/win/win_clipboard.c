@@ -993,6 +993,22 @@ static void position_panel(HWND panel, int width_pt, int height_pt) {
                  w, h, flags);
 }
 
+static int foreground_attach_and_set(HWND panel) {
+    HWND fg = GetForegroundWindow();
+    DWORD cur = GetCurrentThreadId();
+    DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+    DWORD own_tid = GetWindowThreadProcessId(panel, NULL);
+    int attached_fg = 0;
+    int attached_own = 0;
+    if (fg_tid && fg_tid != cur) attached_fg = AttachThreadInput(cur, fg_tid, TRUE) != 0;
+    if (own_tid && own_tid != cur && own_tid != fg_tid) attached_own = AttachThreadInput(cur, own_tid, TRUE) != 0;
+    SetWindowPos(panel, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BOOL ok = SetForegroundWindow(panel);
+    if (attached_own) AttachThreadInput(cur, own_tid, FALSE);
+    if (attached_fg) AttachThreadInput(cur, fg_tid, FALSE);
+    return ok != 0;
+}
+
 uint32_t ct_focus_own_window(uint32_t width_pt, uint32_t height_pt) {
     HWND panel = ct_panel_window();
     if (!panel || !width_pt || !height_pt || width_pt > INT_MAX || height_pt > INT_MAX) return 0;
@@ -1000,7 +1016,7 @@ uint32_t ct_focus_own_window(uint32_t width_pt, uint32_t height_pt) {
         position_panel(panel, (int)width_pt, (int)height_pt);
         ShowWindow(panel, SW_SHOW);
     }
-    if (!SetForegroundWindow(panel)) {
+    if (!foreground_attach_and_set(panel)) {
         // Allow a click to activate the panel without stealing keyboard input.
         SetWindowPos(panel, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }

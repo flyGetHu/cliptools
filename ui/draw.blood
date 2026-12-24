@@ -22,6 +22,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
             v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
             v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .FocusPrimary)
             if s.clip_query.len == 0u64 {
                 v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
             }
@@ -53,38 +54,45 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     }
     let t = panel_theme()
     let root_style = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
-        v.stack("root_layers", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-            v.col("app", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-                let bar_style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
-                v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
-                    nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD })
-                    nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
-                    nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
-                    v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
-                    if s.visible && !s.focus_pending && !s.had_foreground {
-                        small_label(mut v, "activate_hint", "点击面板后输入", t)
-                    }
-                    nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
-                    action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
-                })
-                let rule = v.style(ui.Style { bg: .Some(t.border) })
-                v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
-                if s.feature == FEATURE_CLIPBOARD {
-                    draw_clipboard(s, mut v)
-                } else if s.feature == FEATURE_JSON {
-                    draw_json(s, mut v)
-                } else if s.feature == FEATURE_HTTP {
-                    draw_http(s, mut v)
-                } else {
-                    draw_settings(s, mut v)
-                }
+    if s.image_view is .Some(_) {
+        v.stack("viewer_root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
+            v.col("root", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                draw_app(s, mut v)
             })
-            if s.image_view is .Some(_) {
-                draw_image_viewer(s, mut v)
-            }
+            draw_image_viewer(s, mut v)
         })
+    } else {
+        v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
+            draw_app(s, mut v)
+        })
+    }
+}
+
+priv fn draw_app(s: State, mut v: ui.View<Msg>) {
+    let t = panel_theme()
+    let bar_style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
+    v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
+        nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD })
+        nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
+        nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
+        v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
+        if s.visible && !s.focus_pending && !s.had_foreground {
+            small_label(mut v, "activate_hint", "点击面板后输入", t)
+        }
+        nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
+        action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
     })
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
+    if s.feature == FEATURE_CLIPBOARD {
+        draw_clipboard(s, mut v)
+    } else if s.feature == FEATURE_JSON {
+        draw_json(s, mut v)
+    } else if s.feature == FEATURE_HTTP {
+        draw_http(s, mut v)
+    } else {
+        draw_settings(s, mut v)
+    }
 }
 
 /// Full-size image viewer overlay opened by clicking a thumbnail or detail preview.

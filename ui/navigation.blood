@@ -11,6 +11,7 @@ priv fn clear_query(mut s: State) {
 priv fn handle_escape(mut s: State) {
     if s.image_view is .Some(_) {
         s.image_view = .None
+        s.focus_field_ticks = 3u64
         return
     }
     if s.feature == FEATURE_CLIPBOARD {
