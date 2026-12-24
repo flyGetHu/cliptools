@@ -19,6 +19,15 @@ blood build cliptools.main -o ./build/cliptools.exe
 - 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_history.json`、`http_draft.json`、`json_draft.json`；只读写当前格式，不迁移旧数据。
 - 开发/测试时可设置环境变量 `CLIPTOOLS_DATA_DIR` 指向独立目录，避免改动真实数据。
 
+### 本地故障日志
+
+默认在 `%APPDATA%\com.flygethu.cliptools\logs` 下，指定 `CLIPTOOLS_DATA_DIR` 时跟随该目录。日志只保存在本机，时间为 UTC。
+
+- 看到面板一闪而过时先查 `activity.log`。它记录启动、显示、焦点、工具切换、收起和退出。出现 `blur`、`hidden` 表示失焦收起。下次启动的 `previous=incomplete` 表示没看到上次的退出记录，强制结束或断电也可能出现。
+- 发生未处理异常或中止时查 `crash.log`，包含构建标识、进程与线程编号、运行时长、异常代码及可取得的模块相对偏移，最多 24 帧。不会写入剪贴板内容、查询词、网址、请求、凭据、窗口标题或内存转储。强制结束、极早期故障、磁盘不可写等情况可能没有崩溃记录。
+- 每种日志达到 256 KiB 左右时保留一份后缀为 `.1` 的旧文件。活动日志在下次写入时轮换，崩溃日志在下次启动时轮换。
+- 打包会在 `build/symbols/<构建标识>/` 留存对应的 exe 与 PDB，安装包不含 PDB。排查时在保留归档并安装 LLVM 的开发机上运行 `.\installer\resolve-crash.ps1`，可用 `-LogPath` 指定日志。脚本读取最后一次异常，用对应版本的符号还原程序函数名。部分函数没有源码行号。直接用 blood build 或跳过构建打包时不保证有对应归档。
+
 ### 制作安装包
 
 安装 Inno Setup 6（`winget install JRSoftware.InnoSetup`）后，在仓库根目录运行：
@@ -34,6 +43,7 @@ blood build cliptools.main -o ./build/cliptools.exe
 ## 键盘操作
 
 - **多屏唤醒**　首次启动或从隐藏状态唤醒时，面板默认在鼠标所在屏幕的可用工作区居中，避开任务栏。快捷键、托盘和重复启动均生效。面板打开后，移动鼠标或切换工具不会改变窗口位置。
+- **窗口焦点**　重复启动或从托盘唤醒时，若 Windows 暂时保留原窗口的键盘焦点，面板会保持显示并提示「点击面板后输入」。获得焦点后再切到其他应用，面板自动收起。
 - **全局快捷键**：默认 `Alt+Space` 剪贴板、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP；隐藏时显示对应功能，显示当前功能时再按一次收起。`Esc` 收起面板（剪贴板有搜索词时先清空搜索，JSON 有过滤/类型结果时先退出对应状态，设置页先返回功能页，HTTP 历史/收藏列表先返回响应视图）。收起或粘贴后焦点会回到打开面板前的应用。剪贴板页底部显示当前唤起键，隐藏后也可从托盘菜单重新打开。
 - **面板内切换**：`Ctrl+1` / `Ctrl+2` / `Ctrl+3` 切换剪贴板 / JSON / HTTP，并自动把焦点放到主输入框（搜索框 / JSON 文本框 / URL 框）；`Ctrl+,` 从任意页面打开设置；常规宽度下顶部按钮会标注这些快捷键。同一数据目录只运行一个实例，重复启动会唤醒已有窗口。
 - **剪贴板**：直接输入即搜索；`↑` / `↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 首尾，`Enter` 粘贴回原应用，`Ctrl+C` 复制，`Ctrl+P` 收藏，`Delete` 删除（搜索为空时）；鼠标双击或单击粘贴，取决于设置。

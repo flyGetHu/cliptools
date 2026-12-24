@@ -95,3 +95,12 @@ priv fn handle_entry_click(mut s: State, id: i64) {
         s.pending_paste_entry = id
     }
 }
+
+// A refused activation is not a blur. Wait for actual panel or editor focus.
+pub fn panel_lost_focus(mut s: State, focused: bool, now_ms: u32) -> bool {
+    if focused {
+        s.had_foreground = true
+        return false
+    }
+    s.had_foreground && now_ms.wrapping_sub(s.shown_ms) > 350u32
+}
