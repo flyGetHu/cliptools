@@ -1,4 +1,5 @@
 .blood/
+.impeccable/
 build/
 *.exe
 *.msi

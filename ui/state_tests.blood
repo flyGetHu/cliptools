@@ -15,6 +15,23 @@ test "fit image box preserves aspect ratio inside bounds" {
     assert native.1 == 48.0f32
 }
 
+test "delete clears search and help/quit overlays own escape" {
+    let s = cliptools.ui.State { clip_query: "abc", confirm_clear: true }
+    dispatch(mut s, .ClearQuery)
+    assert s.clip_query == ""
+    assert cliptools.ui.esc_action_label(s) == "收起面板"
+    dispatch(mut s, .ToggleHelp)
+    assert s.help_open
+    assert cliptools.ui.esc_action_label(s) == "关闭快捷键速查"
+    dispatch(mut s, .Escape)
+    assert !s.help_open && s.visible
+    dispatch(mut s, .ConfirmQuit)
+    assert s.confirm_quit
+    assert cliptools.ui.esc_action_label(s) == "取消退出确认"
+    dispatch(mut s, .Escape)
+    assert !s.confirm_quit && s.visible
+}
+
 test "right arrow opens the viewer only for image entries" {
     let s = cliptools.ui.State {
         clip_detail: .Some(cliptools.ClipboardEntry {

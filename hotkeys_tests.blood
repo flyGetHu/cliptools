@@ -17,6 +17,16 @@ test "validates modifiers and detects equivalent combinations" {
     assert distinct is .Some(_)
 }
 
+test "reserved panel shortcuts cannot be assigned as global hotkeys" {
+    let settings = cliptools.Settings {}
+    for raw in ["ctrl+1", "ctrl+3", "ctrl+,", "ctrl+f", "alt+5", "esc"] {
+        let outcome = try { Option.Some(cliptools.check_conflict(settings, cliptools.PLUGIN_CLIPBOARD, raw)?) } catch { cliptools.ShortcutError { .. } => .None }
+        assert outcome is .None
+    }
+    let free = try { Option.Some(cliptools.check_conflict(settings, cliptools.PLUGIN_CLIPBOARD, "ctrl+alt+q")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert free is .Some(_)
+}
+
 test "shortcut parses aliases and maps keys for Windows" {
     let a = cliptools.parse_shortcut("alt+space")?
     let b = cliptools.parse_shortcut("Alt+Space")?

@@ -1,6 +1,8 @@
 /// Small reusable view builders so the feature views stay readable.
 namespace cliptools.ui
 
+pub const COMPACT_WIDTH: f32 = 680.0
+
 /// macOS-inspired neutral palettes; follows Windows app light/dark setting.
 pub fn panel_theme(dark: bool) -> ui.Theme {
     if dark {
@@ -99,8 +101,20 @@ pub fn empty_note(mut v: ui.View<Msg>, title: str, hint: str, t: ui.Theme) {
 
 pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, disabled: bool, msg: Msg, dark: bool) {
     let kt = kit_theme(dark)
-    if kind is .Primary && disabled {
-        ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, size: .Md, disabled }, kt, msg.clone())
+    if disabled {
+        let t = panel_theme(dark)
+        let st = v.style(ui.Style {
+            bg: .Some(if kind is .Ghost { ui.Color.clear() } else { t.surface })
+            border_w: if kind is .Ghost { 0.0 } else { 1.0 }
+            border: .Some(t.border)
+            color: .Some(t.muted)
+            radius: 7.0
+            squircle: true
+            pad: ui.Insets.xy(10.0, 5.0)
+            font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
+            focus_for: v.scope_id().child(key)
+        })
+        v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
     } else if kind is .Primary {
         let t = panel_theme(dark)
         let st = v.style(ui.Style {
@@ -155,6 +169,27 @@ pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg:
     })
 }
 
+/// Shared destructive-action confirmation row with consequence and cancel.
+pub fn danger_confirm(mut v: ui.View<Msg>, key: str, message: str, confirm_label: str, dark: bool, on_confirm: Msg, on_cancel: Msg) {
+    let t = panel_theme(dark)
+    let danger = ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(t.surface, danger, 0.10))
+        border_w: 1.0
+        border: .Some(ui.Color.over_srgb(t.border, danger, 0.45))
+        radius: 8.0
+        squircle: true
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.row(key, ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st }, { mut v =>
+        let ink = text_style(mut v, ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0), 12.0, ui.FACE_MEDIUM)
+        v.text("message", message, ink)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        action_button(mut v, "confirm", confirm_label, .Danger, false, on_confirm, dark)
+        action_button(mut v, "cancel", "取消", .Ghost, false, on_cancel, dark)
+    })
+}
+
 pub fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
     v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
 }
@@ -175,15 +210,28 @@ pub fn field_spec(mut v: ui.View<Msg>, t: ui.Theme, w: ui.Sizing) -> ui.FieldSpe
     ui.FieldSpec { w, h: .Fixed { pt: 32.0 }, style: st }
 }
 
-pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32, face: u8, max_lines: u64) {
+/// Prefer path separators or spaces when wrapping long lines so paths stay readable.
+priv fn split_wrapped(chunk: str) -> (str, str) {
+    let i = chunk.len
+    while i > 24u64 {
+        i -= 1u64
+        let c = chunk.byte(i)
+        if c == 92u8 || c == 47u8 || c == 32u8 {
+            return (chunk[0u64..i + 1u64].clone(), chunk[i + 1u64..chunk.len].clone())
+        }
+    }
+    (chunk.clone(), "")
+}
+
+pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32, face: u8, max_lines: u64, max_chars: u64) {
     let st = text_style(mut v, color, size, face)
     if text.len == 0u64 {
         v.text(key, "(空)", st)
         return
     }
-    // The UI text engine drops very long single lines, so hard-wrap each source line into
-    // bounded scalar chunks before rendering. Stop early once the display limit is exceeded.
-    let chunk_chars: u64 = 100u64
+    // Wrap at a caller-supplied measure first and prefer path separators / spaces at the
+    // boundary; the native text engine otherwise wraps mid-word at field width.
+    let chunk_chars: u64 = if max_chars < 24u64 { 24u64 } else { max_chars }
     let rendered: Vec<str> = []
     let overflow = false
     for raw_line in text.lines() {
@@ -201,8 +249,9 @@ pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color
         let stopped = false
         for c in std.text.chars(raw_line) {
             if count >= chunk_chars {
-                rendered.push(chunk.clone())
-                chunk = ""
+                let (head, tail) = split_wrapped(chunk.clone())
+                rendered.push(head)
+                chunk = tail
                 count = 0u64
                 if rendered.len() > max_lines {
                     overflow = true

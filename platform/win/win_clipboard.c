@@ -445,18 +445,7 @@ uint64_t ct_image_dimensions(const uint8_t *data, uint64_t len) {
     return result;
 }
 
-// Decode any WIC-supported image (PNG/JPEG/BMP/...) into straight-alpha RGBA,
-// scaled to tw x th for thumbnails/previews.
-uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
-    if (!png || !out || tw == 0 || th == 0 || tw > 4096u || th > 4096u) return 0;
-    uint64_t need = (uint64_t)tw * (uint64_t)th * 4u;
-    if (cap < need) return 0;
-    UINT sw = 0, sh = 0;
-    CtBuf bgra = {0};
-    if (!decode_png_to_bgra(png, (size_t)len, &sw, &sh, &bgra) || sw == 0 || sh == 0) {
-        buf_free(&bgra);
-        return 0;
-    }
+static void scale_bgra_to_rgba(const uint8_t *bgra, UINT sw, UINT sh, uint32_t tw, uint32_t th, uint8_t *out) {
     for (uint32_t y = 0; y < th; y++) {
         double fy = ((double)y + 0.5) * (double)sh / (double)th - 0.5;
         if (fy < 0.0) fy = 0.0;
@@ -477,10 +466,10 @@ uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uin
             double w10 = wx * (1.0 - wy);
             double w01 = (1.0 - wx) * wy;
             double w11 = wx * wy;
-            const uint8_t *p00 = bgra.data + ((size_t)y0 * sw + (size_t)x0) * 4u;
-            const uint8_t *p10 = bgra.data + ((size_t)y0 * sw + (size_t)x1) * 4u;
-            const uint8_t *p01 = bgra.data + ((size_t)y1 * sw + (size_t)x0) * 4u;
-            const uint8_t *p11 = bgra.data + ((size_t)y1 * sw + (size_t)x1) * 4u;
+            const uint8_t *p00 = bgra + ((size_t)y0 * sw + (size_t)x0) * 4u;
+            const uint8_t *p10 = bgra + ((size_t)y0 * sw + (size_t)x1) * 4u;
+            const uint8_t *p01 = bgra + ((size_t)y1 * sw + (size_t)x0) * 4u;
+            const uint8_t *p11 = bgra + ((size_t)y1 * sw + (size_t)x1) * 4u;
             double a00 = p00[3], a10 = p10[3], a01 = p01[3], a11 = p11[3];
             double alpha = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
             double r = 0.0, g = 0.0, b = 0.0;
@@ -496,6 +485,37 @@ uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uin
             dst[3] = (uint8_t)(alpha + 0.5);
         }
     }
+}
+
+// Decode any WIC-supported image (PNG/JPEG/BMP/...) into straight-alpha RGBA,
+// scaled to tw x th for thumbnails/previews.
+uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
+    if (!png || !out || tw == 0 || th == 0 || tw > 4096u || th > 4096u) return 0;
+    uint64_t need = (uint64_t)tw * (uint64_t)th * 4u;
+    if (cap < need) return 0;
+    UINT sw = 0, sh = 0;
+    CtBuf bgra = {0};
+    if (!decode_png_to_bgra(png, (size_t)len, &sw, &sh, &bgra) || sw == 0 || sh == 0) {
+        buf_free(&bgra);
+        return 0;
+    }
+    scale_bgra_to_rgba(bgra.data, sw, sh, tw, th, out);
+    buf_free(&bgra);
+    return need;
+}
+
+// Rasterize the embedded original application icon for the in-panel brand mark.
+uint64_t ct_app_icon_rgba(uint32_t size, uint8_t *out, uint64_t cap) {
+    if (!out || size == 0 || size > 256u) return 0;
+    uint64_t need = (uint64_t)size * (uint64_t)size * 4u;
+    if (cap < need) return 0;
+    UINT sw = 0, sh = 0;
+    CtBuf bgra = {0};
+    if (!decode_png_to_bgra(ct_icon_png_32, sizeof(ct_icon_png_32), &sw, &sh, &bgra) || sw == 0 || sh == 0) {
+        buf_free(&bgra);
+        return 0;
+    }
+    scale_bgra_to_rgba(bgra.data, sw, sh, size, size, out);
     buf_free(&bgra);
     return need;
 }

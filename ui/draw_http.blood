@@ -25,7 +25,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
         let has_response = s.http_response is .Some(_)
         let expanded = s.http_request_expanded
         let list_mode = s.http_list_mode != HTTP_LIST_RESPONSE && !expanded
-        let compact = v.width() < 680.0
+        let compact = v.width() < COMPACT_WIDTH
         let details = expanded || (!list_mode && !has_response)
         let inline_message = !has_response && s.http_list_mode == HTTP_LIST_RESPONSE && s.http_error.len == 0u64 && !s.http_sending
         let request_h: ui.Sizing = if details { .Fill } else { .Hug }
@@ -69,6 +69,23 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 action_button(mut v, "http_hist", "历史 ${s.http_history_count}", if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
                 action_button(mut v, "http_fav", "收藏 ${s.http_favorite_count}", if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
             })
+            if s.http_insecure {
+                let danger = ui.Color.from_rgb(if s.dark_mode { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
+                let warn_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.over_srgb(t.surface, danger, 0.10))
+                    border_w: 1.0
+                    border: .Some(ui.Color.over_srgb(t.border, danger, 0.45))
+                    radius: 8.0
+                    squircle: true
+                    pad: ui.Insets.xy(10.0, 6.0)
+                })
+                v.row("insecure_warning", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: warn_st }, { mut v =>
+                    let ink = text_style(mut v, danger, 12.0, ui.FACE_MEDIUM)
+                    v.text("msg", "已跳过 TLS 证书校验，响应可能被篡改", ink)
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    action_button(mut v, "restore_tls", "恢复校验", .Secondary, false, .HttpInsecureToggle, s.dark_mode)
+                })
+            }
             if s.http_error.len > 0u64 {
                 let err_st = error_style(mut v, s.dark_mode)
                 v.text("http_error", s.http_error, err_st)
@@ -336,7 +353,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 headers_text.push("${header.name}: ${header.value}\n")
             }
             v.scroll("http_resp_headers_scroll", ui.Box { w: .Fill, h: .Fixed { pt: 112.0 } }, { mut v =>
-                draw_text_lines(mut v, "http_resp_header_lines", headers_text, t.muted, 11.5, ui.FACE_MONO, 120u64)
+                draw_text_lines(mut v, "http_resp_header_lines", headers_text, t.muted, 11.5, ui.FACE_MONO, 120u64, 96u64)
             })
         }
         if r.is_binary {
@@ -359,12 +376,19 @@ priv fn status_ink(dark: bool, bad: bool, warn: bool) -> ui.Color {
     }
 }
 
+priv fn method_ink(dark: bool, method: str) -> ui.Color {
+    if method == "DELETE" {
+        ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
+    } else if method == "POST" {
+        ui.Color.from_rgb(if dark { 0xBF5AF2u32 } else { 0x8944ABu32 }, 1.0)
+    } else {
+        panel_theme(dark).accent
+    }
+}
+
 priv fn method_button(mut v: ui.View<Msg>, key: str, method: str, msg: Msg, toggle: bool, dark: bool) {
     let t = panel_theme(dark)
-    let ink = if method == "GET" { status_ink(dark, false, false) }
-        else if method == "DELETE" { status_ink(dark, true, false) }
-        else if method == "POST" { status_ink(dark, false, true) }
-        else { t.accent }
+    let ink = method_ink(dark, method)
     let st = v.style(ui.Style {
         bg: .Some(ui.Color.over_srgb(t.bg, ink, 0.10))
         hover_bg: .Some(ui.Color.over_srgb(t.bg, ink, 0.18))

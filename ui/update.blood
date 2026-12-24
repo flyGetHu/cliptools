@@ -8,10 +8,15 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FeaturePicked { feature } => show_feature(mut s, feature)
         .FocusPrimary => s.focus_field_ticks = 3u64
         .QuitApp => s.quit = true
+        .ToggleHelp => s.help_open = !s.help_open
+        .ConfirmQuit => s.confirm_quit = true
+        .CancelQuit => s.confirm_quit = false
         .HidePanel => {
             s.visible = false
             s.confirm_clear = false
             s.image_view = .None
+            s.help_open = false
+            s.confirm_quit = false
         }
         .Escape => handle_escape(mut s)
         .HotkeyActivated { id } => handle_hotkey(mut s, id)

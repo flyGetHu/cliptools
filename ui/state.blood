@@ -25,6 +25,9 @@ pub enum Msg {
     HidePanel
     Escape
     QuitApp
+    ToggleHelp
+    ConfirmQuit
+    CancelQuit
     HotkeyActivated { id: u32 }
     ReloadHistory
     ClearQuery
@@ -150,6 +153,10 @@ pub struct ImageViewer {
 pub struct State {
     pub visible: bool = true,
     pub dark_mode: bool = true,
+    pub brand_image: Option<ui.ImageId> = .None,
+    pub brand_loaded: bool = false,
+    pub help_open: bool = false,
+    pub confirm_quit: bool = false,
     pub feature: u64 = FEATURE_CLIPBOARD,
     pub settings_back_feature: u64 = FEATURE_CLIPBOARD,
     pub tick_count: u64 = 0u64,

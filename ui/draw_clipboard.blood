@@ -17,10 +17,14 @@ priv fn shortcut_label(shortcut: str) -> str {
 pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
-    let compact = v.width() < 680.0
+    let compact = v.width() < COMPACT_WIDTH
     let short = v.height() < 610.0 || s.clip_error.len > 0u64
     let list_width = if compact { 224.0 } else { 306.0 }
     let total_n = s.clip_entries.len()
+    let unpinned = 0u64
+    for entry in s.store.entries {
+        if !entry.pinned { unpinned += 1u64 }
+    }
     let saved = s.settings.settings
     let clip_hk = shortcut_label(saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? "")
     let json_hk = shortcut_label(saved.hotkey_for(cliptools.PLUGIN_JSON) ?? "")
@@ -44,6 +48,8 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
             if s.clip_query.len == 0u64 {
                 v.on_key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
+            } else {
+                v.on_key(ui.KeyIn.Delete, ui.Mods {}, .ClearQuery)
             }
             if s.clip_query.len > 0u64 {
                 action_button(mut v, "clear_query", "清除搜索", .Ghost, false, .ClearQuery, s.dark_mode)
@@ -54,13 +60,13 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             let favorites = if s.clip_favorites > 0i64 && !compact { "收藏 ${s.clip_favorites}" } else { "收藏" }
             mac_segments(mut v, "clip_cats", ["全部", "文本", "图像", "文件", favorites], category_index(s.clip_category), list_width + 64.0, s.dark_mode, |i| .ClipCategoryPicked { index: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            if s.confirm_clear {
-                action_button(mut v, "clear_yes", "清空全部未收藏记录", .Danger, false, .ConfirmClear, s.dark_mode)
-                action_button(mut v, "clear_no", "取消", .Secondary, false, .CancelClear, s.dark_mode)
-            } else if s.store.entries.len() > 0u64 {
+            if !s.confirm_clear && unpinned > 0u64 {
                 action_button(mut v, "clear_btn", "清空未收藏", .Ghost, false, .AskClear, s.dark_mode)
             }
         })
+        if s.confirm_clear {
+            danger_confirm(mut v, "clear_confirm", "将删除 ${unpinned} 条未收藏记录，无法撤销", "清空 ${unpinned} 条", s.dark_mode, .ConfirmClear, .CancelClear)
+        }
         if s.history_load_error.len > 0u64 {
             v.col("unavailable", ui.Box { w: .Fill, h: .Fill, gap: 12.0, justify: .Center, align: .Center }, { mut v =>
                 section_label(mut v, "title", "历史未载入，已暂停写入", t)
@@ -237,7 +243,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                     }
                                 }
                             }
-                            open_files_lines(mut v, d, t)
+                            open_files_lines(mut v, d, t, narrow)
                         })
                     } else if d.kind is .Image {
                         let path_opt = d.blob_path.clone()
@@ -263,10 +269,10 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                     }
                                 }
                             }
-                            draw_text_lines(mut v, "img_info", "${dims}图像文件：${path}", t.text, 12.5, ui.FACE_MONO, 20u64)
+                            draw_text_lines(mut v, "img_info", "${dims}图像文件：${path}", t.text, 12.5, ui.FACE_MONO, 20u64, if narrow { 30u64 } else { 48u64 })
                         })
                     } else {
-                        draw_text_lines(mut v, "detail_text", d.text ?? "(空)", t.text, 12.5, ui.FACE_REGULAR, 400u64)
+                        draw_text_lines(mut v, "detail_text", d.text ?? "(空)", t.text, 12.5, ui.FACE_REGULAR, 400u64, if narrow { 30u64 } else { 48u64 })
                     }
                 })
                 v.row("detail_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
@@ -317,13 +323,12 @@ priv fn image_preview(entry: cliptools.ClipboardEntry) -> str {
     "PNG 图片"
 }
 
-priv fn open_files_lines(mut v: ui.View<Msg>, entry: cliptools.ClipboardEntry, t: ui.Theme) {
-    let st = text_style(mut v, t.text, 12.5, ui.FACE_MONO)
+priv fn open_files_lines(mut v: ui.View<Msg>, entry: cliptools.ClipboardEntry, t: ui.Theme, narrow: bool) {
     v.col("files_list", ui.Box { gap: 2.0, w: .Fill }, { mut v =>
         for i in 0..entry.files.len() {
             let path = entry.files[i].clone()
             v.col_ix(i, ui.Box { w: .Fill }, { mut v =>
-                v.text("line", path, st)
+                draw_text_lines(mut v, "line", path, t.text, 12.5, ui.FACE_MONO, 20u64, if narrow { 30u64 } else { 48u64 })
             })
         }
     })

@@ -17,6 +17,7 @@ pub extern service Win {
     fn editor_error(index: u32, data: [u8]) = "ct_editor_error"
     fn editor_find(index: u32, data: [u8]) -> u32 = "ct_editor_find"
     fn editor_theme(dark: u32) = "ct_editor_theme"
+    fn app_icon_rgba(size: u32, mut out: [u8]) -> u64 = "ct_app_icon_rgba"
     fn clip_begin_capture() -> u32 = "ct_clip_begin_capture"
     fn clip_end_capture() = "ct_clip_end_capture"
     fn clip_sequence() -> u32 = "ct_clip_sequence"
@@ -230,6 +231,16 @@ pub fn system_dark() -> bool needs { Win } {
 
 pub fn editor_theme(dark: bool) needs { Win } {
     Win.editor_theme(if dark { 1u32 } else { 0u32 })
+}
+
+pub fn app_icon_rgba(size: u32) -> Vec<u8> needs { Win } {
+    let need = size.to_u64() * size.to_u64() * 4u64
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.app_icon_rgba(size, mut dst)
+    let empty: Vec<u8> = []
+    if got != need { return empty }
+    raw.into_vec()
 }
 
 pub fn set_window_icon(handle: u64) needs { Win } {

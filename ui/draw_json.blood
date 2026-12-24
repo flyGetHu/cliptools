@@ -8,7 +8,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
     let failed = filtering && s.json_original is .None
     let source = s.json_original ?? s.json_text.clone()
     let empty = source.len == 0u64
-    let compact = v.width() < 680.0
+    let compact = v.width() < COMPACT_WIDTH
     let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: root_st }, { mut v =>
         if s.json_visit is .Some(_) { draw_visit(mut v, s, t) }

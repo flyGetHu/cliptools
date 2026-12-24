@@ -104,14 +104,31 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         let faded = feedback.expire(mut state)
         let uploaded_thumb = sync_one_thumbnail(mut runner, mut state, handle)
         let viewer_changed = sync_image_viewer(mut runner, mut state, handle, previous_viewer)
+        let brand_ready = sync_brand_icon(mut runner, mut state, handle)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
-        if faded || edited || synced || changed || uploaded_thumb || viewer_changed {
+        if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
         }
     }
     dismiss_undo(mut state)
     0u8
+}
+
+priv fn sync_brand_icon(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Win } {
+    if handle == 0u64 || s.brand_loaded { return false }
+    s.brand_loaded = true
+    let bytes = cliptools.app_icon_rgba(44u32)
+    if bytes.len() == 0u64 { return false }
+    let uploaded = ui.ImageId.none()
+    let ok = runner.with_window(ui.app.MAIN, |mut win| {
+        uploaded = win.upload_image(bytes, 44u64, 44u64)
+    })
+    if ok && !uploaded.is_none() {
+        s.brand_image = .Some(uploaded)
+        return true
+    }
+    false
 }
 
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.

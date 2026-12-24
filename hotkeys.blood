@@ -84,7 +84,7 @@ pub fn parse_shortcut(shortcut: str) -> Shortcut fails { ShortcutError } {
 priv fn parse_key(token: str, original: str) -> ShortcutKey fails { ShortcutError } {
     if token.len == 1u64 {
         let c = token.byte(0)
-        if (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 122u8) {
+        if (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 122u8) || c == 44u8 {
             return .Char { ch: c }
         }
     }
@@ -128,6 +128,20 @@ pub fn validate(shortcut: str) -> Shortcut fails { ShortcutError } {
 /// Fails when `shortcut` is invalid or already assigned to another plugin.
 pub fn check_conflict(settings: Settings, plugin_id: str, shortcut: str) fails { ShortcutError } {
     let parsed = validate(shortcut)?
+    // Panel-internal accelerators and UI navigation keys stay reserved so global
+    // hotkeys cannot swallow them or show contradictory hints.
+    let reserved = [
+        "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+,", "ctrl+f", "ctrl+c", "ctrl+p",
+        "ctrl+enter", "ctrl+shift+c", "ctrl+shift+d", "ctrl+shift+h", "ctrl+shift+f",
+        "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
+        "esc", "delete", "enter"
+    ]
+    for raw in reserved {
+        let key = try { Option.Some(parse_shortcut(raw)?) } catch { ShortcutError { .. } => .None }
+        if key is .Some(reserved_key) && reserved_key == parsed {
+            fail_shortcut("该组合已由面板内功能保留，请换一个组合")?
+        }
+    }
     let ids = [PLUGIN_CLIPBOARD, PLUGIN_JSON, PLUGIN_HTTP]
     for id in ids {
         if id == plugin_id { continue }

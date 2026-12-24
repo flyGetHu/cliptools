@@ -9,6 +9,14 @@ priv fn clear_query(mut s: State) {
 }
 
 priv fn handle_escape(mut s: State) {
+    if s.help_open {
+        s.help_open = false
+        return
+    }
+    if s.confirm_quit {
+        s.confirm_quit = false
+        return
+    }
     if s.image_view is .Some(_) {
         s.image_view = .None
         s.focus_field_ticks = 3u64
@@ -79,6 +87,8 @@ priv fn handle_hotkey(mut s: State, id: u32) {
 // Only a hidden-to-visible transition needs a new monitor and a return target.
 priv fn show_feature(mut s: State, target: u64) {
     s.image_view = .None
+    s.help_open = false
+    s.confirm_quit = false
     s.http_clear_confirm = false
     s.feature = target
     s.focus_field_ticks = 3u64
@@ -100,6 +110,35 @@ priv fn handle_entry_click(mut s: State, id: i64) {
     if gesture is .SingleClick || double_click {
         s.pending_paste_entry = id
     }
+}
+
+pub fn esc_action_label(s: State) -> str {
+    if s.help_open { return "关闭快捷键速查" }
+    if s.confirm_quit { return "取消退出确认" }
+    if s.image_view is .Some(_) { return "关闭大图" }
+    if s.feature == FEATURE_CLIPBOARD {
+        if s.confirm_clear { return "取消清空" }
+        if s.clip_query.len > 0u64 { return "清空搜索" }
+        return "收起面板"
+    }
+    if s.feature == FEATURE_JSON {
+        if s.finding { return "关闭查找" }
+        if s.json_types is .Some(_) { return "关闭类型结果" }
+        if s.json_expr.len > 0u64 || s.json_original is .Some(_) { return "恢复原文" }
+        if s.json_visit is .Some(_) { return "返回剪贴板" }
+        return "收起面板"
+    }
+    if s.feature == FEATURE_SETTINGS {
+        if s.retention_choice is .Some(_) { return "取消清理确认" }
+        return "返回功能页"
+    }
+    if s.feature == FEATURE_HTTP && s.http_method_open { return "关闭方法菜单" }
+    if s.feature == FEATURE_HTTP && s.http_clear_confirm { return "取消清空" }
+    if body_visible(s) && s.body_finding { return "关闭查找" }
+    if s.feature == FEATURE_HTTP && s.http_request_expanded { return "收起请求" }
+    if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE { return "返回响应" }
+    if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) && !s.http_sending { return "返回剪贴板" }
+    "收起面板"
 }
 
 // A refused activation is not a blur. Wait for actual panel or editor focus.
