@@ -159,12 +159,13 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active:
     let t = panel_theme(dark)
     let wide = v.width() >= 660.0
     let st = v.style(ui.Style {
-        bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, 0.16) } else { t.bg })
-        hover_bg: .Some(ui.Color.over_srgb(t.bg, t.accent, 0.12))
-        pressed_bg: .Some(ui.Color.over_srgb(t.bg, t.accent, 0.22))
+        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if dark { 0.18 } else { 0.12 }) } else { ui.Color.clear() })
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, if dark { 0.10 } else { 0.06 }))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, if dark { 0.20 } else { 0.14 }))
         color: .Some(if active { t.accent } else { t.muted })
         hover_color: .Some(t.text)
-        radius: 7.0
+        radius: 8.0
+        squircle: true
         pad: ui.Insets.xy(12.0, 5.0)
         font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
         focus_for: v.scope_id().child(key)
@@ -184,7 +185,7 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active:
 
 pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+    let root_st = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 22.0 } })
     v.scroll("settings_view", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: root_st }, { mut v =>
         let prefs = panel_style(mut v, t, 12.0)
         v.col("preferences", ui.Box { w: .Fill, gap: 12.0, style: prefs }, { mut v =>
@@ -192,14 +193,14 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 section_label(mut v, "gesture_label", "剪贴板粘贴方式", t)
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                 let choice = if s.settings.settings.paste_gesture is .SingleClick { 0u64 } else { 1u64 }
-                ui.kit.segments(mut v, "gesture", ["单击粘贴", "双击粘贴"], choice, 220.0, kit_theme(s.dark_mode), |i| .GesturePicked { index: i })
+                mac_segments(mut v, "gesture", ["单击粘贴", "双击粘贴"], choice, 220.0, s.dark_mode, |i| .GesturePicked { index: i })
             })
             let days = s.retention_choice ?? s.settings.settings.retention_days
             v.row("retention", ui.Box { w: .Fill, align: .Center }, { mut v =>
                 section_label(mut v, "label", "未收藏记录保留期限", t)
                 v.spacer("space", .Fill, .Fixed { pt: 1.0 })
                 let choice = if days == 7i64 { 1u64 } else if days == 30i64 { 2u64 } else if days == 90i64 { 3u64 } else { 0u64 }
-                ui.kit.segments(mut v, "days", ["不限", "7 天", "30 天", "90 天"], choice, 264.0, kit_theme(s.dark_mode), |i| .RetentionPicked { index: i })
+                mac_segments(mut v, "days", ["不限", "7 天", "30 天", "90 天"], choice, 264.0, s.dark_mode, |i| .RetentionPicked { index: i })
             })
             if s.retention_choice is .Some(_) {
                 v.row("confirm_days", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>

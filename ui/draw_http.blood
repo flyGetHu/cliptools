@@ -90,7 +90,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 let body = if s.http_body_type == BODY_NONE { "请求体" } else { "请求体 · 已设" }
                 let auth = if s.http_auth_kind == AUTH_NONE { "认证" } else { "认证 · 已设" }
                 let headers = if s.http_headers.len() > 0u64 { "请求头 ${s.http_headers.len()}" } else { "请求头" }
-                ui.kit.segments(mut v, "tabs", [headers, body, auth, "选项"], s.http_tab, if compact { 400.0 } else { 456.0 }, kit_theme(s.dark_mode), |i| .HttpTab { index: i })
+                mac_segments(mut v, "tabs", [headers, body, auth, "选项"], s.http_tab, if compact { 400.0 } else { 456.0 }, s.dark_mode, |i| .HttpTab { index: i })
                 if s.http_tab == TAB_AUTH {
                     v.col("auth", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: area_st }, { mut v =>
                         draw_auth(mut v, s, t)
@@ -227,7 +227,7 @@ priv fn draw_headers(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 
 priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("body_line", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-        ui.kit.segments(mut v, "http_body_type", ["无", "原始文本", "表单"], s.http_body_type, 260.0, kit_theme(s.dark_mode), |i| .HttpBodyTypePicked { index: i })
+        mac_segments(mut v, "http_body_type", ["无", "原始文本", "表单"], s.http_body_type, 260.0, s.dark_mode, |i| .HttpBodyTypePicked { index: i })
         if s.http_body_type == BODY_RAW {
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             action_button(mut v, "search", "查找", .Ghost, false, .BodyFind, s.dark_mode)
@@ -276,7 +276,7 @@ priv fn draw_auth(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("auth_line", ui.Box { w: .Fill, gap: 18.0, align: .Center }, { mut v =>
         section_label(mut v, "http_auth_label", "认证", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        ui.kit.segments(mut v, "http_auth_kind", ["无", "Basic", "Bearer"], s.http_auth_kind, 260.0, kit_theme(s.dark_mode), |i| .HttpAuthPicked { index: i })
+        mac_segments(mut v, "http_auth_kind", ["无", "Basic", "Bearer"], s.http_auth_kind, 260.0, s.dark_mode, |i| .HttpAuthPicked { index: i })
     })
     if s.http_auth_kind != AUTH_NONE {
         small_label(mut v, "auth_note", "认证信息会以明文保存在本机草稿和历史中。", t)

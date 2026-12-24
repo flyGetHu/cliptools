@@ -52,7 +52,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
         })
         v.row("filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let favorites = if s.clip_favorites > 0i64 && !compact { "收藏 ${s.clip_favorites}" } else { "收藏" }
-            ui.kit.segments(mut v, "clip_cats", ["全部", "文本", "图像", "文件", favorites], category_index(s.clip_category), list_width + 64.0, kit_theme(s.dark_mode), |i| .ClipCategoryPicked { index: i })
+            mac_segments(mut v, "clip_cats", ["全部", "文本", "图像", "文件", favorites], category_index(s.clip_category), list_width + 64.0, s.dark_mode, |i| .ClipCategoryPicked { index: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if s.confirm_clear {
                 action_button(mut v, "clear_yes", "清空全部未收藏记录", .Danger, false, .ConfirmClear, s.dark_mode)
@@ -135,9 +135,9 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                     let row_st = v.style(ui.Style {
                         bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, if s.dark_mode { 0.18 } else { 0.12 }) } else { t.bg })
                         hover_bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, if s.dark_mode { 0.24 } else { 0.18 }) } else { t.surface })
-                        radius: 7.0
+                        radius: 8.0
                         squircle: true
-                        pad: ui.Insets.xy(7.0, 2.0)
+                        pad: ui.Insets.xy(8.0, 3.0)
                     })
                     let title = if s.clip_query.len > 0u64 {
                         match search_window(entry.text ?? "", s.clip_query, 30u64, 10u64) {
