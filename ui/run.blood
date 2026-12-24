@@ -13,7 +13,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
             // The first reveal waits for native placement on the cursor monitor.
             visible: s.visible && !s.focus_pending
         }
-        theme: .Dark
+        theme: if s.dark_mode { .Dark } else { .Light }
         capacity: 512u64
     }
     sh.window_with(ui.app.MAIN, "cliptools", spec)
@@ -56,6 +56,8 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     load_drafts(mut state)
     refresh_http_list(mut state)
     state.clipboard_seq = cliptools.clip_sequence()
+    state.dark_mode = cliptools.system_dark()
+    cliptools.editor_theme(state.dark_mode)
     state.launch_at_startup = cliptools.autostart_enabled()
     if state.launch_at_startup && (std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").len == 0u64 {
         // Refresh the registered command path after updates/moves.
@@ -115,6 +117,15 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.
 pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
     let changed = false
+
+    if s.tick_count % 6u64 == 0u64 {
+        let dark = cliptools.system_dark()
+        if dark != s.dark_mode {
+            s.dark_mode = dark
+            cliptools.editor_theme(dark)
+            changed = true
+        }
+    }
 
     // Pending clipboard text write (JSON/HTTP copy).
     if s.pending_copy_text is .Some(text) {

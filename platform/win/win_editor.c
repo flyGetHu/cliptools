@@ -57,6 +57,39 @@ static void select_range(HWND h, LONG start, LONG end) {
 }
 #include "editor_style.h"
 
+void ct_editor_theme(uint32_t dark) {
+    if (dark) {
+        editor_bg = RGB(29,32,41);
+        editor_fg = RGB(226,230,242);
+        editor_gutter_ink = RGB(143,151,177);
+        editor_fold_ink = RGB(160,180,255);
+        editor_key_ink = RGB(154,181,255);
+        editor_str_ink = RGB(137,218,182);
+        editor_num_ink = RGB(255,196,132);
+        editor_word_ink = RGB(211,165,255);
+    } else {
+        editor_bg = RGB(255,255,255);
+        editor_fg = RGB(29,29,31);
+        editor_gutter_ink = RGB(142,142,147);
+        editor_fold_ink = RGB(0,122,255);
+        editor_key_ink = RGB(0,102,204);
+        editor_str_ink = RGB(24,128,72);
+        editor_num_ink = RGB(168,82,0);
+        editor_word_ink = RGB(120,60,160);
+    }
+    for (int i = 0; i < SLOT_COUNT; i++) {
+        Pane *p = &panes[i];
+        if (!p->edit) continue;
+        SendMessageW(p->edit, EM_SETBKGNDCOLOR, 0, editor_bg);
+        if (p == &panes[SOURCE] || p == &panes[BODY]) {
+            WCHAR *s = read_text(p);
+            if (s) { highlight(p, s); free(s); }
+        }
+        InvalidateRect(p->frame, NULL, TRUE);
+        if (p->gutter) InvalidateRect(p->gutter, NULL, TRUE);
+    }
+}
+
 static void indent(HWND h) {
     LONG pos = caret(h);
     LONG start = (LONG)SendMessageW(h,EM_LINEINDEX,SendMessageW(h,EM_EXLINEFROMCHAR,0,pos),0);

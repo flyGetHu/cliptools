@@ -16,6 +16,7 @@ pub extern service Win {
     fn editor_set(index: u32, reset: u32, data: [u8]) = "ct_editor_set"
     fn editor_error(index: u32, data: [u8]) = "ct_editor_error"
     fn editor_find(index: u32, data: [u8]) -> u32 = "ct_editor_find"
+    fn editor_theme(dark: u32) = "ct_editor_theme"
     fn clip_begin_capture() -> u32 = "ct_clip_begin_capture"
     fn clip_end_capture() = "ct_clip_end_capture"
     fn clip_sequence() -> u32 = "ct_clip_sequence"
@@ -36,6 +37,7 @@ pub extern service Win {
     fn has_arg(arg: [u8]) -> u32 = "ct_has_arg"
     fn autostart_enabled() -> u32 = "ct_autostart_enabled"
     fn autostart_set(enabled: u32) -> u32 = "ct_autostart_set"
+    fn system_dark() -> u32 = "ct_system_dark"
     fn tick_ms() -> u32 = "ct_tick_ms"
     fn epoch_ms() -> u64 = "ct_epoch_ms"
     fn format_local_time(epoch_ms: u64, mut out: [u8]) -> u64 = "ct_format_local_time"
@@ -220,6 +222,14 @@ pub fn autostart_enabled() -> bool needs { Win } {
 
 pub fn autostart_set(enabled: bool) -> bool needs { Win } {
     Win.autostart_set(if enabled { 1u32 } else { 0u32 }) != 0u32
+}
+
+pub fn system_dark() -> bool needs { Win } {
+    Win.system_dark() != 0u32
+}
+
+pub fn editor_theme(dark: bool) needs { Win } {
+    Win.editor_theme(if dark { 1u32 } else { 0u32 })
 }
 
 pub fn set_window_icon(handle: u64) needs { Win } {

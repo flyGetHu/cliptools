@@ -149,6 +149,7 @@ pub struct ImageViewer {
 
 pub struct State {
     pub visible: bool = true,
+    pub dark_mode: bool = true,
     pub feature: u64 = FEATURE_CLIPBOARD,
     pub settings_back_feature: u64 = FEATURE_CLIPBOARD,
     pub tick_count: u64 = 0u64,

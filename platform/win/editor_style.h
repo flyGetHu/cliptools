@@ -1,6 +1,14 @@
 // RichEdit positions index UTF-16 code units with a single CR per line.
-#define EDITOR_BG RGB(29,32,41)
-#define EDITOR_FG RGB(226,230,242)
+static COLORREF editor_bg = RGB(29,32,41);
+static COLORREF editor_fg = RGB(226,230,242);
+static COLORREF editor_gutter_ink = RGB(143,151,177);
+static COLORREF editor_fold_ink = RGB(160,180,255);
+static COLORREF editor_key_ink = RGB(154,181,255);
+static COLORREF editor_str_ink = RGB(137,218,182);
+static COLORREF editor_num_ink = RGB(255,196,132);
+static COLORREF editor_word_ink = RGB(211,165,255);
+#define EDITOR_BG editor_bg
+#define EDITOR_FG editor_fg
 static void format_range(Pane *p,LONG first,LONG last,COLORREF color,BOOL hidden) {
     CHARFORMAT2W fmt={.cbSize=sizeof fmt,.dwMask=CFM_HIDDEN|CFM_COLOR,
         .dwEffects=hidden?CFE_HIDDEN:0,.crTextColor=color};
@@ -47,13 +55,13 @@ static void style_document(Pane *p,const WCHAR *s,LONG from,LONG to) {
                 if (s[i]) ++i;
                 LONG k=i;
                 while (iswspace(s[k])) ++k;
-                color=s[k]==':'?RGB(154,181,255):RGB(137,218,182);
+                color=s[k]==':'?editor_key_ink:editor_str_ink;
             } else if (iswdigit(s[i]) || s[i]=='-') {
                 while (s[i] && wcschr(L"0123456789.eE+-",s[i])) ++i;
-                color=RGB(255,196,132);
+                color=editor_num_ink;
             } else if (iswalpha(s[i])) {
                 while (iswalpha(s[i])) ++i;
-                color=RGB(211,165,255);
+                color=editor_word_ink;
             } else { ++i; continue; }
             format_range(p,start,i,color,FALSE);
             ++tokens;
@@ -139,10 +147,10 @@ static LRESULT CALLBACK gutter_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             WCHAR label[32];
             swprintf(label,32,L"%ld",line+1);
             RECT box={0,pt.y,r.right-step,pt.y+step};
-            SetTextColor(dc,RGB(143,151,177));
+            SetTextColor(dc,editor_gutter_ink);
             DrawTextW(dc,label,-1,&box,DT_RIGHT|DT_SINGLELINE);
             if (open>=0) {
-                SetTextColor(dc,RGB(160,180,255));
+                SetTextColor(dc,editor_fold_ink);
                 TextOutW(dc,r.right-step+3,pt.y,open+1==p->fold_start?L"+":L"−",1);
             }
         } else if (open>=0 && GET_Y_LPARAM(l)>=pt.y && GET_Y_LPARAM(l)<pt.y+step) {

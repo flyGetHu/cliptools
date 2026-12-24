@@ -2,7 +2,7 @@
 namespace cliptools.ui
 
 pub fn draw_json(s: State, mut v: ui.View<Msg>) {
-    let t = panel_theme()
+    let t = panel_theme(s.dark_mode)
     let filtering = json_filter_active(s)
     let types = s.json_types is .Some(_)
     let failed = filtering && s.json_original is .None
@@ -13,32 +13,32 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
     v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: root_st }, { mut v =>
         if s.json_visit is .Some(_) { draw_visit(mut v, s, t) }
         v.row("actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            action_button(mut v, "json_fmt", if compact { "格式化" } else { "格式化  Ctrl+Enter" }, .Primary, empty, .JsonFormat { compact: false })
-            action_button(mut v, "json_min", "压缩", .Secondary, empty, .JsonFormat { compact: true })
-            action_button(mut v, "json_escape", "转义", .Ghost, empty, .JsonEscape)
-            action_button(mut v, "json_unescape", "反转义", .Ghost, empty, .JsonUnescape)
-            action_button(mut v, "json_ts", "TypeScript 类型", .Ghost, empty, .JsonTypescript)
+            action_button(mut v, "json_fmt", if compact { "格式化" } else { "格式化  Ctrl+Enter" }, .Primary, empty, .JsonFormat { compact: false }, s.dark_mode)
+            action_button(mut v, "json_min", "压缩", .Secondary, empty, .JsonFormat { compact: true }, s.dark_mode)
+            action_button(mut v, "json_escape", "转义", .Ghost, empty, .JsonEscape, s.dark_mode)
+            action_button(mut v, "json_unescape", "反转义", .Ghost, empty, .JsonUnescape, s.dark_mode)
+            action_button(mut v, "json_ts", "TypeScript 类型", .Ghost, empty, .JsonTypescript, s.dark_mode)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard)
+            action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard, s.dark_mode)
         })
         let spec = field_spec(mut v, t, .Fill)
         v.row("json_filter_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             small_label(mut v, "label", "过滤", t)
             v.field("json_expr", "例如 .items[0].name", s.json_expr, spec, |move value| .JsonExprChanged { value })
-            action_button(mut v, "search", "查找", .Ghost, false, .JsonFind)
+            action_button(mut v, "search", "查找", .Ghost, false, .JsonFind, s.dark_mode)
             if s.json_expr.len > 0u64 {
                 if filtering && !failed && !types {
-                    action_button(mut v, "adopt", "采用结果", .Secondary, false, .JsonAdoptFilter)
+                    action_button(mut v, "adopt", "采用结果", .Secondary, false, .JsonAdoptFilter, s.dark_mode)
                 }
-                action_button(mut v, "reset", "清除过滤", .Ghost, false, .JsonResetFilter)
+                action_button(mut v, "reset", "清除过滤", .Ghost, false, .JsonResetFilter, s.dark_mode)
             }
         })
         if s.json_error.len > 0u64 {
-            let err_st = error_style(mut v, t)
+            let err_st = error_style(mut v, s.dark_mode)
             v.text("json_error", s.json_error, err_st)
         }
         if s.json_retry_at > 0u64 {
-            let err_st = error_style(mut v, t)
+            let err_st = error_style(mut v, s.dark_mode)
             v.text("json_persist_error", "JSON 草稿未保存，请检查目录权限或文件占用。将自动重试。", err_st)
         }
         if s.finding {
@@ -46,8 +46,8 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
                 v.field("query", "查找原文", s.find_text, spec, |move value| .JsonFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext)
                 v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
-                action_button(mut v, "next", "下一个", .Secondary, s.find_text.len == 0u64, .JsonFindNext)
-                action_button(mut v, "close", "关闭", .Ghost, false, .JsonFind)
+                action_button(mut v, "next", "下一个", .Secondary, s.find_text.len == 0u64, .JsonFindNext, s.dark_mode)
+                action_button(mut v, "close", "关闭", .Ghost, false, .JsonFind, s.dark_mode)
             })
         }
         v.spacer("editor", .Fill, .Fill)
@@ -64,16 +64,16 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
                 }
             }
             if s.json_message.len > 0u64 && s.json_error.len == 0u64 {
-                let ok = ok_style(mut v, t)
+                let ok = ok_style(mut v, s.dark_mode)
                 v.text("message", s.json_message, ok)
             }
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if types {
-                action_button(mut v, "back", "返回 JSON", .Ghost, false, .JsonCloseTypes)
+                action_button(mut v, "back", "返回 JSON", .Ghost, false, .JsonCloseTypes, s.dark_mode)
             }
             if !failed || types {
                 let copy = if types { "复制类型" } else { "复制结果" }
-                action_button(mut v, "copy", if compact { copy } else { "${copy}  Ctrl+Shift+C" }, .Secondary, empty, .JsonCopy)
+                action_button(mut v, "copy", if compact { copy } else { "${copy}  Ctrl+Shift+C" }, .Secondary, empty, .JsonCopy, s.dark_mode)
             }
         })
         if types || (filtering && !failed) {

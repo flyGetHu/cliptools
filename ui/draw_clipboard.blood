@@ -15,7 +15,7 @@ priv fn shortcut_label(shortcut: str) -> str {
 }
 
 pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
-    let t = panel_theme()
+    let t = panel_theme(s.dark_mode)
     let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     let compact = v.width() < 680.0
     let short = v.height() < 610.0 || s.clip_error.len > 0u64
@@ -46,19 +46,19 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 v.on_key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
             }
             if s.clip_query.len > 0u64 {
-                action_button(mut v, "clear_query", "清除搜索", .Ghost, false, .ClearQuery)
+                action_button(mut v, "clear_query", "清除搜索", .Ghost, false, .ClearQuery, s.dark_mode)
             }
-            action_button(mut v, "pause", if saved.paused { "已暂停 · 恢复记录" } else { "暂停记录" }, if saved.paused { .Secondary } else { .Ghost }, false, .ToggleCapture)
+            action_button(mut v, "pause", if saved.paused { "已暂停 · 恢复记录" } else { "暂停记录" }, if saved.paused { .Secondary } else { .Ghost }, false, .ToggleCapture, s.dark_mode)
         })
         v.row("filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let favorites = if s.clip_favorites > 0i64 && !compact { "收藏 ${s.clip_favorites}" } else { "收藏" }
-            ui.kit.segments(mut v, "clip_cats", ["全部", "文本", "图像", "文件", favorites], category_index(s.clip_category), list_width + 64.0, .Dark, |i| .ClipCategoryPicked { index: i })
+            ui.kit.segments(mut v, "clip_cats", ["全部", "文本", "图像", "文件", favorites], category_index(s.clip_category), list_width + 64.0, kit_theme(s.dark_mode), |i| .ClipCategoryPicked { index: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if s.confirm_clear {
-                action_button(mut v, "clear_yes", "清空全部未收藏记录", .Danger, false, .ConfirmClear)
-                action_button(mut v, "clear_no", "取消", .Secondary, false, .CancelClear)
+                action_button(mut v, "clear_yes", "清空全部未收藏记录", .Danger, false, .ConfirmClear, s.dark_mode)
+                action_button(mut v, "clear_no", "取消", .Secondary, false, .CancelClear, s.dark_mode)
             } else if s.store.entries.len() > 0u64 {
-                action_button(mut v, "clear_btn", "清空未收藏", .Ghost, false, .AskClear)
+                action_button(mut v, "clear_btn", "清空未收藏", .Ghost, false, .AskClear, s.dark_mode)
             }
         })
         if s.history_load_error.len > 0u64 {
@@ -66,7 +66,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 section_label(mut v, "title", "历史未载入，已暂停写入", t)
                 small_label(mut v, "reason", one_line(s.history_load_error, 42u64), t)
                 small_label(mut v, "help", "请检查 history.json 是否被占用或损坏，修复后重新载入。", t)
-                action_button(mut v, "retry", "重新载入", .Primary, false, .ReloadHistory)
+                action_button(mut v, "retry", "重新载入", .Primary, false, .ReloadHistory, s.dark_mode)
             })
         } else if total_n == 0u64 {
             if s.clip_query.len > 0u64 {
@@ -86,15 +86,15 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             draw_clip_entries(s, mut v, t, list_width, short)
         }
         if s.clip_error.len > 0u64 {
-            let err_st = error_style(mut v, t)
+            let err_st = error_style(mut v, s.dark_mode)
             v.text("clip_error", s.clip_error, err_st)
         }
         v.row("clip_status_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
             if s.removed is .Some(_) {
                 small_label(mut v, "deleted", "已删除一条记录", t)
-                action_button(mut v, "undo", "撤销删除", .Secondary, false, .UndoDelete)
+                action_button(mut v, "undo", "撤销删除", .Secondary, false, .UndoDelete, s.dark_mode)
             } else if s.clip_status.len > 0u64 {
-                let msg_st = ok_style(mut v, t)
+                let msg_st = ok_style(mut v, s.dark_mode)
                 v.text("clip_status", s.clip_status, msg_st)
             } else if total_n > 0u64 {
                 small_label(mut v, "clip_counts", "${s.clip_total} 条", t)
@@ -133,9 +133,10 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                     let entry = s.clip_entries[win_start + i].clone()
                     let active = entry.id == s.clip_selected
                     let row_st = v.style(ui.Style {
-                        bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, 0.2) } else { t.bg })
-                        hover_bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, 0.26) } else { t.surface })
-                        radius: 6.0
+                        bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, if s.dark_mode { 0.18 } else { 0.12 }) } else { t.bg })
+                        hover_bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, if s.dark_mode { 0.24 } else { 0.18 }) } else { t.surface })
+                        radius: 7.0
+                        squircle: true
                         pad: ui.Insets.xy(7.0, 2.0)
                     })
                     let title = if s.clip_query.len > 0u64 {
@@ -192,8 +193,8 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                 v.row("clip_pager", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
                     small_label(mut v, "clip_range", "${win_start + 1u64}-${win_end} / ${total_n}", t)
                     v.spacer("clip_pager_gap", .Fill, .Fixed { pt: 1.0 })
-                    action_button(mut v, "clip_prev", "上页", .Ghost, win_start == 0u64, .ClipPage { delta: -1i64 })
-                    action_button(mut v, "clip_next", "下页", .Ghost, win_end >= total_n, .ClipPage { delta: 1i64 })
+                    action_button(mut v, "clip_prev", "上页", .Ghost, win_start == 0u64, .ClipPage { delta: -1i64 }, s.dark_mode)
+                    action_button(mut v, "clip_next", "下页", .Ghost, win_end >= total_n, .ClipPage { delta: 1i64 }, s.dark_mode)
                 })
             }
         })
@@ -208,11 +209,11 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                     v.text("detail_head", head, head_st)
                     v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                     if s.clip_tool is .Json { .. } {
-                        action_button(mut v, "open_json", "用 JSON 打开", .Secondary, false, .OpenClipTool)
+                        action_button(mut v, "open_json", "用 JSON 打开", .Secondary, false, .OpenClipTool, s.dark_mode)
                     } else if s.clip_tool is .Curl { .. } {
-                        action_button(mut v, "open_http", "导入 HTTP", .Secondary, false, .OpenClipTool)
+                        action_button(mut v, "open_http", "导入 HTTP", .Secondary, false, .OpenClipTool, s.dark_mode)
                     }
-                    icon_action(mut v, "pin_btn", .Star, if d.pinned { "取消收藏" } else { "收藏" }, if d.pinned { t.accent } else { t.muted }, .TogglePin { id: d.id })
+                    icon_action(mut v, "pin_btn", .Star, if d.pinned { "取消收藏" } else { "收藏" }, if d.pinned { t.accent } else { t.muted }, .TogglePin { id: d.id }, s.dark_mode)
                 })
                 let match_text: Option<str> = .None
                 if s.clip_query.len > 0u64 && (d.kind is .Text || d.kind is .RichText) {
@@ -270,10 +271,10 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                 })
                 v.row("detail_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
                     let id = d.id
-                    icon_action(mut v, "del_btn", .Trash, "删除", t.muted, .DeleteEntry { id })
+                    icon_action(mut v, "del_btn", .Trash, "删除", t.muted, .DeleteEntry { id }, s.dark_mode)
                     v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-                    icon_action(mut v, "copy_btn", .Copy, "复制", t.text, .CopyEntry { id })
-                    action_button(mut v, "paste_btn", if narrow { "粘贴" } else { "粘贴  Enter" }, .Primary, false, .PasteEntry { id })
+                    icon_action(mut v, "copy_btn", .Copy, "复制", t.text, .CopyEntry { id }, s.dark_mode)
+                    action_button(mut v, "paste_btn", if narrow { "粘贴" } else { "粘贴  Enter" }, .Primary, false, .PasteEntry { id }, s.dark_mode)
                 })
             }
         })

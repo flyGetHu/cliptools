@@ -55,12 +55,13 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
     })
 }
 
-pub fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Icon, title: str, color: ui.Color, msg: Msg) {
-    let t = panel_theme()
+pub fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Icon, title: str, color: ui.Color, msg: Msg, dark: bool) {
+    let t = panel_theme(dark)
     let st = v.style(ui.Style {
         hover_bg: .Some(t.border)
         pressed_bg: .Some(t.bg)
-        radius: 6.0
+        radius: 7.0
+        squircle: true
         pad: ui.Insets.xy(7.0, 5.0)
         focus_for: v.scope_id().child(key)
     })

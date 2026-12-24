@@ -53,7 +53,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-    let t = panel_theme()
+    let t = panel_theme(s.dark_mode)
     let root_style = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
     if s.image_view is .Some(_) {
         v.stack("viewer_root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
@@ -70,18 +70,18 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_app(s: State, mut v: ui.View<Msg>) {
-    let t = panel_theme()
-    let bar_style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
+    let t = panel_theme(s.dark_mode)
+    let bar_style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(12.0, 10.0) })
     v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
-        nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD })
-        nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
-        nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
+        nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD }, s.dark_mode)
+        nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON }, s.dark_mode)
+        nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP }, s.dark_mode)
         v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
         if s.visible && !s.focus_pending && !s.had_foreground {
             small_label(mut v, "activate_hint", "点击面板后输入", t)
         }
-        nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
-        action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
+        nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings, s.dark_mode)
+        action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel, s.dark_mode)
     })
     let rule = v.style(ui.Style { bg: .Some(t.border) })
     v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
@@ -98,7 +98,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
 
 /// Full-size image viewer overlay opened by clicking a thumbnail or detail preview.
 pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
-    let t = panel_theme()
+    let t = panel_theme(s.dark_mode)
     let view = s.image_view ?? return
     let avail_w = if v.width() > 80.0 { (v.width() - 56.0).to_u32() } else { 704u32 }
     let avail_h = if v.height() > 160.0 { (v.height() - 120.0).to_u32() } else { 520u32 }
@@ -126,8 +126,8 @@ pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
                 } else { "原图" }
                 v.text("viewer_title", "${one_line(view.path, 52)}  ·  ${dims}", title_st)
                 v.spacer("viewer_gap", .Fill, .Fixed { pt: 1.0 })
-                action_button(mut v, "viewer_fit", if view.fit { "1:1 原图" } else { "适应窗口" }, .Secondary, false, .ToggleImageFit)
-                action_button(mut v, "viewer_close", "关闭", .Ghost, false, .CloseImageViewer)
+                action_button(mut v, "viewer_fit", if view.fit { "1:1 原图" } else { "适应窗口" }, .Secondary, false, .ToggleImageFit, s.dark_mode)
+                action_button(mut v, "viewer_close", "关闭", .Ghost, false, .CloseImageViewer, s.dark_mode)
             })
             v.scroll("viewer_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
                 if view.image is .Some(image_id) {
@@ -144,7 +144,7 @@ pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
                         v.image("viewer_image", ui.Size { w, h }, image_id)
                     })
                 } else if view.error.len > 0u64 {
-                    let err_st = error_style(mut v, t)
+                    let err_st = error_style(mut v, s.dark_mode)
                     v.text("viewer_error", view.error, err_st)
                 } else {
                     small_label(mut v, "viewer_loading", "正在载入原图…", t)
@@ -155,8 +155,8 @@ pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
     })
 }
 
-priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active: bool, msg: Msg) {
-    let t = panel_theme()
+priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active: bool, msg: Msg, dark: bool) {
+    let t = panel_theme(dark)
     let wide = v.width() >= 660.0
     let st = v.style(ui.Style {
         bg: .Some(if active { ui.Color.over_srgb(t.bg, t.accent, 0.16) } else { t.bg })
@@ -176,14 +176,14 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active:
         let title = text_style(mut v, ink, 13.0, ui.FACE_MEDIUM)
         v.text("name", name, title)
         if wide {
-            let hint = text_style(mut v, ui.Color.from_rgb(0x969EB5u32, 1.0), 11.0, ui.FACE_REGULAR)
+            let hint = text_style(mut v, t.muted, 11.0, ui.FACE_REGULAR)
             v.text("shortcut", shortcut, hint)
         }
     })
 }
 
 pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
-    let t = panel_theme()
+    let t = panel_theme(s.dark_mode)
     let root_st = v.style(ui.Style { pad: ui.Insets.all(16.0) })
     v.scroll("settings_view", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: root_st }, { mut v =>
         let prefs = panel_style(mut v, t, 12.0)
@@ -192,26 +192,26 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 section_label(mut v, "gesture_label", "剪贴板粘贴方式", t)
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                 let choice = if s.settings.settings.paste_gesture is .SingleClick { 0u64 } else { 1u64 }
-                ui.kit.segments(mut v, "gesture", ["单击粘贴", "双击粘贴"], choice, 220.0, .Dark, |i| .GesturePicked { index: i })
+                ui.kit.segments(mut v, "gesture", ["单击粘贴", "双击粘贴"], choice, 220.0, kit_theme(s.dark_mode), |i| .GesturePicked { index: i })
             })
             let days = s.retention_choice ?? s.settings.settings.retention_days
             v.row("retention", ui.Box { w: .Fill, align: .Center }, { mut v =>
                 section_label(mut v, "label", "未收藏记录保留期限", t)
                 v.spacer("space", .Fill, .Fixed { pt: 1.0 })
                 let choice = if days == 7i64 { 1u64 } else if days == 30i64 { 2u64 } else if days == 90i64 { 3u64 } else { 0u64 }
-                ui.kit.segments(mut v, "days", ["不限", "7 天", "30 天", "90 天"], choice, 264.0, .Dark, |i| .RetentionPicked { index: i })
+                ui.kit.segments(mut v, "days", ["不限", "7 天", "30 天", "90 天"], choice, 264.0, kit_theme(s.dark_mode), |i| .RetentionPicked { index: i })
             })
             if s.retention_choice is .Some(_) {
                 v.row("confirm_days", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
                     small_label(mut v, "notice", "立即清理 ${days} 天前的未收藏记录，无法撤销", t)
                     v.spacer("space", .Fill, .Fixed { pt: 1.0 })
-                    action_button(mut v, "ok", "确认清理", .Danger, false, .ApplyRetention)
-                    action_button(mut v, "cancel", "取消", .Ghost, false, .CancelRetention)
+                    action_button(mut v, "ok", "确认清理", .Danger, false, .ApplyRetention, s.dark_mode)
+                    action_button(mut v, "cancel", "取消", .Ghost, false, .CancelRetention, s.dark_mode)
                 })
             } else {
                 small_label(mut v, "limit", "最多保留 500 条未收藏记录。收藏和日期未知的旧记录不按天清理。", t)
             }
-            ui.kit.switch(mut v, "settings_autostart", "登录 Windows 后自动启动并收起到托盘", s.launch_at_startup, .ToggleAutostart, .Dark)
+            mac_switch(mut v, "settings_autostart", "登录 Windows 后自动启动并收起到托盘", s.launch_at_startup, .ToggleAutostart, s.dark_mode)
         })
         section_label(mut v, "settings_hotkeys_label", "全局快捷键", t)
         small_label(mut v, "settings_hotkeys_hint", "点「录制」后按下组合键，确认后保存。也可以直接输入。", t)
@@ -229,29 +229,29 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 })
                 v.field(key_name, "快捷键", value, spec, |move next| .HotkeyInputChanged { which: i, value: next })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveHotkey { which: i })
-                action_button(mut v, "record", if s.recording == i { "按键中 · Esc 取消" } else { "录制" }, .Ghost, false, .RecordShortcut { which: i })
-                action_button(mut v, "hotkey_save", "保存", .Secondary, s.recording == i, .SaveHotkey { which: i })
+                action_button(mut v, "record", if s.recording == i { "按键中 · Esc 取消" } else { "录制" }, .Ghost, false, .RecordShortcut { which: i }, s.dark_mode)
+                action_button(mut v, "hotkey_save", "保存", .Secondary, s.recording == i, .SaveHotkey { which: i }, s.dark_mode)
             })
             if status.len > 0u64 {
-                let err_st = error_style(mut v, t)
+                let err_st = error_style(mut v, s.dark_mode)
                 v.text("hotkey_error_${i}", status, err_st)
             }
         }
         if s.settings_load_error.len > 0u64 {
-            let load_st = error_style(mut v, t)
+            let load_st = error_style(mut v, s.dark_mode)
             v.text("settings_load_error", s.settings_load_error, load_st)
         }
         if s.settings_error.len > 0u64 {
-            let err_st = error_style(mut v, t)
+            let err_st = error_style(mut v, s.dark_mode)
             v.text("settings_error", s.settings_error, err_st)
         } else if s.settings_message.len > 0u64 {
-            let msg_st = ok_style(mut v, t)
+            let msg_st = ok_style(mut v, s.dark_mode)
             v.text("settings_msg", s.settings_message, msg_st)
         }
         v.row("settings_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-            action_button(mut v, "settings_back", "返回  Esc", .Secondary, false, .LeaveSettings)
+            action_button(mut v, "settings_back", "返回  Esc", .Secondary, false, .LeaveSettings, s.dark_mode)
             v.spacer("settings_gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "settings_quit", "退出 cliptools", .Ghost, false, .QuitApp)
+            action_button(mut v, "settings_quit", "退出 cliptools", .Ghost, false, .QuitApp, s.dark_mode)
         })
     })
 }
@@ -261,7 +261,7 @@ priv fn draw_visit(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("visit", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
         small_label(mut v, "hint", if http { "临时导入 cURL · 原草稿已保留" } else { "临时打开 JSON · 原草稿已保留" }, t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        action_button(mut v, "back", "返回剪贴板", .Ghost, http && s.http_sending, .ReturnToClip)
-        action_button(mut v, "keep", "设为草稿", .Secondary, false, .KeepClipDraft)
+        action_button(mut v, "back", "返回剪贴板", .Ghost, http && s.http_sending, .ReturnToClip, s.dark_mode)
+        action_button(mut v, "keep", "设为草稿", .Secondary, false, .KeepClipDraft, s.dark_mode)
     })
 }

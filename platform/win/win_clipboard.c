@@ -850,6 +850,19 @@ uint32_t ct_autostart_set(uint32_t enabled) {
     return 1u;
 }
 
+// 1 when Windows apps are in dark mode, 0 when light mode.
+uint32_t ct_system_dark(void) {
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return 1u;
+    DWORD type = 0, value = 0, size = sizeof(value);
+    LONG rc = RegQueryValueExW(key, L"AppsUseLightTheme", NULL, &type, (BYTE *)&value, &size);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || type != REG_DWORD) return 1u;
+    return value == 0u ? 1u : 0u;
+}
+
 // ---------- foreground, paste, centering ----------
 uint32_t ct_tick_ms(void) { return (uint32_t)GetTickCount(); }
 
