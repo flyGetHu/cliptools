@@ -1,0 +1,316 @@
+/// Win32 FFI boundary. All OS-specific details live in platform/win/*.c; callers see plain values.
+namespace cliptools
+
+pub extern service Win {
+    fn clip_sequence() -> u32 = "ct_clip_sequence"
+    fn clip_read_text(mut out: [u8]) -> u64 = "ct_clip_read_text"
+    fn clip_read_format(which: i32, mut out: [u8]) -> u64 = "ct_clip_read_format"
+    fn clip_read_files(mut out: [u8]) -> u64 = "ct_clip_read_files"
+    fn clip_read_png(mut out: [u8]) -> u64 = "ct_clip_read_png"
+    fn decode_png_rgba(data: [u8], tw: u32, th: u32, mut out: [u8]) -> u64 = "ct_decode_png_rgba"
+    fn clip_is_concealed() -> u32 = "ct_clip_is_concealed"
+    fn clip_write_text(data: [u8]) -> u32 = "ct_clip_write_text"
+    fn clip_write_rich(text: [u8], html: [u8], rtf: [u8]) -> u32 = "ct_clip_write_rich"
+    fn clip_write_files(data: [u8]) -> u32 = "ct_clip_write_files"
+    fn clip_write_png(png: [u8]) -> u32 = "ct_clip_write_png"
+    fn single_instance(key: [u8]) -> u32 = "ct_single_instance"
+    fn set_window_icon(hwnd: u64) = "ct_set_window_icon"
+    fn instance_activate_poll() -> u32 = "ct_instance_activate_poll"
+    fn has_arg(arg: [u8]) -> u32 = "ct_has_arg"
+    fn autostart_enabled() -> u32 = "ct_autostart_enabled"
+    fn autostart_set(enabled: u32) -> u32 = "ct_autostart_set"
+    fn tick_ms() -> u32 = "ct_tick_ms"
+    fn epoch_ms() -> u64 = "ct_epoch_ms"
+    fn format_local_time(epoch_ms: u64, mut out: [u8]) -> u64 = "ct_format_local_time"
+    fn foreground_is_ours() -> u32 = "ct_foreground_is_ours"
+    fn schedule_paste() -> u32 = "ct_schedule_paste"
+    fn send_paste_now() -> u32 = "ct_send_paste_now"
+    fn focus_own_window() -> u32 = "ct_focus_own_window"
+    fn remember_foreground() -> u32 = "ct_remember_foreground"
+    fn restore_foreground() -> u32 = "ct_restore_foreground"
+    fn clear_foreground() = "ct_clear_foreground"
+    fn center_x(w: u32) -> i32 = "ct_center_x"
+    fn center_y(h: u32) -> i32 = "ct_center_y"
+    fn tray_start() -> u32 = "ct_tray_start"
+    fn tray_poll() -> i32 = "ct_tray_poll"
+    fn tray_stop() = "ct_tray_stop"
+    fn http_start(method: [u8], url: [u8], headers: [u8], body: [u8], has_body: u32, timeout_ms: u32, follow: u32, insecure: u32) -> i32 = "ct_http_start"
+    fn http_cancel() = "ct_http_cancel"
+    fn http_poll() -> i32 = "ct_http_poll"
+    fn http_code() -> i32 = "ct_http_code"
+    fn http_result_len() -> u64 = "ct_http_result_len"
+    fn http_result_read(mut out: [u8]) -> u64 = "ct_http_result_read"
+    fn http_result_free() = "ct_http_result_free"
+    fn http_error_len() -> u64 = "ct_http_error_len"
+    fn http_error_read(mut out: [u8]) -> u64 = "ct_http_error_read"
+}
+
+pub fn clip_sequence() -> u32 needs { Win } {
+    Win.clip_sequence()
+}
+
+pub fn clip_is_concealed() -> bool needs { Win } {
+    Win.clip_is_concealed() != 0u32
+}
+
+priv fn clip_read_into_text() -> str needs { Win } {
+    let empty_buf = std.bytes.Bytes.zeroed(0u64)
+    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+    let need = Win.clip_read_text(mut none)
+    if need == 0u64 { return "" }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.clip_read_text(mut dst)
+    if got < need { raw.truncate(got) }
+    raw.into_str_lossy()
+}
+
+priv fn clip_read_into_format(which: i32) -> str needs { Win } {
+    let empty_buf = std.bytes.Bytes.zeroed(0u64)
+    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+    let need = Win.clip_read_format(which, mut none)
+    if need == 0u64 { return "" }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.clip_read_format(which, mut dst)
+    if got < need { raw.truncate(got) }
+    raw.into_str_lossy()
+}
+
+pub fn clipboard_text() -> str needs { Win } {
+    clip_read_into_text()
+}
+
+pub fn clipboard_html() -> str needs { Win } {
+    clip_read_into_format(1i32)
+}
+
+pub fn clipboard_rtf() -> str needs { Win } {
+    clip_read_into_format(2i32)
+}
+
+pub fn clipboard_files() -> Vec<str> needs { Win } {
+    let empty_buf = std.bytes.Bytes.zeroed(0u64)
+    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+    let need = Win.clip_read_files(mut none)
+    let files: Vec<str> = []
+    if need == 0u64 { return files }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.clip_read_files(mut dst)
+    let n = if got < need { got } else { need }
+    let bytes: [u8] = raw.view_of()
+    let start = 0u64
+    let i = 0u64
+    while i <= n {
+        if i == n || bytes[i] == 0u8 {
+            if i > start {
+                files.push(std.text.from_utf8_lossy(bytes[start..i]))
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    files
+}
+
+pub fn clipboard_png() -> Vec<u8> needs { Win } {
+    let empty_buf = std.bytes.Bytes.zeroed(0u64)
+    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+    let need = Win.clip_read_png(mut none)
+    let result: Vec<u8> = []
+    if need == 0u64 { return result }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.clip_read_png(mut dst)
+    if got < need { raw.truncate(got) }
+    raw.into_vec()
+}
+
+pub struct DecodedImage {
+    pub rgba: Vec<u8> = []
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+}
+
+pub fn decode_png_scaled(png: [u8], tw: u32, th: u32) -> Option<DecodedImage> needs { Win } {
+    if tw == 0u32 || th == 0u32 || tw > 4096u32 || th > 4096u32 { return .None }
+    let need = tw.to_u64() * th.to_u64() * 4u64
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.decode_png_rgba(png, tw, th, mut dst)
+    if got != need { return .None }
+    .Some(DecodedImage { rgba: raw.into_vec(), width: tw, height: th })
+}
+
+pub fn write_clipboard_text(text: str) -> bool needs { Win } {
+    let bytes = std.bytes.of_str(text)
+    Win.clip_write_text(bytes) != 0u32
+}
+
+pub fn write_clipboard_rich(text: Option<str>, html: Option<str>, rtf: Option<str>) -> bool needs { Win } {
+    let tb = std.bytes.Bytes.new()
+    if text is .Some(t) { tb.push_str(t) }
+    let hb = std.bytes.Bytes.new()
+    if html is .Some(h) { hb.push_str(h) }
+    let rb = std.bytes.Bytes.new()
+    if rtf is .Some(r) { rb.push_str(r) }
+    let tslice: [u8] = tb.view_of()
+    let hslice: [u8] = hb.view_of()
+    let rslice: [u8] = rb.view_of()
+    Win.clip_write_rich(tslice, hslice, rslice) != 0u32
+}
+
+pub fn write_clipboard_files(files: [str]) -> bool needs { Win } {
+    let joined = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < files.len() {
+        if i > 0u64 { joined.push_byte(0u8) }
+        joined.push_str(files[i])
+        i += 1u64
+    }
+    let slice: [u8] = joined.view_of()
+    Win.clip_write_files(slice) != 0u32
+}
+
+pub fn write_clipboard_png(png: [u8]) -> bool needs { Win } {
+    Win.clip_write_png(png) != 0u32
+}
+
+pub fn single_instance(key: str) -> bool needs { Win } {
+    let bytes = std.bytes.of_str(key)
+    Win.single_instance(bytes) != 0u32
+}
+
+pub fn instance_activate_poll() -> bool needs { Win } {
+    Win.instance_activate_poll() != 0u32
+}
+
+pub fn has_arg(arg: str) -> bool needs { Win } {
+    let bytes = std.bytes.of_str(arg)
+    Win.has_arg(bytes) != 0u32
+}
+
+pub fn autostart_enabled() -> bool needs { Win } {
+    Win.autostart_enabled() != 0u32
+}
+
+pub fn autostart_set(enabled: bool) -> bool needs { Win } {
+    Win.autostart_set(if enabled { 1u32 } else { 0u32 }) != 0u32
+}
+
+pub fn set_window_icon(handle: u64) needs { Win } {
+    Win.set_window_icon(handle)
+}
+
+pub fn tick_ms() -> u32 needs { Win } {
+    Win.tick_ms()
+}
+
+pub fn epoch_ms() -> u64 needs { Win } {
+    Win.epoch_ms()
+}
+
+pub fn format_local_time(epoch_ms: u64) -> str needs { Win } {
+    let empty_buf = std.bytes.Bytes.zeroed(0u64)
+    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+    let need = Win.format_local_time(epoch_ms, mut none)
+    if need == 0u64 { return "" }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.format_local_time(epoch_ms, mut dst)
+    if got < need { raw.truncate(got) }
+    raw.into_str_lossy()
+}
+
+pub fn foreground_is_ours() -> bool needs { Win } {
+    Win.foreground_is_ours() != 0u32
+}
+
+pub fn schedule_paste() -> bool needs { Win } {
+    Win.schedule_paste() != 0u32
+}
+
+pub fn focus_own_window() -> bool needs { Win } {
+    Win.focus_own_window() != 0u32
+}
+
+pub fn remember_foreground() -> bool needs { Win } {
+    Win.remember_foreground() != 0u32
+}
+
+pub fn restore_foreground() -> bool needs { Win } {
+    Win.restore_foreground() != 0u32
+}
+
+pub fn clear_foreground() needs { Win } {
+    Win.clear_foreground()
+}
+
+pub fn center_x(w: u32) -> i32 needs { Win } {
+    Win.center_x(w)
+}
+
+pub fn center_y(h: u32) -> i32 needs { Win } {
+    Win.center_y(h)
+}
+
+pub fn tray_start() -> bool needs { Win } {
+    Win.tray_start() != 0u32
+}
+
+pub fn tray_poll() -> i32 needs { Win } {
+    Win.tray_poll()
+}
+
+pub fn tray_stop() needs { Win } {
+    Win.tray_stop()
+}
+
+pub fn http_start_raw(method: str, url: str, headers_blob: str, body: str, has_body: bool, timeout_ms: u64, follow: bool, insecure: bool) -> bool needs { Win } {
+    let mb = std.bytes.of_str(method)
+    let ub = std.bytes.of_str(url)
+    let hb = std.bytes.of_str(headers_blob)
+    let bb = std.bytes.of_str(body)
+    let rc = Win.http_start(mb, ub, hb, bb, if has_body { 1u32 } else { 0u32 }, timeout_ms.to_u32(), if follow { 1u32 } else { 0u32 }, if insecure { 1u32 } else { 0u32 })
+    rc == 0i32
+}
+
+pub fn http_poll_state() -> i32 needs { Win } {
+    Win.http_poll()
+}
+
+pub fn http_cancel() needs { Win } {
+    Win.http_cancel()
+}
+
+pub fn http_code() -> i32 needs { Win } {
+    Win.http_code()
+}
+
+pub fn http_take_result() -> Vec<u8> needs { Win } {
+    let need = Win.http_result_len()
+    let out: Vec<u8> = []
+    if need == 0u64 { return out }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let dst: [u8] = raw.slice_mut(0u64, need)
+    let got = Win.http_result_read(mut dst)
+    if got < need { raw.truncate(got) }
+    let v = raw.into_vec()
+    Win.http_result_free()
+    v
+}
+
+pub fn http_take_error() -> str needs { Win } {
+    let need = Win.http_error_len()
+    let out = ""
+    if need > 0u64 {
+        let raw = std.bytes.Bytes.zeroed(need)
+        let dst: [u8] = raw.slice_mut(0u64, need)
+        let got = Win.http_error_read(mut dst)
+        if got < need { raw.truncate(got) }
+        out = raw.into_str_lossy()
+    }
+    Win.http_result_free()
+    out
+}

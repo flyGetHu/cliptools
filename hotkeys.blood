@@ -1,0 +1,241 @@
+/// Global hotkey parsing, validation, conflict detection, and UI key/modifier conversion.
+namespace cliptools
+
+@derive(Copy, Eq, Show)
+pub enum ShortcutKey {
+    Char { ch: u8 }
+    Space
+    Tab
+    Enter
+    Escape
+    Backspace
+    Delete
+    Up
+    Down
+    Left
+    Right
+    Home
+    End
+    PageUp
+    PageDown
+    F { n: u8 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Shortcut {
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub super: bool = false
+    pub key: ShortcutKey = ShortcutKey.Char { ch: 32u8 }
+}
+
+@derive(Show)
+pub struct ShortcutError {
+    pub message: str
+}
+
+priv fn fail_shortcut(message: str) fails { ShortcutError } {
+    fail ShortcutError { message: message.clone() }
+}
+
+pub fn parse_shortcut(shortcut: str) -> Shortcut fails { ShortcutError } {
+    let text = shortcut.trim()
+    if text.len == 0u64 {
+        fail_shortcut("无法识别快捷键: ${shortcut}")?
+    }
+    let tokens = text.split("+")
+    let has_key = false
+    let result = Shortcut {}
+    for token in tokens {
+        let lower = std.text.ascii_lower_str(token.trim())
+        if lower.len == 0u64 {
+            fail_shortcut("无法识别快捷键: ${shortcut}")?
+        }
+        if lower == "ctrl" || lower == "control" {
+            if result.ctrl { fail_shortcut("无法识别快捷键: ${shortcut}")? }
+            result.ctrl = true
+        } else if lower == "alt" || lower == "option" || lower == "opt" {
+            if result.alt { fail_shortcut("无法识别快捷键: ${shortcut}")? }
+            result.alt = true
+        } else if lower == "shift" {
+            if result.shift { fail_shortcut("无法识别快捷键: ${shortcut}")? }
+            result.shift = true
+        } else if lower == "super" || lower == "meta" || lower == "cmd" || lower == "command" || lower == "win" || lower == "windows" {
+            if result.super { fail_shortcut("无法识别快捷键: ${shortcut}")? }
+            result.super = true
+        } else if has_key {
+            fail_shortcut("无法识别快捷键: ${shortcut}")?
+        } else {
+            let key = parse_key(lower, shortcut)?
+            result.key = key
+            has_key = true
+        }
+    }
+    if !has_key {
+        fail_shortcut("无法识别快捷键: ${shortcut}")?
+    }
+    if !(result.ctrl || result.alt || result.super) {
+        fail_shortcut("快捷键必须包含 Ctrl、Alt 或系统键: ${shortcut}")?
+    }
+    result
+}
+
+priv fn parse_key(token: str, original: str) -> ShortcutKey fails { ShortcutError } {
+    if token.len == 1u64 {
+        let c = token.byte(0)
+        if (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 122u8) {
+            return .Char { ch: c }
+        }
+    }
+    if token == "space" { return .Space }
+    if token == "tab" { return .Tab }
+    if token == "enter" || token == "return" { return .Enter }
+    if token == "escape" || token == "esc" { return .Escape }
+    if token == "backspace" { return .Backspace }
+    if token == "delete" || token == "del" { return .Delete }
+    if token == "up" || token == "arrowup" { return .Up }
+    if token == "down" || token == "arrowdown" { return .Down }
+    if token == "left" || token == "arrowleft" { return .Left }
+    if token == "right" || token == "arrowright" { return .Right }
+    if token == "home" { return .Home }
+    if token == "end" { return .End }
+    if token == "pageup" || token == "pgup" { return .PageUp }
+    if token == "pagedown" || token == "pgdn" { return .PageDown }
+    if token == "plus" { return .Char { ch: 43u8 } }
+    if token.starts_with("key") && token.len == 4u64 {
+        let c = token.byte(3u64)
+        if c >= 97u8 && c <= 122u8 { return .Char { ch: c } }
+    }
+    if token.starts_with("digit") && token.len == 6u64 {
+        let c = token.byte(5u64)
+        if c >= 48u8 && c <= 57u8 { return .Char { ch: c } }
+    }
+    if token.starts_with("f") && token.len >= 2u64 && token.len <= 3u64 {
+        let digits = token[1u64..token.len].clone()
+        let n = std.text.parse_u64(digits) ?? 0u64
+        if n >= 1u64 && n <= 12u64 {
+            return .F { n: n.to_u8() }
+        }
+    }
+    fail ShortcutError { message: "无法识别快捷键: ${original}" }
+}
+
+pub fn validate(shortcut: str) -> Shortcut fails { ShortcutError } {
+    parse_shortcut(shortcut)?
+}
+
+/// Fails when `shortcut` is invalid or already assigned to another plugin.
+pub fn check_conflict(settings: Settings, plugin_id: str, shortcut: str) fails { ShortcutError } {
+    let parsed = validate(shortcut)?
+    let ids = [PLUGIN_CLIPBOARD, PLUGIN_JSON, PLUGIN_HTTP]
+    for id in ids {
+        if id == plugin_id { continue }
+        if settings.hotkey_for(id) is .Some(existing) {
+            let other = try { Option.Some(parse_shortcut(existing)?) } catch { ShortcutError { .. } => .None }
+            if other is .Some(other_key) {
+                if other_key == parsed {
+                    let label = if id == PLUGIN_CLIPBOARD { "剪贴板历史" } else if id == PLUGIN_JSON { "JSON 格式化" } else { "HTTP 调试" }
+                    fail_shortcut("快捷键已分配给「${label}」，请换一个组合")?
+                }
+            }
+        }
+    }
+}
+
+pub fn Shortcut.virtual_key(s: Shortcut) -> u32 {
+    match s.key {
+        .Char { ch } => {
+            if ch >= 97u8 && ch <= 122u8 { (ch - 32u8).to_u32() }
+            else { ch.to_u32() }
+        }
+        .Space => 32u32
+        .Tab => 9u32
+        .Enter => 13u32
+        .Escape => 27u32
+        .Backspace => 8u32
+        .Delete => 46u32
+        .Up => 38u32
+        .Down => 40u32
+        .Left => 37u32
+        .Right => 39u32
+        .Home => 36u32
+        .End => 35u32
+        .PageUp => 33u32
+        .PageDown => 34u32
+        .F { n } => 111u32 + n.to_u32()
+    }
+}
+
+/// ui.Mods on Windows: cmd maps to Ctrl, ctrl maps to the Super/Windows key, opt maps to Alt.
+pub fn Shortcut.ui_mods(s: Shortcut) -> ui.Mods {
+    ui.Mods { cmd: s.ctrl, shift: s.shift, opt: s.alt, ctrl: s.super }
+}
+
+priv fn Shortcut.key_name(s: Shortcut) -> str {
+    match s.key {
+        .Char { ch } => std.text.from_scalar(ch.to_u32())
+        .Space => "space"
+        .Tab => "tab"
+        .Enter => "enter"
+        .Escape => "escape"
+        .Backspace => "backspace"
+        .Delete => "delete"
+        .Up => "up"
+        .Down => "down"
+        .Left => "left"
+        .Right => "right"
+        .Home => "home"
+        .End => "end"
+        .PageUp => "pageup"
+        .PageDown => "pagedown"
+        .F { n } => "f${n}"
+    }
+}
+
+priv fn Shortcut.to_string(s: Shortcut) -> str {
+    let out = ""
+    if s.ctrl { out.push("ctrl+") }
+    if s.alt { out.push("alt+") }
+    if s.shift { out.push("shift+") }
+    if s.super { out.push("win+") }
+    out.push(s.key_name())
+    out
+}
+
+/// Converts a focused-window key event with modifiers into a shortcut string for recording.
+priv fn shortcut_from_ui(key: ui.KeyIn, mods: ui.Mods) -> Option<str> {
+    let ctrl = mods.cmd
+    let alt = mods.opt
+    let shift = mods.shift
+    let super = mods.ctrl
+    if !(ctrl || alt || super) { return .None }
+    let mapped: Option<ShortcutKey> = match key {
+        .Char { ch } => {
+            if ch >= 65u32 && ch <= 90u32 { .Some(.Char { ch: (ch + 32u32).to_u8() }) }
+            else if (ch >= 97u32 && ch <= 122u32) || (ch >= 48u32 && ch <= 57u32) { .Some(.Char { ch: ch.to_u8() }) }
+            else if ch == 43u32 { .Some(.Char { ch: 43u8 }) }
+            else { .None }
+        }
+        .Space => .Some(.Space)
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Delete => .Some(.Delete)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .F { n } => .Some(.F { n })
+        .Hotkey { .. } => .None
+    }
+    if mapped is .None { return .None }
+    let key_value = mapped ?? .Space
+    let shortcut = Shortcut { ctrl, alt, shift, super, key: key_value }
+    .Some(shortcut.to_string())
+}

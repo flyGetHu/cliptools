@@ -1,0 +1,348 @@
+/// Structured JSON filter expressions: `.key`, `[0]`, `.map(x=>...)`, `.filter(x=>...)`.
+/// Not a JavaScript evaluator; only the documented step forms are accepted.
+namespace cliptools.json
+
+pub enum Step {
+    Key { key: str }
+    Index { index: u64 }
+    Map { path: Vec<Step> }
+    Filter { path: Vec<Step>, compare: Option<Compare> }
+}
+
+pub struct Compare {
+    pub equal: bool
+    pub expected: Value
+}
+
+pub fn select(value: Value, expression: str) -> Value fails { Error } {
+    if expression.len > 4096u64 {
+        fail Error { message: "过滤表达式过长" }
+    }
+    let expr = expression.trim()
+    if expr.starts_with("this") {
+        expr = expr[4u64..expr.len()].clone()
+    }
+    let steps = parse_steps(expr, 0u64)?
+    apply(value.clone(), move steps)?
+}
+
+priv fn is_ident_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        || b == 95u8 || b == 36u8 || b >= 128u8
+}
+
+priv fn is_ident(text: str) -> bool {
+    if text.len == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < text.len {
+        if !is_ident_byte(text.byte(i)) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn parse_steps(text: str, depth: u64) -> Vec<Step> fails { Error } {
+    if depth > 16u64 {
+        fail Error { message: "过滤表达式嵌套过深" }
+    }
+    let rest = text.clone()
+    let steps: Vec<Step> = []
+    loop {
+        rest = rest.trim()
+        if rest.len == 0u64 { return steps }
+        if rest.starts_with(".") {
+            let after = rest[1u64..rest.len()].clone()
+            let end: u64 = 0u64
+            while end < after.len && is_ident_byte(after.byte(end)) { end += 1u64 }
+            if end == 0u64 {
+                fail Error { message: "点号后需要字段名，例如 .user.name" }
+            }
+            let name = after[0u64..end].clone()
+            rest = after[end..after.len()].trim()
+            if rest.starts_with("(") && (name == "map" || name == "filter") {
+                let pair = enclosed(rest, 40u8, 41u8)?
+                let body = pair.0
+                rest = pair.1
+                let arrow = body.find("=>") ?? fail Error { message: "使用箭头表达式，例如 .map(x=>x.name)" }
+                let parameter = body[0u64..arrow].trim()
+                let parameter = trim_outer_parens(parameter)
+                if !is_ident(parameter) {
+                    fail Error { message: "参数名必须是有效的标识符，例如 x" }
+                }
+                let body_tail = body[arrow + 2u64..body.len()].trim()
+                if !body_tail.starts_with(parameter) {
+                    fail Error { message: "表达式需要从参数开始，例如 x.name" }
+                }
+                let suffix = body_tail[parameter.len..body_tail.len].trim()
+                if name == "map" {
+                    steps.push(.Map { path: parse_steps(suffix, depth + 1u64)? })
+                } else {
+                    let cmp = comparison(suffix)
+                    match cmp {
+                        .Some(c) => {
+                            let literal = parse(c.expected)?
+                            let left_steps = parse_steps(c.left, depth + 1u64)?
+                            steps.push(.Filter { path: move left_steps, compare: .Some(Compare { equal: c.equal, expected: literal }) })
+                        }
+                        .None => steps.push(.Filter { path: parse_steps(suffix, depth + 1u64)?, compare: .None })
+                    }
+                }
+            } else {
+                steps.push(.Key { key: name })
+            }
+        } else if rest.starts_with("[") {
+            let pair = enclosed(rest, 91u8, 93u8)?
+            let key = pair.0.trim()
+            rest = pair.1
+            if key.starts_with("\"") {
+                let parsed = try { parse_string_value(key)? } catch { _ =>
+                    fail Error { message: "字段名必须是带引号的字符串" }
+                }
+                steps.push(.Key { key: parsed })
+            } else if key.starts_with("'") && key.ends_with("'") && key.len >= 2u64 {
+                let inner = key[1u64..key.len - 1u64].clone()
+                let unescaped = inner.replace("\\\\", "\\").replace("\\'", "'")
+                steps.push(.Key { key: unescaped })
+            } else {
+                if key.len == 0u64 || !is_digits(key) {
+                    fail Error { message: "数组下标必须为非负整数，例如 [0]" }
+                }
+                let idx = try { std.text.parse_u64(key)? } catch { _ =>
+                    fail Error { message: "数组下标必须为非负整数，例如 [0]" }
+                }
+                steps.push(.Index { index: idx })
+            }
+        } else {
+            fail Error { message: "支持 .key、[0]、.map(x=>x.key) 和 .filter(x=>x.enabled)" }
+        }
+    }
+    steps
+}
+
+priv fn is_digits(text: str) -> bool {
+    let i: u64 = 0u64
+    while i < text.len {
+        let b = text.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn trim_outer_parens(text: str) -> str {
+    let s = text.clone()
+    loop {
+        if s.starts_with("(") { s = s[1u64..s.len()].clone() } else { break }
+    }
+    loop {
+        if s.ends_with(")") { s = s[0u64..s.len - 1u64].clone() } else { break }
+    }
+    s.trim()
+}
+
+struct Comparison {
+    left: str
+    equal: bool
+    expected: str
+}
+
+priv fn comparison(text: str) -> Option<Comparison> {
+    let quote: u8 = 0u8
+    let escaped = false
+    let depth: i64 = 0i64
+    let i: u64 = 0u64
+    while i < text.len {
+        let b = text.byte(i)
+        if quote != 0u8 {
+            if escaped {
+                escaped = false
+            } else if b == 92u8 {
+                escaped = true
+            } else if b == quote {
+                quote = 0u8
+            }
+            i += 1u64
+            continue
+        }
+        if b == 34u8 || b == 39u8 {
+            quote = b
+        } else if b == 91u8 || b == 40u8 {
+            depth += 1i64
+        } else if b == 93u8 || b == 41u8 {
+            depth -= 1i64
+        } else if depth == 0i64 {
+            let matched = check_operator(text, i)
+            if matched is .Some(op) {
+                let op_len = op.0
+                let equal = op.1
+                return .Some(Comparison {
+                    left: text[0u64..i].clone()
+                    equal
+                    expected: text[i + op_len..text.len].clone()
+                })
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn check_operator(text: str, at: u64) -> Option<(u64, bool)> {
+    let rem = text.len - at
+    if rem >= 3u64 {
+        let a = text.byte(at)
+        let b = text.byte(at + 1u64)
+        let c = text.byte(at + 2u64)
+        if a == 61u8 && b == 61u8 && c == 61u8 { return .Some((3u64, true)) }
+        if a == 33u8 && b == 61u8 && c == 61u8 { return .Some((3u64, false)) }
+    }
+    if rem >= 2u64 {
+        let a = text.byte(at)
+        let b = text.byte(at + 1u64)
+        if a == 61u8 && b == 61u8 { return .Some((2u64, true)) }
+        if a == 33u8 && b == 61u8 { return .Some((2u64, false)) }
+    }
+    .None
+}
+
+priv fn enclosed(text: str, open: u8, close: u8) -> (str, str) fails { Error } {
+    let depth: i64 = 0i64
+    let quote: u8 = 0u8
+    let escaped = false
+    let i: u64 = 0u64
+    while i < text.len {
+        let b = text.byte(i)
+        if quote != 0u8 {
+            if escaped {
+                escaped = false
+            } else if b == 92u8 {
+                escaped = true
+            } else if b == quote {
+                quote = 0u8
+            }
+            i += 1u64
+            continue
+        }
+        if b == 34u8 || b == 39u8 {
+            quote = b
+        } else if b == open {
+            depth += 1i64
+        } else if b == close {
+            depth -= 1i64
+            if depth == 0i64 {
+                return (text[1u64..i].clone(), text[i + 1u64..text.len].clone())
+            }
+        }
+        i += 1u64
+    }
+    fail Error { message: "缺少闭合符号 ${std.text.from_scalar(close.to_u32())}" }
+}
+
+priv fn apply(move value: Value, move steps: Vec<Step>) -> Value fails { Error } {
+    let current = value
+    for step in steps {
+        current = match step {
+            .Key { key } => apply_key(move current, key)?
+            .Index { index } => apply_index(move current, index)?
+            .Map { path } => apply_map(move current, path)?
+            .Filter { path, compare } => apply_filter(move current, path, compare)?
+        }
+    }
+    current
+}
+
+priv fn apply_key(move value: Value, key: str) -> Value fails { Error } {
+    match move value {
+        .Object { fields } => {
+            let i: u64 = 0u64
+            while i < fields.len() {
+                if fields[i].key == key {
+                    return fields[i].value.clone()
+                }
+                i += 1u64
+            }
+            fail Error { message: "找不到字段：${key}" }
+        }
+        .Array { items } => {
+            if key == "length" {
+                .Number { value: format_u64(items.len()) }
+            } else {
+                fail Error { message: "找不到字段：${key}" }
+            }
+        }
+        _ => fail Error { message: "找不到字段：${key}" }
+    }
+}
+
+pub fn format_u64(n: u64) -> str {
+    let s = ""
+    std.text.push_u64(mut s, n)
+    s
+}
+
+priv fn apply_index(move value: Value, index: u64) -> Value fails { Error } {
+    match move value {
+        .Array { items } => {
+            if index < items.len() {
+                items[index].clone()
+            } else {
+                fail Error { message: "数组下标越界：${index}" }
+            }
+        }
+        _ => fail Error { message: "数组下标越界：${index}" }
+    }
+}
+
+priv fn apply_map(move value: Value, path: Vec<Step>) -> Value fails { Error } {
+    match move value {
+        .Array { items } => {
+            let out: Vec<Value> = []
+            for item in move items {
+                out.push(apply(move item, path.clone())?)
+            }
+            .Array { items: move out }
+        }
+        _ => fail Error { message: "map 只能用于数组" }
+    }
+}
+
+priv fn apply_filter(move value: Value, path: Vec<Step>, compare: Option<Compare>) -> Value fails { Error } {
+    match move value {
+        .Array { items } => {
+            let out: Vec<Value> = []
+            for item in move items {
+                let selected = apply(item.clone(), path.clone())?
+                let keep = match compare {
+                    .Some(c) => {
+                        let equal = selected == c.expected
+                        if c.equal { equal } else { !equal }
+                    }
+                    .None => truthy(selected)
+                }
+                if keep { out.push(item) }
+            }
+            .Array { items: move out }
+        }
+        _ => fail Error { message: "filter 只能用于数组" }
+    }
+}
+
+pub fn truthy(value: Value) -> bool {
+    match value {
+        .Null => false
+        .Bool { value: b } => b
+        .Str { value: s } => s.len > 0u64
+        .Number { value: raw } => {
+            let i: u64 = 0u64
+            while i < raw.len {
+                let b = raw.byte(i)
+                if b == 101u8 || b == 69u8 { break }
+                if b >= 49u8 && b <= 57u8 { return true }
+                i += 1u64
+            }
+            false
+        }
+        .Array { .. } => true
+        .Object { .. } => true
+    }
+}

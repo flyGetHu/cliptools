@@ -1,0 +1,79 @@
+/// High-level clipboard entry capture and restore on top of the platform layer.
+namespace cliptools
+
+/// Reads the current clipboard into a history record, or None when concealed or unsupported.
+pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
+    if clip_is_concealed() { return .None }
+    let files = clipboard_files()
+    if files.len() != 0u64 {
+        let joined = std.bytes.Bytes.new()
+        let i = 0u64
+        while i < files.len() {
+            if i > 0u64 { joined.push_byte(0u8) }
+            joined.push_str(files[i])
+            i += 1u64
+        }
+        let parts: Vec<Vec<u8>> = [joined.into_vec()]
+        return .Some(NewEntry {
+            kind: .Files
+            files
+            content_hash: hash_parts(.Files, parts)
+        })
+    }
+    let png = clipboard_png()
+    if png.len() != 0u64 {
+        let parts: Vec<Vec<u8>> = [png.clone()]
+        let dims = png_dimensions(png.clone())
+        return .Some(NewEntry {
+            kind: .Image
+            image_png: .Some(png)
+            content_hash: hash_parts(.Image, parts)
+            image_width: dims.0
+            image_height: dims.1
+        })
+    }
+    let text = clipboard_text()
+    let raw_html = clipboard_html()
+    let html: Option<str> = if raw_html.len() > 0u64 { .Some(strip_cfhtml_header(raw_html)) } else { .None }
+    let raw_rtf = clipboard_rtf()
+    let rtf: Option<str> = if raw_rtf.len() > 0u64 { .Some(raw_rtf) } else { .None }
+    if text.trim().len() == 0u64 && html is .None && rtf is .None {
+        return .None
+    }
+    if text.trim().len() == 0u64 {
+        if html is .Some(h) {
+            text = html_to_text(h)
+        }
+    }
+    let has_rich = html is .Some(_) || rtf is .Some(_)
+    let kind = if has_rich { EntryKind.RichText } else { EntryKind.Text }
+    let parts: Vec<Vec<u8>> = []
+    if text.len() > 0u64 { parts.push(std.bytes.of_str(text)) }
+    if html is .Some(h) { parts.push(std.bytes.of_str(h)) }
+    if rtf is .Some(r) { parts.push(std.bytes.of_str(r)) }
+    let text_opt: Option<str> = if text.len() > 0u64 { .Some(text) } else { .None }
+    .Some(NewEntry {
+        kind
+        text: text_opt
+        html
+        rtf
+        content_hash: hash_parts(kind, parts)
+    })
+}
+
+/// Writes a history entry back to the system clipboard in its original formats.
+pub fn write_clipboard_entry(entry: ClipboardEntry) -> bool needs { cliptools.Win, std.sys.Fs } {
+    match entry.kind {
+        .Files => write_clipboard_files(entry.files)
+        .Image => {
+            let path = entry.blob_path ?? return false
+            let bytes = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return false }
+            write_clipboard_png(bytes)
+        }
+        .RichText => write_clipboard_rich(entry.text, entry.html, entry.rtf)
+        .Text => {
+            let text = entry.text ?? return false
+            write_clipboard_text(text)
+        }
+    }
+}

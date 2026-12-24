@@ -1,0 +1,614 @@
+/// cURL import/export. Parsing is text-only: shell variables, redirections, pipelines and
+/// file reads are rejected and never executed.
+namespace cliptools.http
+
+@derive(Show)
+pub struct CurlError {
+    pub message: str
+}
+
+priv fn fail_curl(message: str) fails { CurlError } {
+    fail CurlError { message: message.clone() }
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8 || b == 11u8
+}
+
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+priv fn eq_ignore_ascii(a: str, b: str) -> bool {
+    std.text.eq_ignore_ascii_case(a, b)
+}
+
+priv fn starts_curl_exe(source: str) -> bool {
+    let i: u64 = 0u64
+    while i < source.len() && is_ws(source.byte(i)) { i += 1u64 }
+    if i + 8u64 > source.len() { return false }
+    if !eq_ignore_ascii(source[i..i + 8u64].clone(), "curl.exe") { return false }
+    if i + 8u64 == source.len() { return true }
+    !is_word_byte(source.byte(i + 8u64))
+}
+
+priv fn has_caret_newline(source: str) -> bool {
+    let bytes: [u8] = source
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if bytes[i] == 94u8 {
+            let j = i + 1u64
+            if j < bytes.len() && bytes[j] == 10u8 { return true }
+            if j + 1u64 < bytes.len() && bytes[j] == 13u8 && bytes[j + 1u64] == 10u8 { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn preprocess(source: str, cmd: bool) -> str {
+    let cont: u8 = if cmd { 94u8 } else { 92u8 }
+    let bytes: [u8] = source
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b == cont {
+            let j = i + 1u64
+            while j < bytes.len() && (bytes[j] == 32u8 || bytes[j] == 9u8) { j += 1u64 }
+            let end = j
+            if end < bytes.len() && bytes[end] == 13u8 { end += 1u64 }
+            if end < bytes.len() && bytes[end] == 10u8 {
+                out.push_byte(32u8)
+                i = end + 1u64
+                continue
+            }
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    out.into_str_lossy().trim()
+}
+
+priv fn tokenize(source: str) -> Vec<str> fails { CurlError } {
+    let cmd = starts_curl_exe(source) || has_caret_newline(source)
+    let input = preprocess(source, cmd)
+    let tokens: Vec<str> = []
+    let token = std.bytes.Bytes.new()
+    let started = false
+    let quote: u8 = 0u8
+    let bytes: [u8] = input
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        let c = bytes[i]
+        if cmd && c == 94u8 {
+            if i + 1u64 >= bytes.len() {
+                fail_curl("cURL 末尾的 ^ 缺少后续字符")?
+            }
+            token.push_byte(bytes[i + 1u64])
+            started = true
+            i += 2u64
+            continue
+        }
+        if quote == 39u8 {
+            if c == 39u8 { quote = 0u8 } else { token.push_byte(c) }
+            i += 1u64
+            continue
+        }
+        if !cmd && c == 36u8 && i + 1u64 < bytes.len() && bytes[i + 1u64] == 39u8 && quote == 0u8 {
+            quote = 2u8
+            i += 2u64
+            started = true
+            continue
+        }
+        if quote == 2u8 {
+            if c == 39u8 { quote = 0u8; i += 1u64; continue }
+            if c == 92u8 {
+                if i + 1u64 >= bytes.len() { fail_curl("cURL 末尾的反斜杠缺少后续字符")? }
+                let next = bytes[i + 1u64]
+                if next == 110u8 { token.push_byte(10u8) }
+                else if next == 114u8 { token.push_byte(13u8) }
+                else if next == 116u8 { token.push_byte(9u8) }
+                else if next == 98u8 { token.push_byte(8u8) }
+                else if next == 102u8 { token.push_byte(12u8) }
+                else if next == 92u8 { token.push_byte(92u8) }
+                else if next == 39u8 { token.push_byte(39u8) }
+                else if next == 34u8 { token.push_byte(34u8) }
+                else { fail_curl("暂不支持复杂 ANSI-C 转义，请使用普通引号的 cURL")? }
+                i += 2u64
+                continue
+            }
+            token.push_byte(c)
+            i += 1u64
+            continue
+        }
+        if c == 96u8 || (!cmd && c == 36u8 && i + 1u64 < bytes.len() && (is_word_byte(bytes[i + 1u64]) || bytes[i + 1u64] == 40u8 || bytes[i + 1u64] == 123u8)) {
+            fail_curl("cURL 含 shell 变量或命令替换，请先替换为实际值")?
+        }
+        if c == 92u8 && (!cmd || (i + 1u64 < bytes.len() && bytes[i + 1u64] == 34u8)) {
+            if i + 1u64 >= bytes.len() { fail_curl("cURL 末尾的反斜杠缺少后续字符")? }
+            let next = bytes[i + 1u64]
+            if quote == 0u8 || next == 34u8 || next == 92u8 || next == 36u8 || next == 96u8 {
+                token.push_byte(next)
+                i += 2u64
+            } else {
+                token.push_byte(c)
+                i += 1u64
+            }
+            started = true
+            continue
+        }
+        if quote == 34u8 {
+            if c == 34u8 { quote = 0u8 } else { token.push_byte(c) }
+            i += 1u64
+            continue
+        }
+        if c == 34u8 || (!cmd && c == 39u8) {
+            quote = c
+            started = true
+            i += 1u64
+            continue
+        }
+        if c == 59u8 || c == 38u8 || c == 124u8 || c == 60u8 || c == 62u8 {
+            fail_curl("一次只能调用一个 cURL 命令，URL 中的特殊字符请用引号括起来")?
+        }
+        if is_ws(c) {
+            if started {
+                tokens.push(token.into_str_lossy())
+                token = std.bytes.Bytes.new()
+                started = false
+            }
+            i += 1u64
+            continue
+        }
+        token.push_byte(c)
+        started = true
+        i += 1u64
+    }
+    if quote != 0u8 {
+        fail_curl("cURL 引号未闭合，请检查复制的命令是否完整")?
+    }
+    if started {
+        tokens.push(token.into_str_lossy())
+    }
+    tokens
+}
+
+/// Returns (takes_value, canonical flag name) for recognized cURL options.
+priv fn flag_info(flag: str) -> Option<(bool, str)> {
+    let value = match flag {
+        "X" => "request"
+        "H" => "header"
+        "d" => "data"
+        "b" => "cookie"
+        "u" => "user"
+        "A" => "user-agent"
+        "e" => "referer"
+        "m" => "max-time"
+        "request" => "request"
+        "header" => "header"
+        "data" => "data"
+        "data-raw" => "data-raw"
+        "data-binary" => "data-binary"
+        "data-ascii" => "data"
+        "data-urlencode" => "data-urlencode"
+        "json" => "json"
+        "url" => "url"
+        "cookie" => "cookie"
+        "user" => "user"
+        "user-agent" => "user-agent"
+        "referer" => "referer"
+        "max-time" => "max-time"
+        "url-query" => "url-query"
+        _ => ""
+    }
+    if value != "" { return .Some((true, value)) }
+    let bool_name = match flag {
+        "I" => "head"
+        "G" => "get"
+        "L" => "location"
+        "k" => "insecure"
+        "s" => "silent"
+        "S" => "show-error"
+        "v" => "verbose"
+        "i" => "include"
+        "f" => "fail"
+        "head" => "head"
+        "get" => "get"
+        "location" => "location"
+        "insecure" => "insecure"
+        "compressed" => "compressed"
+        "silent" => "silent"
+        "show-error" => "show-error"
+        "verbose" => "verbose"
+        "include" => "include"
+        "fail" => "fail"
+        "fail-with-body" => "fail"
+        _ => ""
+    }
+    if bool_name != "" { .Some((false, bool_name)) } else { .None }
+}
+
+priv fn short_takes_value(name: str) -> bool {
+    name == "X" || name == "H" || name == "d" || name == "b" || name == "u" || name == "A" || name == "e" || name == "m"
+}
+
+/// Yaak's short-flag rule: a value-taking option consumes the rest of the cluster.
+priv fn expand_short_flags(tokens: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for token in tokens {
+        if !token.starts_with("-") || token.starts_with("--") || token.len() <= 2u64 {
+            out.push(token.clone())
+            continue
+        }
+        let i: u64 = 1u64
+        let consumed = false
+        while i < token.len() {
+            let name = token[i..i + 1u64].clone()
+            out.push("-${name}")
+            if short_takes_value(name) {
+                if i + 1u64 < token.len() {
+                    out.push(token[i + 1u64..token.len()].clone())
+                }
+                consumed = true
+                break
+            }
+            i += 1u64
+        }
+        let _ = consumed
+    }
+    out
+}
+
+priv fn strip_dashes(token: str) -> str {
+    let i: u64 = 0u64
+    while i < 2u64 && i < token.len() && token.byte(i) == 45u8 { i += 1u64 }
+    token[i..token.len()].clone()
+}
+
+priv fn split_once(text: str, sep: str) -> (str, bool, str) {
+    let pos = text.find(sep) ?? text.len()
+    if pos < text.len() {
+        (text[0u64..pos].clone(), true, text[pos + sep.len()..text.len()].clone())
+    } else {
+        (text.clone(), false, "")
+    }
+}
+
+priv fn split_hash2(url: str) -> (str, Option<str>) {
+    let hash = url.find("#") ?? url.len()
+    if hash >= url.len() {
+        return (url.clone(), .None)
+    }
+    let before = url[0u64..hash].clone()
+    let tail = url[hash + 1u64..url.len()].clone()
+    let second = tail.find("#") ?? tail.len()
+    if second < tail.len() {
+        (before, .Some(tail[0u64..second].clone()))
+    } else {
+        (before, .Some(tail))
+    }
+}
+
+priv fn encode_data(value: str) -> str {
+    if !value.contains("=") {
+        return encode_uri_component(value)
+    }
+    let (name, _, text) = split_once(value, "=")
+    let out = ""
+    if name.len() > 0u64 {
+        out.push(name)
+        out.push("=")
+    }
+    out.push(encode_uri_component(text))
+    out
+}
+
+priv fn valid_http_url(url: str) -> bool {
+    let scheme = scheme_lower(url)
+    if scheme != "http" && scheme != "https" { return false }
+    let scheme_len = scheme.len() + 3u64
+    if scheme_len >= url.len() { return false }
+    let rest = url[scheme_len..url.len()].clone()
+    let authority_end = rest.len()
+    for sep in ["/", "?", "#"] {
+        let pos = rest.find(sep) ?? rest.len()
+        if pos < authority_end { authority_end = pos }
+    }
+    if authority_end == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < url.len() {
+        let b = url.byte(i)
+        if b <= 32u8 || b == 127u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+pub fn import_curl(source: str) -> HttpRequest fails { CurlError } {
+    if source.len() > 4u64 * 1024u64 * 1024u64 {
+        fail_curl("cURL 内容超过 4 MB")?
+    }
+    let tokens = tokenize(source)?
+    if tokens.len() == 0u64 {
+        fail_curl("请粘贴完整的 curl 命令（以 curl 开头）")?
+    }
+    let head = tokens[0].clone()
+    if !(eq_ignore_ascii(head, "curl") || eq_ignore_ascii(head, "curl.exe")) {
+        fail_curl("请粘贴完整的 curl 命令（以 curl 开头）")?
+    }
+    let rest: Vec<str> = []
+    let ti: u64 = 1u64
+    while ti < tokens.len() {
+        rest.push(tokens[ti].clone())
+        ti += 1u64
+    }
+    let args = expand_short_flags(rest)
+    let request = new_request()
+    request.follow_redirects = false
+    let data: Vec<str> = []
+    let extra_query: Vec<str> = []
+    let explicit_method = ""
+    let get = false
+    let head = false
+    let content_type = ""
+    let has_data = false
+    let json_body = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let token = args[i].clone()
+        if !token.starts_with("-") {
+            if request.url.len() > 0u64 {
+                fail_curl("检测到多个 URL，但一次只能调用一个请求")?
+            }
+            request.url = token
+            i += 1u64
+            continue
+        }
+        let stripped = strip_dashes(token)
+        let (flag, has_eq, attached) = split_once(stripped, "=")
+        let takes_value = false
+        let name = ""
+        match flag_info(flag) {
+            .Some(pair) => {
+                takes_value = pair.0
+                name = pair.1
+            }
+            .None => fail_curl("暂不支持参数 ${token}，请移除或在界面手动填写")?
+        }
+        let value = ""
+        if takes_value {
+            if has_eq {
+                value = attached
+            } else {
+                i += 1u64
+                if i >= args.len() {
+                    fail_curl("参数 ${token} 缺少值")?
+                }
+                value = args[i].clone()
+            }
+        } else if has_eq {
+            fail_curl("参数 ${token} 不接受赋值")?
+        }
+        if name == "url" {
+            if request.url.len() > 0u64 { fail_curl("一次只能调用一个 URL")? }
+            request.url = value
+        } else if name == "request" {
+            explicit_method = std.text.ascii_upper_str(value)
+        } else if name == "head" {
+            head = true
+        } else if name == "get" {
+            get = true
+        } else if name == "location" {
+            request.follow_redirects = true
+        } else if name == "insecure" {
+            request.insecure = true
+        } else if name == "max-time" {
+            let trimmed = value.trim()
+            if trimmed.len() == 0u64 { fail_curl("超时须为 0.1–300 秒")? }
+            let parsed = std.num.parse_f64(trimmed) ?? 0.0
+            if !std.f64.is_finite(parsed) || parsed < 0.1 || parsed > 300.0 {
+                fail_curl("超时须为 0.1–300 秒")?
+            }
+            request.timeout_ms = (parsed * 1000.0 + 0.5).to_u64()
+        } else if name == "header" {
+            if value.starts_with("@") { fail_curl("暂不支持从文件读取请求头")? }
+            let (hname, has_colon, htext) = split_once(value, ":")
+            if hname.trim().len() == 0u64 || !has_colon {
+                fail_curl("请求头须为 Name: Value 格式")?
+            }
+            let clean_name = hname.trim()
+            let clean_value = htext.trim()
+            let lower = std.text.ascii_lower_str(clean_name)
+            if lower != "content-length" && lower != "transfer-encoding" {
+                request.headers.push(Pair.new(clean_name, clean_value))
+            }
+            if lower == "content-type" {
+                content_type = clean_value
+            }
+        } else if name == "cookie" {
+            if !value.contains("=") { fail_curl("暂不支持 Cookie 文件，请手写 Cookie 字符串")? }
+            request.headers.push(Pair.new("Cookie", value))
+        } else if name == "user" {
+            let (username, _, password) = split_once(value, ":")
+            request.auth = Auth { kind: .Basic, username, password, token: "" }
+        } else if name == "user-agent" {
+            request.headers.push(Pair.new("User-Agent", value))
+        } else if name == "referer" {
+            request.headers.push(Pair.new("Referer", value))
+        } else if name == "url-query" {
+            if !value.starts_with("+") && !value.contains("=") && value.contains("@") {
+                fail_curl("暂不支持从文件读取 URL 查询")?
+            }
+            if value.starts_with("+") {
+                extra_query.push(value[1u64..value.len()].clone())
+            } else {
+                extra_query.push(encode_data(value))
+            }
+        } else if name == "data" || name == "data-raw" || name == "data-binary" || name == "data-urlencode" || name == "json" {
+            if name != "data-raw" && value.starts_with("@") {
+                fail_curl("暂不支持 @文件 作为请求体，请将文件内容粘贴到 Body")?
+            }
+            if name == "data-urlencode" && !value.contains("=") && value.contains("@") {
+                fail_curl("暂不支持从文件读取请求参数值")?
+            }
+            has_data = true
+            if name == "json" { json_body = true }
+            if name == "data-urlencode" {
+                data.push(encode_data(value))
+            } else {
+                data.push(value)
+            }
+        }
+        i += 1u64
+    }
+    if request.url.len() == 0u64 {
+        fail_curl("cURL 缺少 URL")?
+    }
+    request.url = request_url(request.url)
+    if !valid_http_url(request.url) {
+        fail_curl("cURL 中的 URL 无效，仅支持 HTTP / HTTPS")?
+    }
+    let join_data = if json_body { "" } else { "&" }
+    if explicit_method.len() > 0u64 {
+        request.method = explicit_method
+    } else if head {
+        request.method = "HEAD"
+    } else if has_data && !get {
+        request.method = "POST"
+    } else {
+        request.method = "GET"
+    }
+    if get {
+        for item in move data {
+            extra_query.push(item)
+        }
+    } else if has_data {
+        request.body_type = .Raw
+        let joined = ""
+        let di: u64 = 0u64
+        while di < data.len() {
+            if di > 0u64 { joined.push(join_data) }
+            joined.push(data[di])
+            di += 1u64
+        }
+        request.body = joined
+        if content_type.len() == 0u64 {
+            request.headers.push(Pair.new("Content-Type", if json_body { "application/json" } else { "application/x-www-form-urlencoded" }))
+        }
+        if json_body {
+            let has_accept = false
+            for header in request.headers {
+                if std.text.ascii_lower_str(header.name) == "accept" { has_accept = true }
+            }
+            if !has_accept {
+                request.headers.push(Pair.new("Accept", "application/json"))
+            }
+        }
+    }
+    if extra_query.len() > 0u64 {
+        let (base, fragment) = split_hash2(request.url)
+        let sep = if base.contains("?") { "&" } else { "?" }
+        let joined = ""
+        let qi: u64 = 0u64
+        while qi < extra_query.len() {
+            if qi > 0u64 { joined.push("&") }
+            joined.push(extra_query[qi].clone())
+            qi += 1u64
+        }
+        let next = "${base}${sep}${joined}"
+        if fragment is .Some(frag) {
+            request.url = "${next}#${frag}"
+        } else {
+            request.url = next
+        }
+    }
+    request
+}
+
+priv fn single_quote(text: str) -> str {
+    let replaced = text.replace("'", "'\\''")
+    "'${replaced}'"
+}
+
+priv fn format_seconds_ms(ms: u64) -> str {
+    let whole = ms / 1000u64
+    let rem = ms % 1000u64
+    if rem == 0u64 {
+        let s = ""
+        std.text.push_u64(mut s, whole)
+        return s
+    }
+    let frac = ""
+    if rem < 100u64 { frac.push("0") }
+    if rem < 10u64 { frac.push("0") }
+    std.text.push_u64(mut frac, rem)
+    let trimmed = frac.clone()
+    loop {
+        if trimmed.ends_with("0") {
+            trimmed = trimmed[0u64..trimmed.len() - 1u64].clone()
+        } else {
+            break
+        }
+    }
+    let out = ""
+    std.text.push_u64(mut out, whole)
+    out.push(".")
+    out.push(trimmed)
+    out
+}
+
+pub fn export_curl(request: HttpRequest) -> str {
+    let parts: Vec<str> = []
+    parts.push("curl ${single_quote(encode_url(request_url(request.url)))}")
+    parts.push("--request ${single_quote(request.method)}")
+    if request.follow_redirects { parts.push("--location") }
+    if request.insecure { parts.push("--insecure") }
+    parts.push("--max-time ${format_seconds_ms(request.timeout_ms)}")
+    for row in request.headers {
+        if row.enabled && row.name.trim().len() > 0u64 {
+            let lower = std.text.ascii_lower_str(row.name.trim())
+            if lower != "content-length" && lower != "transfer-encoding" {
+                parts.push("--header ${single_quote("${row.name}: ${row.value}")}")
+            }
+        }
+    }
+    if request.auth.kind is .Basic {
+        parts.push("--user ${single_quote("${request.auth.username}:${request.auth.password}")}")
+    } else if request.auth.kind is .Bearer {
+        parts.push("--header ${single_quote("Authorization: Bearer ${request.auth.token}")}")
+    }
+    if request.body_type is .Raw {
+        parts.push("--data-raw ${single_quote(request.body)}")
+    } else if request.body_type is .Form {
+        let encoded = ""
+        let count: u64 = 0u64
+        for row in request.form {
+            if row.enabled && row.name.len() > 0u64 {
+                if count > 0u64 { encoded.push("&") }
+                encoded.push(form_encode(row.name))
+                encoded.push("=")
+                encoded.push(form_encode(row.value))
+                count += 1u64
+            }
+        }
+        parts.push("--data-raw ${single_quote(encoded)}")
+        let has_content_type = false
+        for row in request.headers {
+            if row.enabled && row.name.len() > 0u64 && std.text.ascii_lower_str(row.name) == "content-type" {
+                has_content_type = true
+            }
+        }
+        if !has_content_type {
+            parts.push("--header 'Content-Type: application/x-www-form-urlencoded'")
+        }
+    }
+    let out = ""
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if i > 0u64 { out.push(" \\\n  ") }
+        out.push(parts[i])
+        i += 1u64
+    }
+    out
+}

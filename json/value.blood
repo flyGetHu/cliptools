@@ -1,0 +1,155 @@
+/// Lossless JSON value model: numbers keep their original text and objects keep field order.
+namespace cliptools.json
+
+@derive(Eq, Show)
+pub enum Value {
+    Null
+    Bool { value: bool }
+    Number { value: str }
+    Str { value: str }
+    Array { items: Vec<Value> }
+    Object { fields: Vec<Field> }
+}
+
+@derive(Eq, Show)
+pub struct Field {
+    pub key: str
+    pub value: Value
+}
+
+@derive(Show)
+pub struct Error {
+    pub message: str
+}
+
+pub fn error(message: str) -> Error {
+    Error { message: message.clone() }
+}
+
+pub fn Value.is_null(value: Value) -> bool {
+    match value {
+        .Null => true
+        _ => false
+    }
+}
+
+pub fn Value.object_get(value: Value, key: str) -> Option<Value> {
+    match value {
+        .Object { fields } => {
+            let i: u64 = 0u64
+            while i < fields.len() {
+                if fields[i].key == key {
+                    return .Some(fields[i].value.clone())
+                }
+                i += 1u64
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn Value.is_array(value: Value) -> bool {
+    match value {
+        .Array { .. } => true
+        _ => false
+    }
+}
+
+/// Formats a value with 4-space indentation, matching serde_json's pretty output.
+pub fn format_pretty(value: Value) -> str {
+    let out = ""
+    write_pretty(value, 0u64, mut out)
+    out
+}
+
+priv fn write_pretty(value: Value, depth: u64, mut out: str) {
+    match value {
+        .Null => out.push("null")
+        .Bool { value: b } => out.push(if b { "true" } else { "false" })
+        .Number { value: raw } => out.push(raw)
+        .Str { value: s } => out.push(cliptools.json_quote(s))
+        .Array { items } => {
+            if items.len() == 0u64 {
+                out.push("[]")
+                return
+            }
+            out.push("[\n")
+            let i: u64 = 0u64
+            while i < items.len() {
+                indent(depth + 1u64, mut out)
+                write_pretty(items[i].clone(), depth + 1u64, mut out)
+                if i + 1u64 < items.len() { out.push(",") }
+                out.push("\n")
+                i += 1u64
+            }
+            indent(depth, mut out)
+            out.push("]")
+        }
+        .Object { fields } => {
+            if fields.len() == 0u64 {
+                out.push("{}")
+                return
+            }
+            out.push("{\n")
+            let i: u64 = 0u64
+            while i < fields.len() {
+                indent(depth + 1u64, mut out)
+                out.push(cliptools.json_quote(fields[i].key))
+                out.push(": ")
+                write_pretty(fields[i].value.clone(), depth + 1u64, mut out)
+                if i + 1u64 < fields.len() { out.push(",") }
+                out.push("\n")
+                i += 1u64
+            }
+            indent(depth, mut out)
+            out.push("}")
+        }
+    }
+}
+
+priv fn indent(depth: u64, mut out: str) {
+    let i: u64 = 0u64
+    while i < depth * 4u64 {
+        out.push(" ")
+        i += 1u64
+    }
+}
+
+/// Formats a value without whitespace.
+pub fn format_compact(value: Value) -> str {
+    let out = ""
+    write_compact(value, mut out)
+    out
+}
+
+priv fn write_compact(value: Value, mut out: str) {
+    match value {
+        .Null => out.push("null")
+        .Bool { value: b } => out.push(if b { "true" } else { "false" })
+        .Number { value: raw } => out.push(raw)
+        .Str { value: s } => out.push(cliptools.json_quote(s))
+        .Array { items } => {
+            out.push("[")
+            let i: u64 = 0u64
+            while i < items.len() {
+                if i > 0u64 { out.push(",") }
+                write_compact(items[i].clone(), mut out)
+                i += 1u64
+            }
+            out.push("]")
+        }
+        .Object { fields } => {
+            out.push("{")
+            let i: u64 = 0u64
+            while i < fields.len() {
+                if i > 0u64 { out.push(",") }
+                out.push(cliptools.json_quote(fields[i].key))
+                out.push(":")
+                write_compact(fields[i].value.clone(), mut out)
+                i += 1u64
+            }
+            out.push("}")
+        }
+    }
+}

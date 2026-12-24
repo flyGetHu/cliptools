@@ -1,0 +1,416 @@
+/// Pure update function: applies messages to state and records side-effect intents.
+namespace cliptools.ui
+
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Noop => ()
+        .Tick => s.tick_count += 1u64
+        .FeaturePicked { feature } => {
+            let was_visible = s.visible
+            s.feature = feature
+            s.confirm_clear = false
+            s.focus_field_ticks = 3u64
+            if !was_visible {
+                s.visible = true
+                s.focus_pending = true
+                if feature == FEATURE_CLIPBOARD {
+                    prepare_clipboard_show(mut s)
+                }
+            }
+        }
+        .FocusPrimary => s.focus_field_ticks = 3u64
+        .QuitApp => s.quit = true
+        .HidePanel => {
+            s.visible = false
+            s.confirm_clear = false
+        }
+        .Escape => handle_escape(mut s)
+        .HotkeyActivated { id } => handle_hotkey(mut s, id)
+        .ClipQueryChanged { value } => {
+            s.clip_query = value
+            s.confirm_clear = false
+            refresh_clipboard_select_first(mut s)
+        }
+        .ClipCategoryPicked { index } => {
+            s.clip_category = category_from_index(index)
+            s.confirm_clear = false
+            refresh_clipboard_select_first(mut s)
+            s.focus_field_ticks = 3u64
+        }
+        .EntryClicked { id } => {
+            handle_entry_click(mut s, id)
+            s.focus_field_ticks = 3u64
+        }
+        .MoveSelection { delta } => move_selection(mut s, delta)
+        .MoveSelectionEdge { end } => move_selection_edge(mut s, end)
+        .ClipPage { delta } => {
+            clip_page(mut s, delta)
+            s.focus_field_ticks = 3u64
+        }
+        .CopySelected => {
+            if s.clip_selected != 0i64 {
+                s.pending_copy_entry = s.clip_selected
+                s.clip_status = "已复制到剪贴板"
+            }
+        }
+        .PasteSelected => {
+            if s.clip_selected != 0i64 {
+                s.pending_paste_entry = s.clip_selected
+                s.clip_status = ""
+            }
+        }
+        .CopyEntry { id } => {
+            s.pending_copy_entry = id
+            s.clip_status = "已复制到剪贴板"
+        }
+        .PasteEntry { id } => {
+            s.pending_paste_entry = id
+            s.clip_status = ""
+        }
+        .TogglePin { id } => {
+            let target = if id == 0i64 { s.clip_selected } else { id }
+            if target != 0i64 { s.pending_toggle_pin = target }
+        }
+        .DeleteEntry { id } => {
+            if id != 0i64 { s.pending_delete = id }
+        }
+        .DeleteSelected => {
+            if s.clip_selected != 0i64 { s.pending_delete = s.clip_selected }
+        }
+        .AskClear => {
+            s.confirm_clear = !s.confirm_clear
+            s.focus_field_ticks = 3u64
+        }
+        .ConfirmClear => {
+            if s.confirm_clear {
+                s.pending_clear = true
+                s.confirm_clear = false
+            }
+            s.focus_field_ticks = 3u64
+        }
+        .CancelClear => {
+            s.confirm_clear = false
+            s.focus_field_ticks = 3u64
+        }
+        .OpenSettings => {
+            if s.feature != FEATURE_SETTINGS {
+                s.settings_back_feature = s.feature
+            }
+            s.feature = FEATURE_SETTINGS
+            s.confirm_clear = false
+            s.settings_error = ""
+            s.settings_message = ""
+        }
+        .LeaveSettings => {
+            s.feature = s.settings_back_feature
+            s.focus_field_ticks = 3u64
+        }
+        .GesturePicked { index } => {
+            s.pending_gesture = if index == 0u64 { 0i64 } else { 1i64 }
+            s.settings_message = ""
+            s.settings_error = ""
+        }
+        .ToggleAutostart => {
+            s.pending_autostart = if s.launch_at_startup { 0i64 } else { 1i64 }
+            s.settings_message = ""
+            s.settings_error = ""
+        }
+        .HotkeyInputChanged { which, value } => {
+            if which < s.hotkey_inputs.len() {
+                s.hotkey_inputs[which] = value
+            }
+            if which < s.hotkey_status.len() {
+                s.hotkey_status[which] = ""
+            }
+            s.settings_error = ""
+            s.settings_message = ""
+        }
+        .SaveHotkey { which } => {
+            if which < s.hotkey_inputs.len() {
+                s.pending_hotkey_save = which
+                s.pending_hotkey_value = s.hotkey_inputs[which].clone()
+            }
+        }
+        .JsonTextChanged { value } => {
+            s.json_types = .None
+            if s.json_original is .Some(_) {
+                s.json_original = .Some(value)
+                s.json_message = ""
+                json_apply_filter(mut s)
+            } else {
+                s.json_text = value
+                s.json_error = ""
+                s.json_message = ""
+            }
+            mark_json_draft(mut s)
+        }
+        .JsonExprChanged { value } => {
+            s.json_expr = value
+            json_apply_filter(mut s)
+            mark_json_draft(mut s)
+        }
+        .JsonFormat { compact } => {
+            json_format(mut s, compact, false)
+            mark_json_draft(mut s)
+        }
+        .JsonEscape => {
+            json_transform(mut s, "escape")
+            mark_json_draft(mut s)
+        }
+        .JsonUnescape => {
+            json_transform(mut s, "unescape")
+            mark_json_draft(mut s)
+        }
+        .JsonTypescript => json_transform(mut s, "typescript")
+        .JsonCopy => {
+            if s.json_types is .Some(types) {
+                if types.len > 0u64 {
+                    s.pending_copy_text = .Some(types.clone())
+                    s.json_message = "已复制类型"
+                }
+            } else if s.json_text.len > 0u64 {
+                s.pending_copy_text = .Some(s.json_text.clone())
+                s.json_message = "已复制到剪贴板"
+            }
+        }
+        .JsonImportClipboard => s.pending_json_import = true
+        .JsonAdoptFilter => {
+            json_adopt_filter(mut s)
+            mark_json_draft(mut s)
+        }
+        .JsonResetFilter => {
+            json_reset_filter_action(mut s)
+            mark_json_draft(mut s)
+        }
+        .JsonCloseTypes => s.json_types = .None
+        .HttpMethodChanged { value } => { s.http_method = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpUrlChanged { value } => { s.http_url = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpHeaderName { index, value } => { update_header_name(mut s, index, value); mark_http_draft(mut s) }
+        .HttpHeaderValue { index, value } => { update_header_value(mut s, index, value); mark_http_draft(mut s) }
+        .HttpHeaderToggle { index } => { toggle_header(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpHeaderAdd => { s.http_headers.push(cliptools.http.Pair {}); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpHeaderRemove { index } => { remove_header(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpFormName { index, value } => { update_form_name(mut s, index, value); mark_http_draft(mut s) }
+        .HttpFormValue { index, value } => { update_form_value(mut s, index, value); mark_http_draft(mut s) }
+        .HttpFormToggle { index } => { toggle_form(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpFormAdd => { s.http_form.push(cliptools.http.Pair {}); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpFormRemove { index } => { remove_form(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpBodyTypePicked { index } => {
+            if index <= 2u64 {
+                s.http_body_type = index
+                s.http_error = ""
+                mark_http_draft(mut s)
+            }
+        }
+        .HttpBodyChanged { value } => { s.http_body = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpAuthPicked { index } => {
+            if index <= 2u64 {
+                s.http_auth_kind = index
+                s.http_error = ""
+                mark_http_draft(mut s)
+            }
+        }
+        .HttpAuthUserChanged { value } => { s.http_auth_user = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpAuthPassChanged { value } => { s.http_auth_pass = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpAuthTokenChanged { value } => { s.http_auth_token = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpTimeoutChanged { value } => { s.http_timeout = value; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpFollowToggle => { s.http_follow = !s.http_follow; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpInsecureToggle => { s.http_insecure = !s.http_insecure; s.http_error = ""; mark_http_draft(mut s) }
+        .HttpSend => {
+            if !s.http_sending {
+                s.http_pending_send = true
+                s.http_error = ""
+                s.http_message = ""
+                s.http_response = .None
+                s.http_cancel_requested = false
+                s.http_list_mode = HTTP_LIST_RESPONSE
+                s.http_clear_confirm = false
+                s.http_request_expanded = false
+            }
+        }
+        .HttpExpandToggle => s.http_request_expanded = !s.http_request_expanded
+        .HttpListMode { mode } => {
+            s.http_list_mode = if mode == HTTP_LIST_HISTORY { HTTP_LIST_HISTORY }
+                else if mode == HTTP_LIST_FAVORITES { HTTP_LIST_FAVORITES }
+                else { HTTP_LIST_RESPONSE }
+            s.http_clear_confirm = false
+            s.http_request_expanded = false
+            s.http_list_selected = 0i64
+            s.http_list_window_start = 0u64
+            refresh_http_list(mut s)
+            s.focus_field_ticks = 3u64
+        }
+        .HttpHistoryMove { delta } => move_http_selection(mut s, delta)
+        .HttpHistoryPage { delta } => {
+            http_list_page(mut s, delta)
+            s.focus_field_ticks = 3u64
+        }
+        .HttpHistoryLoad { id } => {
+            let target = if id == 0i64 { s.http_list_selected } else { id }
+            if target != 0i64 { s.http_pending_load = target }
+        }
+        .HttpHistoryFavorite { id } => {
+            let target = if id == 0i64 { s.http_list_selected } else { id }
+            if target != 0i64 { s.http_pending_favorite = target }
+        }
+        .HttpHistoryDelete { id } => {
+            let target = if id == 0i64 { s.http_list_selected } else { id }
+            if target != 0i64 { s.http_pending_delete = target }
+        }
+        .HttpHistoryClearAsk => s.http_clear_confirm = !s.http_clear_confirm
+        .HttpHistoryClearConfirm => {
+            if s.http_clear_confirm {
+                s.http_pending_clear = true
+                s.http_clear_confirm = false
+            }
+        }
+        .HttpHistoryClearCancel => s.http_clear_confirm = false
+        .HttpCancel => {
+            if s.http_sending {
+                s.http_cancel_requested = true
+            }
+        }
+        .HttpCopyResponse => {
+            if s.http_response is .Some(resp) {
+                if !resp.is_binary {
+                    s.pending_copy_text = .Some(resp.body.clone())
+                    s.http_message = "已复制响应正文"
+                }
+            }
+        }
+        .HttpCopyCurl => {
+            let request = http_request_from_state(s)
+            let exported = cliptools.http.export_curl(request)
+            s.pending_copy_text = .Some(exported)
+            s.http_message = "已复制 cURL"
+        }
+        .HttpImportCurlClipboard => s.pending_import_curl = true
+    }
+    if s.visible && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS {
+        let target = primary_field_id(s.feature)
+        if !target.is_none() {
+            cmds.focus(target)
+            s.focus_field_ticks -= 1u64
+        }
+    }
+}
+
+priv fn mark_http_draft(mut s: State) {
+    s.http_draft_dirty = true
+    s.http_draft_idle = 0u64
+}
+
+priv fn mark_json_draft(mut s: State) {
+    s.json_draft_dirty = true
+    s.json_draft_idle = 0u64
+}
+
+priv fn handle_escape(mut s: State) {
+    if s.feature == FEATURE_CLIPBOARD {
+        if s.confirm_clear {
+            s.confirm_clear = false
+        } else if s.clip_query.len > 0u64 {
+            s.clip_query = ""
+            refresh_clipboard_select_first(mut s)
+        } else {
+            s.visible = false
+        }
+    } else if s.feature == FEATURE_JSON {
+        if s.json_types is .Some(_) {
+            s.json_types = .None
+        } else if s.json_expr.len > 0u64 || s.json_original is .Some(_) {
+            json_reset_filter_action(mut s)
+        } else {
+            s.visible = false
+        }
+    } else if s.feature == FEATURE_SETTINGS {
+        s.feature = s.settings_back_feature
+        s.focus_field_ticks = 3u64
+    } else if s.feature == FEATURE_HTTP && s.http_request_expanded {
+        s.http_request_expanded = false
+        s.focus_field_ticks = 3u64
+    } else if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE {
+        s.http_list_mode = HTTP_LIST_RESPONSE
+        s.http_clear_confirm = false
+        s.focus_field_ticks = 3u64
+    } else {
+        s.visible = false
+    }
+}
+
+priv fn handle_hotkey(mut s: State, id: u32) {
+    let target = if id == 1u32 { FEATURE_CLIPBOARD } else if id == 2u32 { FEATURE_JSON } else if id == 3u32 { FEATURE_HTTP } else { 99u64 }
+    if target == 99u64 { return }
+    if s.visible && s.feature == target {
+        s.visible = false
+        s.confirm_clear = false
+        return
+    }
+    let was_visible = s.visible
+    s.feature = target
+    s.visible = true
+    s.focus_pending = true
+    s.focus_field_ticks = 3u64
+    s.confirm_clear = false
+    if !was_visible && target == FEATURE_CLIPBOARD {
+        prepare_clipboard_show(mut s)
+    }
+}
+
+priv fn handle_entry_click(mut s: State, id: i64) {
+    let double_click = s.last_click_id == id && s.tick_count <= s.last_click_tick + 3u64
+    s.clip_selected = id
+    s.last_click_id = id
+    s.last_click_tick = s.tick_count
+    refresh_detail(mut s)
+    s.clip_status = ""
+    let gesture = s.settings.settings.paste_gesture
+    if gesture is .SingleClick || double_click {
+        s.pending_paste_entry = id
+    }
+}
+
+priv fn update_header_name(mut s: State, index: u64, value: str) {
+    if index < s.http_headers.len() {
+        s.http_headers[index].name = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn update_header_value(mut s: State, index: u64, value: str) {
+    if index < s.http_headers.len() {
+        s.http_headers[index].value = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn toggle_header(mut s: State, index: u64) {
+    if index < s.http_headers.len() {
+        s.http_headers[index].enabled = !s.http_headers[index].enabled
+    }
+}
+priv fn remove_header(mut s: State, index: u64) {
+    if index < s.http_headers.len() {
+        let _ = s.http_headers.remove(index) ?? cliptools.http.Pair {}
+    }
+}
+priv fn update_form_name(mut s: State, index: u64, value: str) {
+    if index < s.http_form.len() {
+        s.http_form[index].name = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn update_form_value(mut s: State, index: u64, value: str) {
+    if index < s.http_form.len() {
+        s.http_form[index].value = value.clone()
+        s.http_error = ""
+    }
+}
+priv fn toggle_form(mut s: State, index: u64) {
+    if index < s.http_form.len() {
+        s.http_form[index].enabled = !s.http_form[index].enabled
+    }
+}
+priv fn remove_form(mut s: State, index: u64) {
+    if index < s.http_form.len() {
+        let _ = s.http_form.remove(index) ?? cliptools.http.Pair {}
+    }
+}

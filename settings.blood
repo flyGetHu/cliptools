@@ -1,0 +1,152 @@
+/// Persistent user settings: per-feature global hotkeys and the clipboard paste gesture.
+namespace cliptools
+
+pub const PLUGIN_CLIPBOARD: str = "com.cliptools.clipboard"
+pub const PLUGIN_JSON: str = "com.cliptools.json"
+pub const PLUGIN_HTTP: str = "com.cliptools.http"
+
+@derive(Show)
+pub struct SettingsError {
+    pub message: str
+}
+
+pub struct Settings {
+    pub clipboard_hotkey: str = "alt+space"
+    pub json_hotkey: str = "ctrl+alt+j"
+    pub http_hotkey: str = "ctrl+alt+h"
+    pub paste_gesture: PasteGesture = PasteGesture.DoubleClick
+}
+
+pub fn Settings.hotkey_for(s: Settings, plugin_id: str) -> Option<str> {
+    if plugin_id == PLUGIN_CLIPBOARD { .Some(s.clipboard_hotkey.clone()) }
+    else if plugin_id == PLUGIN_JSON { .Some(s.json_hotkey.clone()) }
+    else if plugin_id == PLUGIN_HTTP { .Some(s.http_hotkey.clone()) }
+    else { .None }
+}
+
+pub fn Settings.set_hotkey_value(mut s: Settings, plugin_id: str, value: str) -> bool {
+    if plugin_id == PLUGIN_CLIPBOARD { s.clipboard_hotkey = value.clone() }
+    else if plugin_id == PLUGIN_JSON { s.json_hotkey = value.clone() }
+    else if plugin_id == PLUGIN_HTTP { s.http_hotkey = value.clone() }
+    else { return false }
+    true
+}
+
+pub fn parse_settings(text: str) -> Settings fails { SettingsError } {
+    let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
+        fail SettingsError { message: "设置文件不是有效 JSON：${message}" }
+    }
+    let settings = Settings {}
+    let saved_clipboard: Option<str> = .None
+    let saved_json: Option<str> = .None
+    let saved_http: Option<str> = .None
+    match value {
+        .Object { fields } => {
+            for field in fields {
+                if field.key == "pluginHotkeys" {
+                    match field.value {
+                        .Object { fields: hotkeys } => {
+                            for item in hotkeys {
+                                match item.value {
+                                    .Str { value: v } => {
+                                        if item.key == PLUGIN_CLIPBOARD { saved_clipboard = .Some(v.clone()) }
+                                        else if item.key == PLUGIN_JSON { saved_json = .Some(v.clone()) }
+                                        else if item.key == PLUGIN_HTTP { saved_http = .Some(v.clone()) }
+                                    }
+                                    _ => ()
+                                }
+                            }
+                        }
+                        _ => ()
+                    }
+                } else if field.key == "clipboardPasteGesture" {
+                    match field.value {
+                        .Str { value: v } => {
+                            if v == "singleClick" { settings.paste_gesture = .SingleClick }
+                            else if v == "doubleClick" { settings.paste_gesture = .DoubleClick }
+                        }
+                        _ => ()
+                    }
+                }
+            }
+        }
+        _ => fail SettingsError { message: "设置文件顶层必须是 JSON 对象" }
+    }
+    if saved_clipboard is .Some(v) { settings.clipboard_hotkey = v }
+    if saved_json is .Some(v) { settings.json_hotkey = v }
+    if saved_http is .Some(v) { settings.http_hotkey = v }
+    settings
+}
+
+pub fn serialize_settings(s: Settings) -> str {
+    let out = "{\n  \"pluginHotkeys\": {\n"
+    out.push("    \"")
+    out.push(PLUGIN_CLIPBOARD)
+    out.push("\": ")
+    out.push(cliptools.json_quote(s.clipboard_hotkey))
+    out.push(",\n    \"")
+    out.push(PLUGIN_HTTP)
+    out.push("\": ")
+    out.push(cliptools.json_quote(s.http_hotkey))
+    out.push(",\n    \"")
+    out.push(PLUGIN_JSON)
+    out.push("\": ")
+    out.push(cliptools.json_quote(s.json_hotkey))
+    out.push("\n  },\n  \"clipboardPasteGesture\": ")
+    if s.paste_gesture is .SingleClick {
+        out.push("\"singleClick\"")
+    } else {
+        out.push("\"doubleClick\"")
+    }
+    out.push("\n}\n")
+    out
+}
+
+pub struct SettingsStore {
+    pub path: str = ""
+    pub settings: Settings = Settings {}
+    pub load_error: str = ""
+}
+
+pub fn SettingsStore.open(data_dir: str) -> SettingsStore needs { std.sys.Fs } {
+    let path = std.path.join(data_dir, "settings.json")
+    let store = SettingsStore { path, settings: Settings {}, load_error: "" }
+    let loaded = std.sys.Fs.read_text(store.path) ?? ""
+    if loaded.len > 0u64 {
+        let parsed = try { Option.Some(parse_settings(loaded)?) } catch { SettingsError { .. } => .None }
+        if parsed is .Some(value) {
+            store.settings = value
+        } else {
+            store.load_error = "设置文件无效，已使用默认值"
+        }
+    }
+    store
+}
+
+pub fn SettingsStore.get(store: SettingsStore) -> Settings {
+    store.settings.clone()
+}
+
+priv fn write_settings(path: str, settings: Settings) needs { std.sys.Fs } fails { SettingsError } {
+    let text = serialize_settings(settings)
+    let outcome = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } =>
+        fail SettingsError { message: "写入设置文件失败" }
+    }
+    let _ = outcome
+}
+
+pub fn SettingsStore.set_hotkey(mut store: SettingsStore, plugin_id: str, shortcut: str) needs { std.sys.Fs } fails { SettingsError } {
+    let next = store.settings.clone()
+    if !next.set_hotkey_value(plugin_id, shortcut) {
+        fail SettingsError { message: "未知插件" }
+    }
+    write_settings(store.path, next)?
+    store.settings = next
+}
+
+pub fn SettingsStore.set_paste_gesture(mut store: SettingsStore, gesture: PasteGesture) needs { std.sys.Fs } fails { SettingsError } {
+    let next = store.settings.clone()
+    next.paste_gesture = gesture
+    write_settings(store.path, next)?
+    store.settings = next
+}

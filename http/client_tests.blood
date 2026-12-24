@@ -1,0 +1,129 @@
+namespace cliptools.http.client_tests
+
+test "base64 encodes basic credentials" {
+    assert cliptools.http.base64_encode(std.bytes.of_str("user:pass")) == "dXNlcjpwYXNz"
+    assert cliptools.http.base64_encode(std.bytes.of_str("a")) == "YQ=="
+    assert cliptools.http.base64_encode(std.bytes.of_str("ab")) == "YWI="
+    assert cliptools.http.base64_encode(std.bytes.of_str("")) == ""
+}
+
+test "build request validates url timeout method and auth" {
+    let request = cliptools.http.new_request()
+    request.url = "http://localhost:3000/api"
+    request.method = "POST"
+    request.headers = [cliptools.http.Pair.new("X-Test", "yes"), cliptools.http.Pair.new("Content-Length", "999")]
+    request.body_type = .Raw
+    request.body = "hello"
+    let built = cliptools.http.build_request(request.clone())?
+    assert built.url == "http://localhost:3000/api"
+    assert built.has_body
+    assert built.body == "hello"
+    assert built.headers_blob.contains("X-Test: yes\r\n")
+    assert !built.headers_blob.contains("Content-Length")
+
+    let bad_timeout = cliptools.http.new_request()
+    bad_timeout.url = "http://localhost/"
+    bad_timeout.timeout_ms = 50u64
+    let failed = false
+    let r1 = try { Option.Some(cliptools.http.build_request(bad_timeout)?) } catch { cliptools.http.HttpError { .. } => .None }
+    if r1 is .None { failed = true }
+    assert failed
+
+    let bad_url = cliptools.http.new_request()
+    bad_url.url = "file:///tmp/x"
+    let failed2 = false
+    let r2 = try { Option.Some(cliptools.http.build_request(bad_url)?) } catch { cliptools.http.HttpError { .. } => .None }
+    if r2 is .None { failed2 = true }
+    assert failed2
+
+    let conflict = cliptools.http.new_request()
+    conflict.url = "http://localhost/"
+    conflict.headers = [cliptools.http.Pair.new("Authorization", "Bearer direct")]
+    conflict.auth = cliptools.http.Auth { kind: .Bearer, token: "x" }
+    let failed3 = false
+    let r3 = try { Option.Some(cliptools.http.build_request(conflict)?) } catch { cliptools.http.HttpError { .. } => .None }
+    if r3 is .None { failed3 = true }
+    assert failed3
+}
+
+test "build request percent-encodes unicode and spaces in URL path and query" {
+    let request = cliptools.http.new_request()
+    request.url = "http://localhost:3000/路径/你好?q=你好 世界&x=1#片段 2"
+    let built = cliptools.http.build_request(request)?
+    assert built.url == "http://localhost:3000/%E8%B7%AF%E5%BE%84/%E4%BD%A0%E5%A5%BD?q=%E4%BD%A0%E5%A5%BD%20%E4%B8%96%E7%95%8C&x=1#%E7%89%87%E6%AE%B5%202"
+    let existing = cliptools.http.new_request()
+    existing.url = "http://localhost:3000/api?q=a%2Bb&q=2"
+    let built2 = cliptools.http.build_request(existing)?
+    assert built2.url == "http://localhost:3000/api?q=a%2Bb&q=2"
+}
+
+test "build request encodes form and adds auth header" {
+    let request = cliptools.http.new_request()
+    request.url = "localhost:8080/form"
+    request.method = "POST"
+    request.body_type = .Form
+    request.form = [cliptools.http.Pair.new("q", "a b&="), cliptools.http.Pair.new("q", "中文")]
+    request.auth = cliptools.http.Auth { kind: .Basic, username: "user", password: "pass" }
+    let built = cliptools.http.build_request(request)?
+    assert built.url == "http://localhost:8080/form"
+    assert built.body == "q=a+b%26%3D&q=%E4%B8%AD%E6%96%87"
+    assert built.headers_blob.contains("Content-Type: application/x-www-form-urlencoded\r\n")
+    assert built.headers_blob.contains("Authorization: Basic dXNlcjpwYXNz\r\n")
+    let bearer = cliptools.http.new_request()
+    bearer.url = "https://localhost/"
+    bearer.auth = cliptools.http.Auth { kind: .Bearer, token: "tok" }
+    let b2 = cliptools.http.build_request(bearer)?
+    assert b2.headers_blob.contains("Authorization: Bearer tok\r\n")
+}
+
+priv fn append_u32(mut b: std.bytes.Bytes, v: u32) {
+    b.push_u32_le(v)
+}
+
+priv fn append_u64(mut b: std.bytes.Bytes, v: u64) {
+    b.push_u64_le(v)
+}
+
+test "decode response parses status headers url and body" {
+    let raw = std.bytes.Bytes.new()
+    append_u32(mut raw, 201u32)
+    append_u32(mut raw, 0u32)
+    append_u32(mut raw, 1u32)
+    append_u32(mut raw, 2u32)
+    append_u64(mut raw, 42u64)
+    append_u64(mut raw, 5u64)
+    let url = "http://localhost/done"
+    let h1n = "content-type"
+    let h1v = "application/json"
+    let h2n = "x-id"
+    let h2v = "7"
+    let hblob = std.bytes.Bytes.new()
+    append_u32(mut hblob, h1n.len().to_u32())
+    hblob.push_str(h1n)
+    append_u32(mut hblob, h1v.len().to_u32())
+    hblob.push_str(h1v)
+    append_u32(mut hblob, h2n.len().to_u32())
+    hblob.push_str(h2n)
+    append_u32(mut hblob, h2v.len().to_u32())
+    hblob.push_str(h2v)
+    let body = "{\"ok\":true}"
+    append_u32(mut raw, url.len().to_u32())
+    append_u32(mut raw, hblob.len().to_u32())
+    append_u32(mut raw, body.len().to_u32())
+    append_u32(mut raw, 0u32)
+    raw.push_str(url)
+    raw.push_bytes(hblob.view_of())
+    raw.push_str(body)
+    let response = cliptools.http.decode_response(raw.into_vec()) ?? return
+    assert response.status == 201u32
+    assert response.url == url
+    assert response.duration_ms == 42u64
+    assert response.size == 5u64
+    assert response.headers.len() == 2u64
+    assert response.headers[0].name == "content-type"
+    assert response.headers[0].value == "application/json"
+    assert response.headers[1].value == "7"
+    assert response.body == body
+    assert !response.is_binary
+    assert response.truncated
+}

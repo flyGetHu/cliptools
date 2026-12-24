@@ -1,0 +1,400 @@
+/// Shared clipboard, history, and settings value types plus text helpers.
+namespace cliptools
+
+@derive(Copy, Eq, Show)
+pub enum EntryKind {
+    Text
+    RichText
+    Image
+    Files
+}
+
+pub fn EntryKind.to_code(k: EntryKind) -> i64 {
+    match k {
+        .Text => 1i64
+        .RichText => 2i64
+        .Image => 3i64
+        .Files => 4i64
+    }
+}
+
+pub fn EntryKind.from_code(code: i64) -> Option<EntryKind> {
+    match code {
+        1i64 => .Some(.Text)
+        2i64 => .Some(.RichText)
+        3i64 => .Some(.Image)
+        4i64 => .Some(.Files)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum HistoryCategory {
+    All
+    Text
+    Image
+    File
+    Star
+}
+
+pub fn HistoryCategory.from_name(name: str) -> HistoryCategory {
+    if name == "text" { .Text }
+    else if name == "image" { .Image }
+    else if name == "file" { .File }
+    else if name == "star" { .Star }
+    else { .All }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PasteGesture {
+    DoubleClick
+    SingleClick
+}
+
+pub const HISTORY_LIMIT: i64 = 500i64
+pub const PREVIEW_CHARS: u64 = 500u64
+pub const MAX_LIST_LIMIT: i64 = 1000i64
+
+pub struct ClipboardEntry {
+    pub id: i64 = 0i64
+    pub kind: EntryKind = EntryKind.Text
+    pub text: Option<str> = .None
+    pub text_length: u64 = 0u64
+    pub html: Option<str> = .None
+    pub rtf: Option<str> = .None
+    pub blob_path: Option<str> = .None
+    pub files: Vec<str> = []
+    pub pinned: bool = false
+    pub created_at: i64 = 0i64
+    pub content_hash: str = ""
+    pub image_width: u32 = 0u32
+    pub image_height: u32 = 0u32
+}
+
+pub struct NewEntry {
+    pub kind: EntryKind = EntryKind.Text
+    pub text: Option<str> = .None
+    pub html: Option<str> = .None
+    pub rtf: Option<str> = .None
+    pub image_png: Option<Vec<u8>> = .None
+    pub files: Vec<str> = []
+    pub content_hash: str = ""
+    pub image_width: u32 = 0u32
+    pub image_height: u32 = 0u32
+}
+
+/// Reads PNG IHDR dimensions without decoding pixel data; returns (0, 0) for invalid input.
+pub fn png_dimensions(data: [u8]) -> (u32, u32) {
+    if data.len < 24u64 { return (0u32, 0u32) }
+    if data[0u64] != 137u8 || data[1u64] != 80u8 || data[2u64] != 78u8 || data[3u64] != 71u8 { return (0u32, 0u32) }
+    let w = (data[16u64].to_u32() << 24u32) | (data[17u64].to_u32() << 16u32)
+        | (data[18u64].to_u32() << 8u32) | data[19u64].to_u32()
+    let h = (data[20u64].to_u32() << 24u32) | (data[21u64].to_u32() << 16u32)
+        | (data[22u64].to_u32() << 8u32) | data[23u64].to_u32()
+    (w, h)
+}
+
+pub struct HistoryPage {
+    pub entries: Vec<ClipboardEntry> = []
+    pub total: i64 = 0i64
+    pub favorite_count: i64 = 0i64
+}
+
+/// Whether a clipboard format payload tells monitors to skip this copy.
+priv fn excludes_history(value: [u8]) -> bool {
+    if value.len >= 4u64 && value[0] == 0u8 && value[1] == 0u8 && value[2] == 0u8 && value[3] == 0u8 {
+        return true
+    }
+    value.len == 1u64 && value[0] == 48u8
+}
+
+/// Windows CF_HTML stores a "Version:...StartHTML:..." header before the fragment.
+pub fn strip_cfhtml_header(html: str) -> str {
+    let body = html.clone()
+    if body.starts_with("Version:") {
+        let idx = body.find("<") ?? body.len()
+        if idx < body.len() {
+            body = body[idx..body.len()].clone()
+        }
+    }
+    let start_marker = "<!--StartFragment-->"
+    let end_marker = "<!--EndFragment-->"
+    let start = body.find(start_marker) ?? body.len
+    if start < body.len {
+        let content_start = start + start_marker.len
+        if content_start <= body.len {
+            let rel_end = body[content_start..body.len()].find(end_marker) ?? (body.len - content_start)
+            if content_start + rel_end < body.len {
+                return body[content_start..content_start + rel_end].clone()
+            }
+        }
+    }
+    body
+}
+
+priv fn is_block_tag(name: str) -> bool {
+    name == "p" || name == "div" || name == "br" || name == "li" || name == "ul" || name == "ol"
+        || name == "tr" || name == "table" || name == "blockquote" || name == "pre" || name == "hr"
+        || name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5"
+}
+
+priv fn parse_hex_codepoint(digits: str) -> Option<u32> {
+    if digits.len == 0u64 || digits.len > 8u64 { return .None }
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < digits.len {
+        let c = digits.byte(i)
+        let d: u64 = if c >= 48u8 && c <= 57u8 { (c - 48u8).to_u64() }
+            else if c >= 97u8 && c <= 102u8 { (c - 87u8).to_u64() }
+            else if c >= 65u8 && c <= 70u8 { (c - 55u8).to_u64() }
+            else { return .None }
+        v = v * 16u64 + d
+        if v > 1114111u64 { return .None }
+        i += 1u64
+    }
+    if v >= 55296u64 && v <= 57343u64 { return .None }
+    .Some(v.to_u32())
+}
+
+priv fn decode_entity(entity: str) -> Option<u32> {
+    if entity == "amp" { return .Some(38u32) }
+    if entity == "lt" { return .Some(60u32) }
+    if entity == "gt" { return .Some(62u32) }
+    if entity == "quot" { return .Some(34u32) }
+    if entity == "apos" { return .Some(39u32) }
+    if entity == "nbsp" { return .Some(160u32) }
+    if entity.starts_with("#x") || entity.starts_with("#X") {
+        let digits = entity[2..entity.len()].clone()
+        return parse_hex_codepoint(digits)
+    }
+    if entity.starts_with("#") {
+        let digits = entity[1..entity.len()].clone()
+        if digits.len == 0u64 { return .None }
+        let v = std.text.parse_u64(digits) ?? return .None
+        if v > 1114111u64 || (v >= 55296u64 && v <= 57343u64) { return .None }
+        return .Some(v.to_u32())
+    }
+    .None
+}
+/// Extracts readable plain text from an HTML fragment for preview and search.
+pub fn html_to_text(html: str) -> str {
+    let raw = std.bytes.Bytes.new()
+    let bytes: [u8] = html
+    let i: u64 = 0u64
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == 60u8 {
+            let tag_end = i + 1u64
+            while tag_end < bytes.len && bytes[tag_end] != 62u8 { tag_end += 1u64 }
+            let k = i + 1u64
+            if k < bytes.len && bytes[k] == 47u8 { k += 1u64 }
+            let name = ""
+            while k < tag_end {
+                let c = bytes[k]
+                if (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) {
+                    let lc = std.text.ascii_lower(c)
+                    name.push_ascii(std.text.Ascii(lc))
+                } else {
+                    break
+                }
+                k += 1u64
+            }
+            if is_block_tag(name) { raw.push_byte(10u8) }
+            i = if tag_end < bytes.len { tag_end + 1u64 } else { bytes.len }
+        } else if b == 38u8 {
+            let entity_start = i + 1u64
+            let j = entity_start
+            let entity = ""
+            let decoded: Option<u32> = .None
+            while j < bytes.len && j - entity_start < 10u64 {
+                let c = bytes[j]
+                if c == 59u8 {
+                    decoded = decode_entity(entity)
+                    if decoded is .Some(_) { j += 1u64 }
+                    break
+                }
+                if (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 35u8 {
+                    entity.push_byte(c)
+                    j += 1u64
+                } else {
+                    break
+                }
+            }
+            if decoded is .Some(cp) {
+                raw.push_scalar(cp)
+                i = j
+            } else {
+                raw.push_byte(38u8)
+                raw.push_str(entity)
+                i = entity_start + entity.len
+            }
+        } else {
+            raw.push_byte(b)
+            i += 1u64
+        }
+    }
+    let raw_str = raw.into_str_lossy()
+    let raw_bytes: [u8] = raw_str
+    let collapsed = std.bytes.Bytes.new()
+    let in_space = false
+    let idx: u64 = 0u64
+    while idx < raw_bytes.len {
+        let b = raw_bytes[idx]
+        let is_nbsp = b == 194u8 && idx + 1u64 < raw_bytes.len && raw_bytes[idx + 1u64] == 160u8
+        let is_space = b == 32u8 || b == 9u8 || is_nbsp
+        if is_space {
+            if !in_space && (collapsed.len() == 0u64 || collapsed.byte(collapsed.len() - 1u64) != 10u8) {
+                collapsed.push_byte(32u8)
+            }
+            in_space = true
+            idx += if is_nbsp { 2u64 } else { 1u64 }
+        } else {
+            collapsed.push_byte(b)
+            in_space = false
+            idx += 1u64
+        }
+    }
+    let collapsed_str = collapsed.into_str_lossy()
+    let cb: [u8] = collapsed_str
+    let result = std.bytes.Bytes.new()
+    let newline_run = false
+    let ri: u64 = 0u64
+    while ri < cb.len {
+        let b = cb[ri]
+        if b == 10u8 {
+            if !newline_run { result.push_byte(10u8) }
+            newline_run = true
+        } else {
+            newline_run = false
+            result.push_byte(b)
+        }
+        ri += 1u64
+    }
+    result.into_str_lossy().trim()
+}
+
+/// xxHash64 with seed 0, matching the Rust store's content fingerprint.
+@budget(max_heap_allocs: 0)
+pub fn xxhash64(data: [u8]) -> u64 {
+    let p1: u64 = 11400714785074694791u64
+    let p2: u64 = 14029467366897019727u64
+    let p3: u64 = 1609587929392839161u64
+    let p4: u64 = 9650029242287828579u64
+    let p5: u64 = 2870177450012600261u64
+    let n = data.len
+    let i: u64 = 0u64
+    let h: u64 = 0u64
+    if n >= 32u64 {
+        let v1: u64 = p1.wrapping_add(p2)
+        let v2: u64 = p2
+        let v3: u64 = 0u64
+        let v4: u64 = 0u64.wrapping_sub(p1)
+        while i + 32u64 <= n {
+            v1 = xx_round(v1, std.bytes.load_u64_le(data, i))
+            v2 = xx_round(v2, std.bytes.load_u64_le(data, i + 8u64))
+            v3 = xx_round(v3, std.bytes.load_u64_le(data, i + 16u64))
+            v4 = xx_round(v4, std.bytes.load_u64_le(data, i + 24u64))
+            i += 32u64
+        }
+        h = std.u64.rotate_left(v1, 1u64)
+            .wrapping_add(std.u64.rotate_left(v2, 7u64))
+            .wrapping_add(std.u64.rotate_left(v3, 12u64))
+            .wrapping_add(std.u64.rotate_left(v4, 18u64))
+        h = xx_merge(h, v1)
+        h = xx_merge(h, v2)
+        h = xx_merge(h, v3)
+        h = xx_merge(h, v4)
+    } else {
+        h = p5
+    }
+    h = h.wrapping_add(n)
+    while i + 8u64 <= n {
+        let k1 = xx_round(0u64, std.bytes.load_u64_le(data, i))
+        h = h ^ k1
+        h = std.u64.rotate_left(h, 27u64).wrapping_mul(p1).wrapping_add(p4)
+        i += 8u64
+    }
+    if i + 4u64 <= n {
+        h = h ^ std.bytes.load_u32_le(data, i).to_u64().wrapping_mul(p1)
+        h = std.u64.rotate_left(h, 23u64).wrapping_mul(p2).wrapping_add(p3)
+        i += 4u64
+    }
+    while i < n {
+        h = h ^ data[i].to_u64().wrapping_mul(p5)
+        h = std.u64.rotate_left(h, 11u64).wrapping_mul(p1)
+        i += 1u64
+    }
+    h = h ^ (h >> 33u64)
+    h = h.wrapping_mul(p2)
+    h = h ^ (h >> 29u64)
+    h = h.wrapping_mul(p3)
+    h ^ (h >> 32u64)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn xx_round(acc: u64, input: u64) -> u64 {
+    let p1: u64 = 11400714785074694791u64
+    let p2: u64 = 14029467366897019727u64
+    std.u64.rotate_left(acc.wrapping_add(input.wrapping_mul(p2)), 31u64).wrapping_mul(p1)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn xx_merge(acc: u64, value: u64) -> u64 {
+    let p1: u64 = 11400714785074694791u64
+    let p4: u64 = 9650029242287828579u64
+    let mixed = acc ^ xx_round(0u64, value)
+    mixed.wrapping_mul(p1).wrapping_add(p4)
+}
+
+/// Stable content fingerprint over the entry kind and its content parts.
+pub fn hash_parts(kind: EntryKind, parts: Vec<Vec<u8>>) -> str {
+    let all = std.bytes.Bytes.new()
+    let code = kind.to_code().to_u64()
+    let shift: u64 = 0u64
+    while shift < 64u64 {
+        all.push_byte(((code >> shift) & 255u64).to_u8())
+        shift += 8u64
+    }
+    for part in parts {
+        all.push_bytes(part.view_of())
+        all.push_byte(255u8)
+    }
+    let h = xxhash64(all.view_of())
+    let out = ""
+    let hex = "0123456789abcdef"
+    let k: u64 = 0u64
+    while k < 16u64 {
+        let sh = 60u64 - k * 4u64
+        let nib = (h >> sh) & 15u64
+        out.push(hex[nib..nib + 1u64])
+        k += 1u64
+    }
+    out
+}
+
+/// JSON string literal for a string value.
+pub fn json_quote(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(34u8)
+    for b in std.bytes.of_str(s) {
+        if b == 34u8 { out.push_str("\\\"") }
+        else if b == 92u8 { out.push_str("\\\\") }
+        else if b == 10u8 { out.push_str("\\n") }
+        else if b == 13u8 { out.push_str("\\r") }
+        else if b == 9u8 { out.push_str("\\t") }
+        else if b == 8u8 { out.push_str("\\b") }
+        else if b == 12u8 { out.push_str("\\f") }
+        else if b < 32u8 {
+            out.push_str("\\u00")
+            let hi = b / 16u8
+            let lo = b % 16u8
+            let hex = "0123456789abcdef"
+            out.push_str(hex[hi.to_u64()..hi.to_u64() + 1u64])
+            out.push_str(hex[lo.to_u64()..lo.to_u64() + 1u64])
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(34u8)
+    out.into_str_lossy()
+}

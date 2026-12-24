@@ -1,0 +1,550 @@
+/// Clipboard history store backed by an atomic JSON snapshot plus PNG blobs in a blobs folder.
+namespace cliptools
+
+@derive(Show)
+pub struct StoreError {
+    pub message: str
+}
+
+pub enum RecordOutcome {
+    Inserted { entry: ClipboardEntry }
+    UpdatedExisting { entry: ClipboardEntry }
+}
+
+pub struct Store {
+    pub data_dir: str = ""
+    pub blobs_dir: str = ""
+    pub path: str = ""
+    pub entries: Vec<ClipboardEntry> = []
+    pub next_id: i64 = 1i64
+}
+
+pub fn char_count(text: str) -> u64 {
+    let n = 0u64
+    for c in std.text.chars(text) {
+        let _ = c
+        n += 1u64
+    }
+    n
+}
+
+priv fn slice_chars(text: str, start: u64, max: u64) -> (str, bool) {
+    let out = ""
+    let idx = 0u64
+    let taken = 0u64
+    let more = false
+    for c in std.text.chars(text) {
+        if idx >= start {
+            if taken < max {
+                out.push_scalar(c)
+                taken += 1u64
+            } else {
+                more = true
+                break
+            }
+        }
+        idx += 1u64
+    }
+    (out, more)
+}
+
+/// Builds the list preview: up to 500 characters, centered near the first match.
+pub fn search_preview(text: str, query: str) -> str {
+    let match_char = 0u64
+    if query.len > 0u64 {
+        let lower_text = std.text.lower(text)
+        let lower_query = std.text.lower(query)
+        let pos = lower_text.find(lower_query) ?? lower_text.len
+        if pos < lower_text.len {
+            let before = lower_text[0u64..pos].clone()
+            match_char = char_count(before)
+        }
+    }
+    let start = if match_char > 60u64 { match_char - 60u64 } else { 0u64 }
+    let pair = slice_chars(text, start, PREVIEW_CHARS)
+    let snippet = pair.0
+    let longer = pair.1
+    let body = if longer { "${snippet}…" } else { snippet }
+    if start > 0u64 { "…${body}" } else { body }
+}
+
+priv fn preview_entry(entry: ClipboardEntry, query: str) -> ClipboardEntry {
+    let result = entry.clone()
+    let full_text = entry.text
+    if full_text is .Some(text) {
+        let preview = search_preview(text, query)
+        result.text = .Some(preview)
+        if text.len > 0u64 {
+            result.text_length = char_count(text)
+        } else {
+            result.text_length = 0u64
+        }
+    } else {
+        result.text = .None
+        result.text_length = 0u64
+    }
+    result.html = .None
+    result.rtf = .None
+    result
+}
+
+pub fn Store.open(data_dir: str) -> Store needs { std.sys.Fs } fails { StoreError } {
+    let blobs_dir = std.path.join(data_dir, "blobs")
+    let path = std.path.join(data_dir, "history.json")
+    try { std.sys.Fs.make_dir_all(blobs_dir)? } catch { std.sys.IoError { .. } =>
+        fail StoreError { message: "创建数据目录失败" }
+    }
+    let store = Store { data_dir: data_dir.clone(), blobs_dir, path }
+    let present = try { std.sys.Fs.exists(store.path)? } catch { std.sys.IoError { .. } =>
+        fail StoreError { message: "读取历史文件失败" }
+    }
+    if !present { return store }
+    let text = try { std.sys.Fs.read_text(store.path)? } catch {
+        std.sys.IoError { .. } => fail StoreError { message: "读取历史文件失败" }
+        std.Malformed { .. } => fail StoreError { message: "历史文件不是有效 UTF-8" }
+    }
+    if text.trim().len == 0u64 { return store }
+    try { store.load(text)? } catch { StoreError { message } =>
+        fail StoreError { message: "历史文件损坏：${message}" }
+    }
+    let max_id = 0i64
+    for entry in store.entries {
+        if entry.id > max_id { max_id = entry.id }
+    }
+    store.next_id = max_id + 1i64
+    store
+}
+
+priv fn Store.load(mut store: Store, text: str) fails { StoreError } {
+    let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
+        fail StoreError { message: message.clone() }
+    }
+    match value {
+        .Object { fields } => {
+            for field in fields {
+                if field.key == "entries" {
+                    match field.value {
+                        .Array { items } => {
+                            for item in items {
+                                if parse_entry(item.clone()) is .Some(entry) {
+                                    store.entries.push(entry)
+                                }
+                            }
+                        }
+                        _ => fail StoreError { message: "entries 必须是数组" }
+                    }
+                }
+            }
+        }
+        _ => fail StoreError { message: "顶层必须是对象" }
+    }
+    sort_entries(mut store.entries)
+}
+
+priv fn field_of(value: cliptools.json.Value, key: str) -> Option<cliptools.json.Value> {
+    match value {
+        .Object { fields } => {
+            for field in fields {
+                if field.key == key { return .Some(field.value.clone()) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn json_str(value: cliptools.json.Value) -> Option<str> {
+    match value {
+        .Str { value: s } => .Some(s.clone())
+        .Null => .None
+        .Bool { .. } => .None
+        .Number { .. } => .None
+        .Array { .. } => .None
+        .Object { .. } => .None
+    }
+}
+
+
+
+priv fn parse_entry(value: cliptools.json.Value) -> Option<ClipboardEntry> {
+    match value {
+        .Object { .. } => {
+            let entry = ClipboardEntry {}
+            if field_of(value, "id") is .Some(v) {
+                match v {
+                    .Number { value: raw } => entry.id = std.text.parse_i64(raw) ?? 0i64
+                    _ => ()
+                }
+            }
+            if field_of(value, "kind") is .Some(v) {
+                match v {
+                    .Number { value: raw } => {
+                        let code = std.text.parse_i64(raw) ?? 0i64
+                        entry.kind = EntryKind.from_code(code) ?? .Text
+                    }
+                    _ => ()
+                }
+            }
+            if field_of(value, "text") is .Some(v) {
+                let maybe = json_str(v)
+                if maybe is .Some(s) { entry.text = .Some(s) }
+            }
+            if field_of(value, "html") is .Some(v) {
+                let maybe = json_str(v)
+                if maybe is .Some(s) { entry.html = .Some(s) }
+            }
+            if field_of(value, "rtf") is .Some(v) {
+                let maybe = json_str(v)
+                if maybe is .Some(s) { entry.rtf = .Some(s) }
+            }
+            if field_of(value, "blob_path") is .Some(v) {
+                let maybe = json_str(v)
+                if maybe is .Some(s) { entry.blob_path = .Some(s) }
+            }
+            if field_of(value, "content_hash") is .Some(v) {
+                let maybe = json_str(v)
+                if maybe is .Some(s) { entry.content_hash = s }
+            }
+            if field_of(value, "pinned") is .Some(v) {
+                match v {
+                    .Bool { value: b } => entry.pinned = b
+                    _ => ()
+                }
+            }
+            if field_of(value, "created_at") is .Some(v) {
+                match v {
+                    .Number { value: raw } => entry.created_at = std.text.parse_i64(raw) ?? 0i64
+                    _ => ()
+                }
+            }
+            if field_of(value, "files") is .Some(v) {
+                match v {
+                    .Array { items } => {
+                        for item in items {
+                            if json_str(item) is .Some(s) { entry.files.push(s) }
+                        }
+                    }
+                    _ => ()
+                }
+            }
+            if field_of(value, "width") is .Some(v) {
+                match v {
+                    .Number { value: raw } => entry.image_width = (std.text.parse_u64(raw) ?? 0u64).to_u32()
+                    _ => ()
+                }
+            }
+            if field_of(value, "height") is .Some(v) {
+                match v {
+                    .Number { value: raw } => entry.image_height = (std.text.parse_u64(raw) ?? 0u64).to_u32()
+                    _ => ()
+                }
+            }
+            entry.text_length = if entry.text is .Some(t) { char_count(t) } else { 0u64 }
+            .Some(entry)
+        }
+        _ => .None
+    }
+}
+
+priv fn is_newer(a: ClipboardEntry, b: ClipboardEntry) -> bool {
+    if a.created_at != b.created_at { a.created_at > b.created_at }
+    else { a.id > b.id }
+}
+
+priv fn sort_entries(mut entries: Vec<ClipboardEntry>) {
+    let i = 1u64
+    while i < entries.len() {
+        let j = i
+        while j > 0u64 {
+            if is_newer(entries[j], entries[j - 1u64]) {
+                entries.swap(j, j - 1u64)
+                j -= 1u64
+            } else {
+                break
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn insert_sorted(mut entries: Vec<ClipboardEntry>, entry: ClipboardEntry) {
+    entries.push(entry.clone())
+    let j = entries.len() - 1u64
+    while j > 0u64 {
+        if is_newer(entries[j], entries[j - 1u64]) {
+            entries.swap(j, j - 1u64)
+            j -= 1u64
+        } else {
+            break
+        }
+    }
+}
+
+pub fn Store.close(store: Store) {
+    let _ = store
+}
+
+priv fn entry_json(entry: ClipboardEntry) -> str {
+    let out = "{\"id\":"
+    std.text.push_i64(mut out, entry.id)
+    out.push(",\"kind\":")
+    std.text.push_i64(mut out, entry.kind.to_code())
+    out.push(",\"text\":")
+    if entry.text is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
+    out.push(",\"html\":")
+    if entry.html is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
+    out.push(",\"rtf\":")
+    if entry.rtf is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
+    out.push(",\"blob_path\":")
+    if entry.blob_path is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
+    out.push(",\"files\":[")
+    let fi = 0u64
+    for file in entry.files {
+        if fi > 0u64 { out.push(",") }
+        out.push(cliptools.json_quote(file))
+        fi += 1u64
+    }
+    out.push("],\"pinned\":")
+    out.push(if entry.pinned { "true" } else { "false" })
+    out.push(",\"created_at\":")
+    std.text.push_i64(mut out, entry.created_at)
+    out.push(",\"content_hash\":")
+    out.push(cliptools.json_quote(entry.content_hash))
+    out.push(",\"width\":")
+    std.text.push_u64(mut out, entry.image_width.to_u64())
+    out.push(",\"height\":")
+    std.text.push_u64(mut out, entry.image_height.to_u64())
+    out.push("}")
+    out
+}
+
+priv fn persist(store: Store) needs { std.sys.Fs } fails { StoreError } {
+    let out = "{\"version\":1,\"entries\":["
+    let i = 0u64
+    while i < store.entries.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(entry_json(store.entries[i].clone()))
+        i += 1u64
+    }
+    out.push("]}\n")
+    try { std.sys.Fs.write_atomic(store.path, std.bytes.of_str(out))? } catch { std.sys.IoError { .. } =>
+        fail StoreError { message: "写入历史文件失败" }
+    }
+}
+
+priv fn ensure_hash(entry: NewEntry) -> str {
+    if entry.content_hash.len > 0u64 { return entry.content_hash.clone() }
+    let parts: Vec<Vec<u8>> = []
+    if entry.kind is .Files {
+        let joined = ""
+        let i = 0u64
+        while i < entry.files.len() {
+            if i > 0u64 { joined.push("\u{0}") }
+            joined.push(entry.files[i])
+            i += 1u64
+        }
+        parts.push(std.bytes.of_str(joined))
+    } else if entry.kind is .Image {
+        if entry.image_png is .Some(png) { parts.push(png.clone()) }
+    } else {
+        if entry.text is .Some(t) { parts.push(std.bytes.of_str(t)) }
+        if entry.html is .Some(h) { parts.push(std.bytes.of_str(h)) }
+        if entry.rtf is .Some(r) { parts.push(std.bytes.of_str(r)) }
+    }
+    hash_parts(entry.kind, parts)
+}
+
+priv fn delete_blob_if_owned(store: Store, path: str) needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? ""
+    if parent == store.blobs_dir {
+        let _ = std.sys.Fs.remove(path) ?? ()
+    }
+}
+
+pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOutcome needs { std.sys.Fs } fails { StoreError } {
+    let next = entry.clone()
+    let has_text = match next.text {
+        .Some(t) => t.trim().len > 0u64
+        .None => false
+    }
+    if !has_text {
+        if next.html is .Some(html) {
+            next.text = .Some(html_to_text(html))
+        } else {
+            next.text = .None
+        }
+    }
+    let hash = ensure_hash(next)
+    next.content_hash = hash.clone()
+    let new_blob_path: Option<str> = .None
+    if next.image_png is .Some(png) {
+        let blob_path = std.path.join(store.blobs_dir, "${hash}.png")
+        try { std.sys.Fs.write(blob_path.clone(), png.clone())? } catch { std.sys.IoError { .. } =>
+            fail StoreError { message: "写入图片文件失败" }
+        }
+        new_blob_path = .Some(blob_path)
+    }
+    let existing: Option<u64> = .None
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].content_hash == hash {
+            existing = .Some(i)
+            break
+        }
+        i += 1u64
+    }
+    if existing is .Some(idx) {
+        let updated = store.entries[idx].clone()
+        updated.created_at = now_ms
+        updated.text_length = if updated.text is .Some(t) { char_count(t) } else { 0u64 }
+        // Remove and reinsert so the bumped entry keeps recency ordering.
+        store.entries[idx] = updated.clone()
+        let pos = idx
+        while pos > 0u64 {
+            if is_newer(store.entries[pos], store.entries[pos - 1u64]) {
+                store.entries.swap(pos, pos - 1u64)
+                pos -= 1u64
+            } else {
+                break
+            }
+        }
+        persist(store)?
+        return RecordOutcome.UpdatedExisting { entry: updated }
+    }
+    let inserted = ClipboardEntry {
+        id: store.next_id
+        kind: next.kind
+        text: next.text
+        html: next.html
+        rtf: next.rtf
+        blob_path: new_blob_path
+        files: next.files
+        pinned: false
+        created_at: now_ms
+        content_hash: next.content_hash
+        text_length: 0u64
+        image_width: next.image_width
+        image_height: next.image_height
+    }
+    inserted.text_length = if inserted.text is .Some(t) { char_count(t) } else { 0u64 }
+    store.next_id += 1i64
+    insert_sorted(mut store.entries, inserted.clone())
+    enforce_limit(mut store, HISTORY_LIMIT)
+    persist(store)?
+    RecordOutcome.Inserted { entry: inserted }
+}
+
+pub fn Store.enforce_limit(mut store: Store, keep: i64) needs { std.sys.Fs } {
+    // Entries are ordered newest first, so unpinned entries beyond `keep` are victims.
+    let seen = 0i64
+    let i = 0u64
+    while i < store.entries.len() {
+        if !store.entries[i].pinned {
+            if seen >= keep {
+                let victim = store.entries[i].clone()
+                let _ = store.entries.remove(i) ?? victim.clone()
+                if victim.blob_path is .Some(path) {
+                    delete_blob_if_owned(store, path)
+                }
+                continue
+            }
+            seen += 1i64
+        }
+        i += 1u64
+    }
+}
+
+pub fn Store.clear_unpinned(mut store: Store) needs { std.sys.Fs } fails { StoreError } {
+    enforce_limit(mut store, 0i64)
+    persist(store)?
+}
+
+pub fn Store.get(store: Store, id: i64) -> Option<ClipboardEntry> {
+    for entry in store.entries {
+        if entry.id == id {
+            let found = entry.clone()
+            found.text_length = if found.text is .Some(t) { char_count(t) } else { 0u64 }
+            return .Some(found)
+        }
+    }
+    .None
+}
+
+pub fn Store.toggle_pin(mut store: Store, id: i64) -> Option<ClipboardEntry> needs { std.sys.Fs } fails { StoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            store.entries[i].pinned = !store.entries[i].pinned
+            persist(store)?
+            return .Some(store.entries[i].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn Store.delete(mut store: Store, id: i64) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            let victim = store.entries[i].clone()
+            let _ = store.entries.remove(i) ?? victim.clone()
+            if victim.blob_path is .Some(path) {
+                delete_blob_if_owned(store, path)
+            }
+            persist(store)?
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, category: HistoryCategory) -> HistoryPage {
+    let q = query.trim()
+    let lower_q = std.text.lower(q)
+    let total = 0i64
+    let favorite_count = 0i64
+    let entries: Vec<ClipboardEntry> = []
+    let skipped = 0i64
+    let taken = 0i64
+    let safe_limit = if limit < 1i64 { 1i64 } else if limit > MAX_LIST_LIMIT { MAX_LIST_LIMIT } else { limit }
+    let safe_offset = if offset < 0i64 { 0i64 } else { offset }
+    for entry in store.entries {
+        let matches_query = q.len == 0u64 || entry_matches_query(entry, lower_q)
+        if !matches_query { continue }
+        if entry.pinned { favorite_count += 1i64 }
+        if !entry_matches_category(entry, category) { continue }
+        total += 1i64
+        if skipped < safe_offset {
+            skipped += 1i64
+            continue
+        }
+        if taken < safe_limit {
+            entries.push(preview_entry(entry.clone(), q))
+            taken += 1i64
+        }
+    }
+    HistoryPage { entries, total, favorite_count }
+}
+
+priv fn entry_matches_query(entry: ClipboardEntry, lower_q: str) -> bool {
+    if lower_q.len == 0u64 { return true }
+    if entry.text is .Some(text) {
+        if std.text.lower(text).contains(lower_q) { return true }
+    }
+    for file in entry.files {
+        if std.text.lower(file).contains(lower_q) { return true }
+    }
+    false
+}
+
+priv fn entry_matches_category(entry: ClipboardEntry, category: HistoryCategory) -> bool {
+    match category {
+        .All => true
+        .Star => entry.pinned
+        .Text => entry.kind is .Text || entry.kind is .RichText
+        .Image => entry.kind is .Image
+        .File => entry.kind is .Files
+    }
+}

@@ -1,0 +1,517 @@
+/// Persistent HTTP request history and favorites (newest first, 100 unfavorited entries kept).
+namespace cliptools.http
+
+pub const HTTP_HISTORY_LIMIT: i64 = 100i64
+
+@derive(Show)
+pub struct HttpStoreError {
+    pub message: str
+}
+
+pub struct HttpHistoryEntry {
+    pub id: i64 = 0i64
+    pub request: HttpRequest = HttpRequest {}
+    pub favorite: bool = false
+    pub created_at: i64 = 0i64
+    pub saved_at: str = ""
+}
+
+pub struct HttpStore {
+    pub data_dir: str = ""
+    pub path: str = ""
+    pub entries: Vec<HttpHistoryEntry> = []
+    pub next_id: i64 = 1i64
+}
+
+priv fn body_type_name(kind: BodyType) -> str {
+    match kind {
+        .None => "none"
+        .Raw => "raw"
+        .Form => "form"
+    }
+}
+
+priv fn body_type_from_name(name: str) -> BodyType {
+    if name == "raw" { .Raw }
+    else if name == "form" { .Form }
+    else { .None }
+}
+
+priv fn auth_kind_name(kind: AuthKind) -> str {
+    match kind {
+        .None => "none"
+        .Basic => "basic"
+        .Bearer => "bearer"
+    }
+}
+
+priv fn auth_kind_from_name(name: str) -> AuthKind {
+    if name == "basic" { .Basic }
+    else if name == "bearer" { .Bearer }
+    else { .None }
+}
+
+priv fn bool_text(value: bool) -> str {
+    if value { "true" } else { "false" }
+}
+
+/// Stable identity for de-duplicating history entries.
+pub fn request_fingerprint(request: HttpRequest) -> str {
+    let out = ""
+    out.push(request.method)
+    out.push("\u{1}")
+    out.push(request.url)
+    out.push("\u{1}")
+    for pair in request.headers {
+        out.push(pair.name)
+        out.push("\u{2}")
+        out.push(pair.value)
+        out.push(if pair.enabled { "1" } else { "0" })
+        out.push("\u{3}")
+    }
+    out.push("\u{1}")
+    out.push(body_type_name(request.body_type))
+    out.push("\u{1}")
+    out.push(request.body)
+    out.push("\u{1}")
+    for pair in request.form {
+        out.push(pair.name)
+        out.push("\u{2}")
+        out.push(pair.value)
+        out.push(if pair.enabled { "1" } else { "0" })
+        out.push("\u{3}")
+    }
+    out.push("\u{1}")
+    out.push(auth_kind_name(request.auth.kind))
+    out.push("\u{2}")
+    out.push(request.auth.username)
+    out.push("\u{2}")
+    out.push(request.auth.password)
+    out.push("\u{2}")
+    out.push(request.auth.token)
+    out.push("\u{1}")
+    std.text.push_u64(mut out, request.timeout_ms)
+    out.push("\u{1}")
+    out.push(bool_text(request.follow_redirects))
+    out.push("\u{1}")
+    out.push(bool_text(request.insecure))
+    out
+}
+
+priv fn pair_to_json(pair: Pair) -> str {
+    let out = "{\"name\":"
+    out.push(cliptools.json_quote(pair.name))
+    out.push(",\"value\":")
+    out.push(cliptools.json_quote(pair.value))
+    out.push(",\"enabled\":")
+    out.push(bool_text(pair.enabled))
+    out.push("}")
+    out
+}
+
+priv fn pairs_to_json(rows: [Pair]) -> str {
+    let out = "["
+    let i = 0u64
+    for row in rows {
+        if i > 0u64 { out.push(",") }
+        out.push(pair_to_json(row))
+        i += 1u64
+    }
+    out.push("]")
+    out
+}
+
+pub fn request_to_json(request: HttpRequest) -> str {
+    let out = "{\"method\":"
+    out.push(cliptools.json_quote(request.method))
+    out.push(",\"url\":")
+    out.push(cliptools.json_quote(request.url))
+    out.push(",\"headers\":")
+    out.push(pairs_to_json(request.headers))
+    out.push(",\"bodyType\":")
+    out.push(cliptools.json_quote(body_type_name(request.body_type)))
+    out.push(",\"body\":")
+    out.push(cliptools.json_quote(request.body))
+    out.push(",\"form\":")
+    out.push(pairs_to_json(request.form))
+    out.push(",\"auth\":{\"kind\":")
+    out.push(cliptools.json_quote(auth_kind_name(request.auth.kind)))
+    out.push(",\"username\":")
+    out.push(cliptools.json_quote(request.auth.username))
+    out.push(",\"password\":")
+    out.push(cliptools.json_quote(request.auth.password))
+    out.push(",\"token\":")
+    out.push(cliptools.json_quote(request.auth.token))
+    out.push("},\"timeoutMs\":")
+    std.text.push_u64(mut out, request.timeout_ms)
+    out.push(",\"followRedirects\":")
+    out.push(bool_text(request.follow_redirects))
+    out.push(",\"insecure\":")
+    out.push(bool_text(request.insecure))
+    out.push("}")
+    out
+}
+
+priv fn field_of(value: cliptools.json.Value, key: str) -> Option<cliptools.json.Value> {
+    match value {
+        .Object { fields } => {
+            for field in fields {
+                if field.key == key { return .Some(field.value.clone()) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn str_of(value: cliptools.json.Value) -> Option<str> {
+    match value {
+        .Str { value: s } => .Some(s.clone())
+        _ => .None
+    }
+}
+
+priv fn bool_of(value: cliptools.json.Value) -> Option<bool> {
+    match value {
+        .Bool { value: b } => .Some(b)
+        _ => .None
+    }
+}
+
+priv fn i64_of(value: cliptools.json.Value) -> Option<i64> {
+    match value {
+        .Number { value: raw } => .Some(std.text.parse_i64(raw) ?? 0i64)
+        _ => .None
+    }
+}
+
+priv fn u64_of(value: cliptools.json.Value) -> Option<u64> {
+    match value {
+        .Number { value: raw } => .Some(std.text.parse_u64(raw) ?? 0u64)
+        _ => .None
+    }
+}
+
+priv fn pair_from_json(value: cliptools.json.Value) -> Option<Pair> {
+    match value {
+        .Object { .. } => {
+            let pair = Pair {}
+            if field_of(value, "name") is .Some(v) {
+                if str_of(v) is .Some(s) { pair.name = s }
+            }
+            if field_of(value, "value") is .Some(v) {
+                if str_of(v) is .Some(s) { pair.value = s }
+            }
+            if field_of(value, "enabled") is .Some(v) {
+                if bool_of(v) is .Some(b) { pair.enabled = b }
+            }
+            .Some(pair)
+        }
+        _ => .None
+    }
+}
+
+priv fn pairs_from_json(value: cliptools.json.Value) -> Vec<Pair> {
+    let rows: Vec<Pair> = []
+    match value {
+        .Array { items } => {
+            for item in items {
+                if pair_from_json(item) is .Some(pair) { rows.push(pair) }
+            }
+        }
+        _ => ()
+    }
+    rows
+}
+
+pub fn request_from_json(value: cliptools.json.Value) -> Option<HttpRequest> {
+    match value {
+        .Object { .. } => {
+            let request = HttpRequest {}
+            if field_of(value, "method") is .Some(v) {
+                if str_of(v) is .Some(s) { request.method = s }
+            }
+            if field_of(value, "url") is .Some(v) {
+                if str_of(v) is .Some(s) { request.url = s }
+            }
+            if field_of(value, "headers") is .Some(v) { request.headers = pairs_from_json(v) }
+            if field_of(value, "bodyType") is .Some(v) {
+                if str_of(v) is .Some(s) { request.body_type = body_type_from_name(s) }
+            }
+            if field_of(value, "body") is .Some(v) {
+                if str_of(v) is .Some(s) { request.body = s }
+            }
+            if field_of(value, "form") is .Some(v) { request.form = pairs_from_json(v) }
+            if field_of(value, "auth") is .Some(v) {
+                match v {
+                    .Object { .. } => {
+                        if field_of(v, "kind") is .Some(kind_value) {
+                            if str_of(kind_value) is .Some(s) { request.auth.kind = auth_kind_from_name(s) }
+                        }
+                        if field_of(v, "username") is .Some(user_value) {
+                            if str_of(user_value) is .Some(s) { request.auth.username = s }
+                        }
+                        if field_of(v, "password") is .Some(pass_value) {
+                            if str_of(pass_value) is .Some(s) { request.auth.password = s }
+                        }
+                        if field_of(v, "token") is .Some(token_value) {
+                            if str_of(token_value) is .Some(s) { request.auth.token = s }
+                        }
+                    }
+                    _ => ()
+                }
+            }
+            if field_of(value, "timeoutMs") is .Some(v) {
+                if u64_of(v) is .Some(n) {
+                    if n >= 100u64 && n <= 300000u64 { request.timeout_ms = n }
+                }
+            }
+            if field_of(value, "followRedirects") is .Some(v) {
+                if bool_of(v) is .Some(b) { request.follow_redirects = b }
+            }
+            if field_of(value, "insecure") is .Some(v) {
+                if bool_of(v) is .Some(b) { request.insecure = b }
+            }
+            .Some(request)
+        }
+        _ => .None
+    }
+}
+
+priv fn entry_to_json(entry: HttpHistoryEntry) -> str {
+    let out = "{\"id\":"
+    std.text.push_i64(mut out, entry.id)
+    out.push(",\"favorite\":")
+    out.push(bool_text(entry.favorite))
+    out.push(",\"createdAt\":")
+    std.text.push_i64(mut out, entry.created_at)
+    out.push(",\"savedAt\":")
+    out.push(cliptools.json_quote(entry.saved_at))
+    out.push(",\"request\":")
+    out.push(request_to_json(entry.request))
+    out.push("}")
+    out
+}
+
+priv fn entry_from_json(value: cliptools.json.Value) -> Option<HttpHistoryEntry> {
+    match value {
+        .Object { .. } => {
+            let entry = HttpHistoryEntry {}
+            if field_of(value, "id") is .Some(v) {
+                if i64_of(v) is .Some(n) { entry.id = n }
+            }
+            if field_of(value, "favorite") is .Some(v) {
+                if bool_of(v) is .Some(b) { entry.favorite = b }
+            }
+            if field_of(value, "createdAt") is .Some(v) {
+                if i64_of(v) is .Some(n) { entry.created_at = n }
+            }
+            if field_of(value, "savedAt") is .Some(v) {
+                if str_of(v) is .Some(s) { entry.saved_at = s }
+            }
+            if field_of(value, "request") is .Some(v) {
+                if request_from_json(v) is .Some(request) { entry.request = request } else { return .None }
+            } else {
+                return .None
+            }
+            .Some(entry)
+        }
+        _ => .None
+    }
+}
+
+priv fn is_newer(a: HttpHistoryEntry, b: HttpHistoryEntry) -> bool {
+    if a.created_at != b.created_at { a.created_at > b.created_at }
+    else { a.id > b.id }
+}
+
+priv fn sort_entries(mut entries: Vec<HttpHistoryEntry>) {
+    let i = 1u64
+    while i < entries.len() {
+        let j = i
+        while j > 0u64 {
+            if is_newer(entries[j], entries[j - 1u64]) {
+                entries.swap(j, j - 1u64)
+                j -= 1u64
+            } else {
+                break
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn enforce_limit(mut store: HttpStore) {
+    let seen = 0i64
+    let i = 0u64
+    while i < store.entries.len() {
+        if !store.entries[i].favorite {
+            if seen >= HTTP_HISTORY_LIMIT {
+                let victim = store.entries[i].clone()
+                let _ = store.entries.remove(i) ?? victim
+                continue
+            }
+            seen += 1i64
+        }
+        i += 1u64
+    }
+}
+
+priv fn persist(store: HttpStore) needs { std.sys.Fs } fails { HttpStoreError } {
+    let out = "{\"version\":1,\"entries\":["
+    let i = 0u64
+    while i < store.entries.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(entry_to_json(store.entries[i].clone()))
+        i += 1u64
+    }
+    out.push("]}\n")
+    try { std.sys.Fs.write_atomic(store.path, std.bytes.of_str(out))? } catch { std.sys.IoError { .. } =>
+        fail HttpStoreError { message: "写入 HTTP 历史文件失败" }
+    }
+}
+
+priv fn HttpStore.load(mut store: HttpStore, text: str) fails { HttpStoreError } {
+    let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
+        fail HttpStoreError { message: message.clone() }
+    }
+    match value {
+        .Object { fields } => {
+            for field in fields {
+                if field.key == "entries" {
+                    match field.value {
+                        .Array { items } => {
+                            for item in items {
+                                if entry_from_json(item.clone()) is .Some(entry) {
+                                    store.entries.push(entry)
+                                }
+                            }
+                        }
+                        _ => fail HttpStoreError { message: "entries 必须是数组" }
+                    }
+                }
+            }
+        }
+        _ => fail HttpStoreError { message: "顶层必须是对象" }
+    }
+    sort_entries(mut store.entries)
+}
+
+pub fn HttpStore.open(data_dir: str) -> HttpStore needs { std.sys.Fs } fails { HttpStoreError } {
+    let path = std.path.join(data_dir, "http_history.json")
+    try { std.sys.Fs.make_dir_all(data_dir.clone())? } catch { std.sys.IoError { .. } =>
+        fail HttpStoreError { message: "创建数据目录失败" }
+    }
+    let store = HttpStore { data_dir: data_dir.clone(), path }
+    let present = try { std.sys.Fs.exists(store.path)? } catch { std.sys.IoError { .. } =>
+        fail HttpStoreError { message: "读取 HTTP 历史文件失败" }
+    }
+    if !present { return store }
+    let text = try { std.sys.Fs.read_text(store.path)? } catch {
+        std.sys.IoError { .. } => fail HttpStoreError { message: "读取 HTTP 历史文件失败" }
+        std.Malformed { .. } => fail HttpStoreError { message: "HTTP 历史文件不是有效 UTF-8" }
+    }
+    if text.trim().len == 0u64 { return store }
+    try { store.load(text)? } catch { HttpStoreError { message } =>
+        fail HttpStoreError { message: "HTTP 历史文件损坏：${message}" }
+    }
+    let max_id = 0i64
+    for entry in store.entries {
+        if entry.id > max_id { max_id = entry.id }
+    }
+    store.next_id = max_id + 1i64
+    store
+}
+
+pub fn HttpStore.get(store: HttpStore, id: i64) -> Option<HttpHistoryEntry> {
+    for entry in store.entries {
+        if entry.id == id { return .Some(entry.clone()) }
+    }
+    .None
+}
+
+pub fn HttpStore.favorite_count(store: HttpStore) -> i64 {
+    let n = 0i64
+    for entry in store.entries {
+        if entry.favorite { n += 1i64 }
+    }
+    n
+}
+
+pub fn HttpStore.record(mut store: HttpStore, request: HttpRequest, created_at: i64, saved_at: str) -> HttpHistoryEntry needs { std.sys.Fs } fails { HttpStoreError } {
+    let fingerprint = request_fingerprint(request.clone())
+    let existing: Option<u64> = .None
+    let i = 0u64
+    while i < store.entries.len() {
+        if request_fingerprint(store.entries[i].request.clone()) == fingerprint {
+            existing = .Some(i)
+            break
+        }
+        i += 1u64
+    }
+    if existing is .Some(idx) {
+        let updated = store.entries[idx].clone()
+        updated.request = request.clone()
+        updated.created_at = created_at
+        updated.saved_at = saved_at.clone()
+        let _ = store.entries.remove(idx) ?? updated.clone()
+        store.entries.push(updated.clone())
+        sort_entries(mut store.entries)
+        enforce_limit(mut store)
+        persist(store)?
+        return updated
+    }
+    let entry = HttpHistoryEntry {
+        id: store.next_id
+        request: request.clone()
+        favorite: false
+        created_at: created_at
+        saved_at: saved_at.clone()
+    }
+    store.next_id += 1i64
+    store.entries.push(entry.clone())
+    sort_entries(mut store.entries)
+    enforce_limit(mut store)
+    persist(store)?
+    entry
+}
+
+pub fn HttpStore.toggle_favorite(mut store: HttpStore, id: i64) -> Option<HttpHistoryEntry> needs { std.sys.Fs } fails { HttpStoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            store.entries[i].favorite = !store.entries[i].favorite
+            persist(store)?
+            return .Some(store.entries[i].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn HttpStore.delete(mut store: HttpStore, id: i64) -> bool needs { std.sys.Fs } fails { HttpStoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if store.entries[i].id == id {
+            let victim = store.entries[i].clone()
+            let _ = store.entries.remove(i) ?? victim
+            persist(store)?
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn HttpStore.clear_unfavorited(mut store: HttpStore) needs { std.sys.Fs } fails { HttpStoreError } {
+    let i = 0u64
+    while i < store.entries.len() {
+        if !store.entries[i].favorite {
+            let victim = store.entries[i].clone()
+            let _ = store.entries.remove(i) ?? victim
+            continue
+        }
+        i += 1u64
+    }
+    persist(store)?
+}

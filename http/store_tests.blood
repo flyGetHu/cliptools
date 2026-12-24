@@ -1,0 +1,80 @@
+namespace cliptools.http
+
+priv fn sample_request(url: str) -> cliptools.http.HttpRequest {
+    let request = cliptools.http.new_request()
+    request.method = "POST"
+    request.url = url.clone()
+    request.headers.push(cliptools.http.Pair { name: "X-Test", value: "ok", enabled: false })
+    request.body_type = .Raw
+    request.body = "{\"a\":1}"
+    request.form.push(cliptools.http.Pair { name: "f", value: "v", enabled: true })
+    request.auth = cliptools.http.Auth { kind: .Bearer, username: "", password: "", token: "t" }
+    request.timeout_ms = 1234u64
+    request.follow_redirects = false
+    request.insecure = true
+    request
+}
+
+test "request json round trip keeps every field" {
+    let request = sample_request("https://example.com/api?x=1")
+    let json = cliptools.http.request_to_json(request.clone())
+    let parsed = cliptools.json.parse(json)?
+    if cliptools.http.request_from_json(parsed) is .Some(back) {
+        assert back.method == request.method
+        assert back.url == request.url
+        assert back.headers.len() == 1u64
+        assert back.headers[0u64].name == "X-Test"
+        assert back.headers[0u64].value == "ok"
+        assert !back.headers[0u64].enabled
+        assert back.body_type is .Raw
+        assert back.body == request.body
+        assert back.form.len() == 1u64
+        assert back.form[0u64].name == "f"
+        assert back.form[0u64].value == "v"
+        assert back.form[0u64].enabled
+        assert back.auth.kind is .Bearer
+        assert back.auth.token == "t"
+        assert back.timeout_ms == 1234u64
+        assert !back.follow_redirects
+        assert back.insecure
+    } else {
+        assert false
+    }
+}
+
+test "history dedupes, keeps favorites and enforces the limit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-http-history")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.http.HttpStore.open(dir.clone())?
+        let first = store.record(sample_request("https://example.com/a"), 10i64, "2026-01-01 00:00")?
+        let again = store.record(sample_request("https://example.com/a"), 20i64, "2026-01-01 00:01")?
+        assert again.id == first.id
+        assert store.entries.len() == 1u64
+        assert store.entries[0u64].created_at == 20i64
+        assert store.entries[0u64].saved_at == "2026-01-01 00:01"
+        let favorited = store.toggle_favorite(first.id)?
+        if favorited is .Some(entry) {
+            assert entry.favorite
+        } else {
+            assert false
+        }
+        for i in 0..105u64 {
+            let request = sample_request("https://example.com/${i}")
+            let _ = store.record(request, (100i64 + i.to_i64()), "2026-01-01 00:02")?
+        }
+        assert store.entries.len() == 101u64
+        assert store.favorite_count() == 1i64
+        store.clear_unfavorited()?
+        assert store.entries.len() == 1u64
+        assert store.entries[0u64].favorite
+        let reopened = cliptools.http.HttpStore.open(dir)?
+        assert reopened.entries.len() == 1u64
+        assert reopened.entries[0u64].favorite
+        assert reopened.entries[0u64].request.url == "https://example.com/a"
+        let removed = reopened.delete(reopened.entries[0u64].id)?
+        assert removed
+        assert reopened.entries.len() == 0u64
+    }
+}

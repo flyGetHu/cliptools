@@ -1,0 +1,277 @@
+/// HTTP request model, URL helpers, and form/query encoding shared by cURL and the HTTP tool.
+namespace cliptools.http
+
+@derive(Copy, Eq, Show)
+pub enum BodyType {
+    None
+    Raw
+    Form
+}
+
+@derive(Copy, Eq, Show)
+pub enum AuthKind {
+    None
+    Basic
+    Bearer
+}
+
+@derive(Eq, Show)
+pub struct Pair {
+    pub name: str = ""
+    pub value: str = ""
+    pub enabled: bool = true
+}
+
+pub fn Pair.new(name: str, value: str) -> Pair {
+    Pair { name: name.clone(), value: value.clone() }
+}
+
+@derive(Eq, Show)
+pub struct Auth {
+    pub kind: AuthKind = AuthKind.None
+    pub username: str = ""
+    pub password: str = ""
+    pub token: str = ""
+}
+
+@derive(Eq, Show)
+pub struct HttpRequest {
+    pub method: str = "GET"
+    pub url: str = ""
+    pub headers: Vec<Pair> = []
+    pub body_type: BodyType = BodyType.None
+    pub body: str = ""
+    pub form: Vec<Pair> = []
+    pub auth: Auth = Auth {}
+    pub timeout_ms: u64 = 30_000u64
+    pub follow_redirects: bool = true
+    pub insecure: bool = false
+}
+
+pub fn new_request() -> HttpRequest {
+    HttpRequest {}
+}
+
+pub fn request_url(url: str) -> str {
+    let value = url.trim()
+    if value.len > 0u64 && !has_scheme(value) {
+        "http://${value}"
+    } else {
+        value
+    }
+}
+
+/// Percent-encodes non-ASCII, spaces and unsafe bytes in the path/query/fragment.
+/// Existing percent escapes and URL reserved characters are left untouched.
+pub fn encode_url(url: str) -> str {
+    let scheme_end = url.find("://") ?? 0u64
+    let host_start = if scheme_end > 0u64 { scheme_end + 3u64 } else { 0u64 }
+    let start = url.len
+    let i = host_start
+    while i < url.len {
+        let b = url.byte(i)
+        if b == 47u8 || b == 63u8 || b == 35u8 {
+            start = i
+            break
+        }
+        i += 1u64
+    }
+    if start >= url.len { return url.clone() }
+    let out = ""
+    if start > 0u64 {
+        out.push(url[0u64..start].clone())
+    }
+    let j = start
+    while j < url.len {
+        let b = url.byte(j)
+        let allowed = b > 32u8 && b < 127u8 && b != 34u8 && b != 60u8 && b != 62u8
+            && b != 92u8 && b != 94u8 && b != 96u8 && b != 123u8 && b != 124u8 && b != 125u8
+        if allowed {
+            out.push_scalar(b.to_u32())
+        } else {
+            push_percent(mut out, b)
+        }
+        j += 1u64
+    }
+    out
+}
+
+priv fn is_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    is_alpha(b) || (b >= 48u8 && b <= 57u8)
+}
+
+/// Matches JS /^[a-z][\w+.-]*:\/\//i.
+priv fn has_scheme(value: str) -> bool {
+    if value.len == 0u64 || !is_alpha(value.byte(0)) { return false }
+    let i: u64 = 1u64
+    while i < value.len {
+        let b = value.byte(i)
+        if is_alnum(b) || b == 43u8 || b == 46u8 || b == 45u8 {
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    if i + 3u64 > value.len { return false }
+    value.byte(i) == 58u8 && value.byte(i + 1u64) == 47u8 && value.byte(i + 2u64) == 47u8
+}
+
+pub fn scheme_lower(value: str) -> str {
+    let idx = value.find("://") ?? return ""
+    let s = value[0u64..idx].clone()
+    std.text.ascii_lower_str(s)
+}
+
+pub fn push_percent(mut out: str, b: u8) {
+    let hex = "0123456789ABCDEF"
+    let hi = (b >> 4u8).to_u64()
+    let lo = (b & 15u8).to_u64()
+    out.push("%")
+    out.push(hex[hi..hi + 1u64])
+    out.push(hex[lo..lo + 1u64])
+}
+
+/// encodeURIComponent semantics (UTF-8 percent encoding, RFC 3986 unreserved plus ! ~ * ' ( )).
+pub fn encode_uri_component(value: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(value) {
+        let allowed = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+            || b == 45u8 || b == 95u8 || b == 46u8 || b == 33u8 || b == 126u8 || b == 42u8
+            || b == 39u8 || b == 40u8 || b == 41u8
+        if allowed && b < 128u8 {
+            out.push_byte(b)
+        } else {
+            push_percent(mut out, b)
+        }
+    }
+    out
+}
+
+/// URLSearchParams serialization (space as '+', unreserved * - . _ plus alphanumerics).
+pub fn form_encode(value: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(value) {
+        if b == 32u8 {
+            out.push("+")
+        } else if (b < 128u8) && ((b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 42u8 || b == 45u8 || b == 46u8 || b == 95u8) {
+            out.push_byte(b)
+        } else {
+            push_percent(mut out, b)
+        }
+    }
+    out
+}
+
+priv fn hex_val(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 { .Some(b - 48u8) }
+    else if b >= 97u8 && b <= 102u8 { .Some(b - 87u8) }
+    else if b >= 65u8 && b <= 70u8 { .Some(b - 55u8) }
+    else { .None }
+}
+
+priv fn decode_form(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    let i: u64 = 0u64
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == 43u8 {
+            out.push_byte(32u8)
+            i += 1u64
+        } else if b == 37u8 && i + 2u64 < bytes.len {
+            let hi = hex_val(bytes[i + 1u64])
+            let lo = hex_val(bytes[i + 2u64])
+            let decoded: Option<u8> = .None
+            if hi is .Some(h) {
+                if lo is .Some(l) {
+                    decoded = .Some(h * 16u8 + l)
+                }
+            }
+            if decoded is .Some(d) {
+                out.push_byte(d)
+                i += 3u64
+            } else {
+                out.push_byte(b)
+                i += 1u64
+            }
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    out.into_str_lossy()
+}
+
+priv fn query_pairs(url: str) -> Vec<Pair> {
+    let start = url.find("?") ?? url.len
+    if start >= url.len { return [] }
+    let tail = url[start + 1u64..url.len].clone()
+    let end = tail.find("#") ?? tail.len
+    parse_form_pairs(tail[0u64..end].clone())
+}
+
+priv fn parse_form_pairs(encoded: str) -> Vec<Pair> {
+    let rows: Vec<Pair> = []
+    let rest = encoded.clone()
+    loop {
+        if rest.len == 0u64 { break }
+        let amp = rest.find("&") ?? rest.len
+        let segment = rest[0u64..amp].clone()
+        if rest.len > amp {
+            rest = rest[amp + 1u64..rest.len].clone()
+        } else {
+            rest = ""
+        }
+        if segment.len == 0u64 { continue }
+        let eq = segment.find("=") ?? segment.len
+        if eq < segment.len {
+            let name = decode_form(segment[0u64..eq].clone())
+            let value = decode_form(segment[eq + 1u64..segment.len].clone())
+            rows.push(Pair.new(name, value))
+        } else {
+            rows.push(Pair.new(decode_form(segment), ""))
+        }
+    }
+    rows
+}
+
+priv fn with_query(url: str, rows: [Pair]) -> str {
+    let base = url.clone()
+    let fragment: Option<str> = .None
+    let hash = base.find("#") ?? base.len
+    if hash < base.len {
+        let after = base[hash + 1u64..base.len].clone()
+        base = base[0u64..hash].clone()
+        fragment = .Some(after)
+    }
+    let q = base.find("?") ?? base.len
+    if q < base.len {
+        base = base[0u64..q].clone()
+    }
+    let params = ""
+    let count: u64 = 0u64
+    for row in rows {
+        if row.enabled && row.name.len > 0u64 {
+            if count > 0u64 { params.push("&") }
+            params.push(form_encode(row.name))
+            params.push("=")
+            params.push(form_encode(row.value))
+            count += 1u64
+        }
+    }
+    let out = std.text.Builder.new()
+    out.push_str(base)
+    if count > 0u64 {
+        out.push_str("?")
+        out.push_str(params)
+    }
+    if fragment is .Some(frag) {
+        out.push_str("#")
+        out.push_str(frag)
+    }
+    out.finish()
+}

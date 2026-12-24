@@ -1,0 +1,335 @@
+/// Strict JSON parser preserving number text and object field order.
+namespace cliptools.json
+
+pub struct Cursor {
+    pub text: str = ""
+    pub pos: u64 = 0u64
+    pub depth: u64 = 0u64
+}
+
+pub fn parse(text: str) -> Value fails { Error } {
+    let p = Cursor { text: text.clone() }
+    skip_ws(mut p)
+    let value = parse_value(mut p)?
+    skip_ws(mut p)
+    if p.pos < p.text.len {
+        fail Error { message: error_at(p, "值后面还有多余内容") }
+    }
+    value
+}
+
+pub fn line_col(text: str, pos: u64) -> (u64, u64) {
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    let i: u64 = 0u64
+    let limit = if pos < text.len { pos } else { text.len }
+    while i < limit {
+        let b = text.byte(i)
+        if b == 10u8 {
+            line += 1u64
+            col = 1u64
+        } else if b != 13u8 {
+            // Count Unicode scalar starts so columns match character positions.
+            if (b & 192u8) != 128u8 { col += 1u64 }
+        }
+        i += 1u64
+    }
+    (line, col)
+}
+
+pub fn error_at(p: Cursor, detail: str) -> str {
+    let (line, col) = line_col(p.text, p.pos)
+    "第 ${line} 行，第 ${col} 列，${detail}"
+}
+
+priv fn skip_ws(mut p: Cursor) {
+    while p.pos < p.text.len {
+        let b = p.text.byte(p.pos)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            p.pos += 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn parse_value(mut p: Cursor) -> Value fails { Error } {
+    if p.pos >= p.text.len {
+        fail Error { message: error_at(p, "值未结束（意外的输入结尾）") }
+    }
+    let b = p.text.byte(p.pos)
+    if b == 123u8 { return parse_object(mut p)? }
+    if b == 91u8 { return parse_array(mut p)? }
+    if b == 34u8 { return .Str { value: parse_string(mut p)? } }
+    if b == 116u8 {
+        if match_literal(p, "true") {
+            p.pos += 4u64
+            return .Bool { value: true }
+        }
+        fail Error { message: error_at(p, "应为合法的 JSON 值") }
+    }
+    if b == 102u8 {
+        if match_literal(p, "false") {
+            p.pos += 5u64
+            return .Bool { value: false }
+        }
+        fail Error { message: error_at(p, "应为合法的 JSON 值") }
+    }
+    if b == 110u8 {
+        if match_literal(p, "null") {
+            p.pos += 4u64
+            return .Null
+        }
+        fail Error { message: error_at(p, "应为合法的 JSON 值") }
+    }
+    if b == 45u8 || (b >= 48u8 && b <= 57u8) {
+        return parse_number(mut p)?
+    }
+    fail Error { message: error_at(p, "应为合法的 JSON 值") }
+}
+
+priv fn match_literal(p: Cursor, lit: str) -> bool {
+    if p.pos + lit.len > p.text.len { return false }
+    let i: u64 = 0u64
+    while i < lit.len {
+        if p.text.byte(p.pos + i) != lit.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn parse_number(mut p: Cursor) -> Value fails { Error } {
+    let start = p.pos
+    if p.text.byte(p.pos) == 45u8 {
+        p.pos += 1u64
+        if p.pos >= p.text.len { fail Error { message: error_at(p, "值未结束（意外的输入结尾）") } }
+    }
+    let first = p.text.byte(p.pos)
+    if first == 48u8 {
+        p.pos += 1u64
+        if p.pos < p.text.len && is_digit(p.text.byte(p.pos)) {
+            fail Error { message: error_at(p, "数字格式无效") }
+        }
+    } else if first >= 49u8 && first <= 57u8 {
+        p.pos += 1u64
+        while p.pos < p.text.len && is_digit(p.text.byte(p.pos)) { p.pos += 1u64 }
+    } else {
+        fail Error { message: error_at(p, "数字格式无效") }
+    }
+    if p.pos < p.text.len && p.text.byte(p.pos) == 46u8 {
+        p.pos += 1u64
+        if p.pos >= p.text.len || !is_digit(p.text.byte(p.pos)) {
+            fail Error { message: error_at(p, "数字格式无效") }
+        }
+        while p.pos < p.text.len && is_digit(p.text.byte(p.pos)) { p.pos += 1u64 }
+    }
+    if p.pos < p.text.len && (p.text.byte(p.pos) == 101u8 || p.text.byte(p.pos) == 69u8) {
+        p.pos += 1u64
+        if p.pos < p.text.len && (p.text.byte(p.pos) == 43u8 || p.text.byte(p.pos) == 45u8) {
+            p.pos += 1u64
+        }
+        if p.pos >= p.text.len || !is_digit(p.text.byte(p.pos)) {
+            fail Error { message: error_at(p, "数字格式无效") }
+        }
+        while p.pos < p.text.len && is_digit(p.text.byte(p.pos)) { p.pos += 1u64 }
+    }
+    .Number { value: p.text[start..p.pos].clone() }
+}
+
+priv fn hex_val(b: u8) -> Option<u32> {
+    if b >= 48u8 && b <= 57u8 { .Some((b - 48u8).to_u32()) }
+    else if b >= 97u8 && b <= 102u8 { .Some((b - 87u8).to_u32()) }
+    else if b >= 65u8 && b <= 70u8 { .Some((b - 55u8).to_u32()) }
+    else { .None }
+}
+
+priv fn parse_hex4(mut p: Cursor) -> u32 fails { Error } {
+    if p.pos + 4u64 > p.text.len { fail Error { message: error_at(p, "字符串未结束") } }
+    let v: u32 = 0u32
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let d = match hex_val(p.text.byte(p.pos + i)) {
+            .Some(v) => v
+            .None => fail Error { message: error_at(p, "无效的转义序列") }
+        }
+        v = v * 16u32 + d
+        i += 1u64
+    }
+    p.pos += 4u64
+    v
+}
+
+pub fn parse_string(mut p: Cursor) -> str fails { Error } {
+    if p.pos >= p.text.len || p.text.byte(p.pos) != 34u8 {
+        fail Error { message: error_at(p, "应为字符串") }
+    }
+    p.pos += 1u64
+    let out = std.bytes.Bytes.new()
+    while p.pos < p.text.len {
+        let b = p.text.byte(p.pos)
+        if b == 34u8 {
+            p.pos += 1u64
+            return out.into_str_lossy()
+        }
+        if b == 92u8 {
+            p.pos += 1u64
+            if p.pos >= p.text.len { fail Error { message: error_at(p, "字符串未结束") } }
+            let esc = p.text.byte(p.pos)
+            p.pos += 1u64
+            if esc == 34u8 { out.push_byte(34u8) }
+            else if esc == 92u8 { out.push_byte(92u8) }
+            else if esc == 47u8 { out.push_byte(47u8) }
+            else if esc == 98u8 { out.push_byte(8u8) }
+            else if esc == 102u8 { out.push_byte(12u8) }
+            else if esc == 110u8 { out.push_byte(10u8) }
+            else if esc == 114u8 { out.push_byte(13u8) }
+            else if esc == 116u8 { out.push_byte(9u8) }
+            else if esc == 117u8 {
+                let hi = parse_hex4(mut p)?
+                let cp = hi
+                if hi >= 55296u32 && hi <= 56319u32 {
+                    if p.pos + 2u64 > p.text.len || p.text.byte(p.pos) != 92u8 || p.text.byte(p.pos + 1u64) != 117u8 {
+                        fail Error { message: error_at(p, "十六进制转义不完整") }
+                    }
+                    p.pos += 2u64
+                    let lo = parse_hex4(mut p)?
+                    if lo < 56320u32 || lo > 57343u32 {
+                        fail Error { message: error_at(p, "十六进制转义包含孤立的代理项") }
+                    }
+                    cp = 65536u32 + ((hi - 55296u32) << 10u32) + (lo - 56320u32)
+                } else if hi >= 56320u32 && hi <= 57343u32 {
+                    fail Error { message: error_at(p, "十六进制转义包含孤立的代理项") }
+                }
+                out.push_scalar(cp)
+            } else {
+                fail Error { message: error_at(p, "无效的转义序列") }
+            }
+        } else if b < 32u8 {
+            fail Error { message: error_at(p, "字符串中包含未转义的控制字符") }
+        } else {
+            out.push_byte(b)
+            p.pos += 1u64
+        }
+    }
+    fail Error { message: error_at(p, "字符串未结束") }
+}
+
+priv fn parse_array(mut p: Cursor) -> Value fails { Error } {
+    p.pos += 1u64
+    p.depth += 1u64
+    if p.depth > 128u64 { fail Error { message: error_at(p, "嵌套层级过深") } }
+    skip_ws(mut p)
+    let items: Vec<Value> = []
+    if p.pos < p.text.len && p.text.byte(p.pos) == 93u8 {
+        p.pos += 1u64
+        p.depth -= 1u64
+        return .Array { items }
+    }
+    if p.pos >= p.text.len { fail Error { message: error_at(p, "数组未结束") } }
+    loop {
+        skip_ws(mut p)
+        let value = parse_value(mut p)?
+        items.push(value)
+        skip_ws(mut p)
+        if p.pos >= p.text.len { fail Error { message: error_at(p, "数组未结束") } }
+        let b = p.text.byte(p.pos)
+        if b == 44u8 {
+            p.pos += 1u64
+            skip_ws(mut p)
+            if p.pos < p.text.len && p.text.byte(p.pos) == 93u8 {
+                fail Error { message: error_at(p, "存在多余的逗号") }
+            }
+            continue
+        }
+        if b == 93u8 {
+            p.pos += 1u64
+            p.depth -= 1u64
+            return .Array { items }
+        }
+        fail Error { message: error_at(p, "应为 `,` 或 `]`") }
+    }
+}
+
+priv fn parse_object(mut p: Cursor) -> Value fails { Error } {
+    p.pos += 1u64
+    p.depth += 1u64
+    if p.depth > 128u64 { fail Error { message: error_at(p, "嵌套层级过深") } }
+    skip_ws(mut p)
+    let fields: Vec<Field> = []
+    if p.pos < p.text.len && p.text.byte(p.pos) == 125u8 {
+        p.pos += 1u64
+        p.depth -= 1u64
+        return .Object { fields }
+    }
+    if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
+    loop {
+        skip_ws(mut p)
+        if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
+        if p.text.byte(p.pos) != 34u8 {
+            fail Error { message: error_at(p, "对象的键必须是字符串") }
+        }
+        let key = parse_string(mut p)?
+        skip_ws(mut p)
+        if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
+        if p.text.byte(p.pos) != 58u8 {
+            fail Error { message: error_at(p, "应为 `:`") }
+        }
+        p.pos += 1u64
+        skip_ws(mut p)
+        let value = parse_value(mut p)?
+        // Duplicate keys replace the earlier value without changing field order.
+        let found = false
+        let fi: u64 = 0u64
+        while fi < fields.len() {
+            if fields[fi].key == key {
+                fields[fi].value = value.clone()
+                found = true
+                break
+            }
+            fi += 1u64
+        }
+        if !found {
+            fields.push(Field { key, value })
+        }
+        skip_ws(mut p)
+        if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
+        let b = p.text.byte(p.pos)
+        if b == 44u8 {
+            p.pos += 1u64
+            skip_ws(mut p)
+            if p.pos < p.text.len && p.text.byte(p.pos) == 125u8 {
+                fail Error { message: error_at(p, "存在多余的逗号") }
+            }
+            continue
+        }
+        if b == 125u8 {
+            p.pos += 1u64
+            p.depth -= 1u64
+            return .Object { fields }
+        }
+        fail Error { message: error_at(p, "应为 `,` 或 `}`") }
+    }
+}
+
+/// Parses a complete JSON document and returns compact or pretty output.
+pub fn format(text: str, compact: bool) -> str fails { Error } {
+    let value = parse(text)?
+    if compact { format_compact(value) } else { format_pretty(value) }
+}
+
+/// Parses a single JSON string literal and returns its content.
+pub fn parse_string_value(text: str) -> str fails { Error } {
+    let value = parse(text)?
+    match value {
+        .Str { value: s } => s
+        .Null => fail Error { message: "应为字符串" }
+        .Bool { .. } => fail Error { message: "应为字符串" }
+        .Number { .. } => fail Error { message: "应为字符串" }
+        .Array { .. } => fail Error { message: "应为字符串" }
+        .Object { .. } => fail Error { message: "应为字符串" }
+    }
+}

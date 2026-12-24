@@ -1,0 +1,91 @@
+/// Draft persistence for the JSON and HTTP tools. Only the current file formats are read and
+/// written; older layouts are never migrated.
+namespace cliptools
+
+@derive(Show)
+pub struct DraftError {
+    pub message: str
+}
+
+pub struct JsonDraft {
+    pub text: str = ""
+    pub expr: str = ""
+    pub original: Option<str> = .None
+}
+
+priv fn write_draft(path: str, text: str) needs { std.sys.Fs } fails { DraftError } {
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } =>
+        fail DraftError { message: "写入草稿文件失败" }
+    }
+}
+
+priv fn read_draft(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+priv fn json_string(value: cliptools.json.Value) -> Option<str> {
+    match value {
+        .Str { value: s } => .Some(s.clone())
+        _ => .None
+    }
+}
+
+pub fn save_http_draft(data_dir: str, request: cliptools.http.HttpRequest) needs { std.sys.Fs } fails { DraftError } {
+    try { std.sys.Fs.make_dir_all(data_dir.clone())? } catch { std.sys.IoError { .. } =>
+        fail DraftError { message: "创建数据目录失败" }
+    }
+    let out = "{\"version\":1,\"request\":"
+    out.push(cliptools.http.request_to_json(request))
+    out.push("}\n")
+    write_draft(std.path.join(data_dir, "http_draft.json"), out)?
+}
+
+pub fn load_http_draft(data_dir: str) -> Option<cliptools.http.HttpRequest> needs { std.sys.Fs } {
+    let text = read_draft(std.path.join(data_dir, "http_draft.json"))
+    if text.trim().len == 0u64 { return .None }
+    let parsed = try { Option.Some(cliptools.json.parse(text)?) } catch { cliptools.json.Error { .. } => .None }
+    if parsed is .Some(value) {
+        if cliptools.json.Value.object_get(value, "request") is .Some(request_value) {
+            return cliptools.http.request_from_json(request_value)
+        }
+    }
+    .None
+}
+
+pub fn save_json_draft(data_dir: str, text: str, expr: str, original: Option<str>) needs { std.sys.Fs } fails { DraftError } {
+    try { std.sys.Fs.make_dir_all(data_dir.clone())? } catch { std.sys.IoError { .. } =>
+        fail DraftError { message: "创建数据目录失败" }
+    }
+    let out = "{\"version\":1,\"text\":"
+    out.push(cliptools.json_quote(text))
+    out.push(",\"expr\":")
+    out.push(cliptools.json_quote(expr))
+    out.push(",\"original\":")
+    if original is .Some(value) {
+        out.push(cliptools.json_quote(value))
+    } else {
+        out.push("null")
+    }
+    out.push("}\n")
+    write_draft(std.path.join(data_dir, "json_draft.json"), out)?
+}
+
+pub fn load_json_draft(data_dir: str) -> Option<JsonDraft> needs { std.sys.Fs } {
+    let text = read_draft(std.path.join(data_dir, "json_draft.json"))
+    if text.trim().len == 0u64 { return .None }
+    let parsed = try { Option.Some(cliptools.json.parse(text)?) } catch { cliptools.json.Error { .. } => .None }
+    if parsed is .Some(value) {
+        let draft = JsonDraft {}
+        if cliptools.json.Value.object_get(value, "text") is .Some(text_value) {
+            if json_string(text_value) is .Some(s) { draft.text = s }
+        }
+        if cliptools.json.Value.object_get(value, "expr") is .Some(expr_value) {
+            if json_string(expr_value) is .Some(s) { draft.expr = s }
+        }
+        if cliptools.json.Value.object_get(value, "original") is .Some(original_value) {
+            if json_string(original_value) is .Some(s) { draft.original = .Some(s) }
+        }
+        return .Some(draft)
+    }
+    .None
+}

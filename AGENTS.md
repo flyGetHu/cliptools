@@ -5,7 +5,10 @@ Windows 效率工具箱，Blood 0.0.21 + `pkg/ui` 原生桌面窗口，单个原
 ## 技术栈与约束
 
 - 语言与 UI：Blood 0.0.21、官方包 `ui` / `ui.app` / `ui.desktop`（版本与内容由 `package.lock` 锁定）。
-- 系统能力：`platform/win/win_clipboard.c` 与 `win_http.c` 通过 Blood FFI（`ct_*` 符号，`package.blood` 的 `windows: Link`）调用 Win32 / WIC / WinHTTP；Blood 侧统一经 `platform_win.blood` 的 `extern service Win` 包装。
+- 系统能力：`platform/win/win_clipboard.c` 与 `win_http.c` 通过 Blood FFI（`ct_*` 符号，`package.blood` 的 `windows: Link`）调用 Win32 / WIC / WinHTTP / 注册表（`advapi32`）；Blood 侧统一经 `platform_win.blood` 的 `extern service Win` 包装。开机自启写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\cliptools`（命令带 `--autostart`，启动时隐藏到托盘），并同步检查/清理 `Explorer\StartupApproved\Run`。
+- 可执行文件必须是 Windows GUI 子系统（无控制台窗口）：`win_clipboard.c` 的 `.drectve` 固定 `-subsystem:windows -entry:mainCRTStartup`，不要删除。
+- 托盘/窗口图标：`cliptools.ico` 为原始应用图标，`cliptools_icon.h` 内嵌 32×32/64×64 PNG，`win_clipboard.c` 运行时生成 HICON 并设置 `WM_SETICON` 与托盘 `NOTIFYICONDATA.hIcon`。
+- 安装包：`installer/cliptools.iss`（Inno Setup 6，简体中文翻译 `ChineseSimplified.isl`）按当前用户安装到 `%LOCALAPPDATA%\Programs\cliptools`；`installer/build-installer.ps1` 每次默认把 `package.blood` 的补丁版本号加 1（`-NoBump` 可禁止），先构建 exe、用 Win32 资源 API 注入 `cliptools.ico`（Blood 编译器不写 PE 图标资源）并校验 GUI 子系统，再编译 `build\cliptools-<version>-setup.exe`。主窗口必须保留 `ui/run.blood` 的 `sh.on_close(.QuitApp)`，安装/升级/卸载脚本通过 `WM_CLOSE` 请求运行中的实例保存草稿并退出，卸载时清理开机自启注册表值。
 - 平台：Windows 10/11；Linux 不支持；macOS 待补平台层（需实现同一组 `ct_*` 接口）。
 - 无 Node / WebView / 插件运行时；所有功能编译进同一二进制。
 - 默认数据目录：`%APPDATA%\com.flygethu.cliptools`；开发/测试用环境变量 `CLIPTOOLS_DATA_DIR` 指定隔离目录，避免改动真实用户数据。
@@ -24,6 +27,7 @@ Windows 效率工具箱，Blood 0.0.21 + `pkg/ui` 原生桌面窗口，单个原
 | Lint | `blood lint`（当前退出码 0） |
 | 构建可执行文件 | `blood build cliptools.main -o ./build/cliptools.exe` |
 | 运行 | `./build/cliptools.exe` |
+| 构建安装包（需 Inno Setup 6） | `.\package.cmd`（自动递增补丁版本；`.\package.cmd -NoBump` 按当前版本重打） |
 
 首次编辑前可查 `blood guide language` / `blood guide std` / `blood guide ui`；依赖包已锁定，不要随意升级或新增依赖。
 
@@ -33,7 +37,7 @@ Windows 效率工具箱，Blood 0.0.21 + `pkg/ui` 原生桌面窗口，单个原
 2. **系统能力**：只放在 `platform/win/*.c` 与 `platform_win.blood`；UI/核心模块不直接写 FFI 指针或系统结构体。
 3. **存储**：`store.blood` 负责 `history.json` + `blobs/` 的读写、去重、分类、搜索预览与清理；`http/store.blood` 负责 HTTP 历史/收藏与请求 JSON 编解码；`drafts.blood` 负责 JSON/HTTP 草稿；`clipboard.blood` 负责剪贴板内容捕获/按类型回写；`settings.blood` 负责当前格式设置解析与原子保存。所有文件只使用当前格式，不做旧数据迁移。
 4. **业务逻辑**：JSON 在 `json/`，cURL 与 HTTP 校验/结果解析在 `http/`，快捷键解析与冲突检查在 `hotkeys.blood`；这些模块应为纯函数并配 `*_tests.blood`。
-5. **线程与生命周期**：HTTP 请求在 C 侧独立线程执行，UI 定时轮询状态；剪贴板由主循环定时轮询序列号；面板失焦隐藏、粘贴时序、打开前记录前台窗口及收起/粘贴后恢复焦点在 `run.blood` 中维护；剪贴板长列表使用 `CLIP_WINDOW = 8` 的分页窗口并自动跟随选中项；同一数据目录通过 C 侧命名互斥量/事件保持单实例并在重复启动时唤醒已有窗口；快捷键提示和 `Ctrl+1/2/3`/`Ctrl+,` 绑定在 `draw*.blood` 中维护。
+5. **线程与生命周期**：HTTP 请求在 C 侧独立线程执行，UI 定时轮询状态；剪贴板由主循环定时轮询序列号；面板失焦隐藏、粘贴时序、打开前记录前台窗口及收起/粘贴后恢复焦点在 `run.blood` 中维护；剪贴板长列表使用 `CLIP_WINDOW = 8` 的分页窗口并自动跟随选中项；同一数据目录通过 C 侧命名互斥量/事件保持单实例并在重复启动时唤醒已有窗口；窗口关闭请求经 `sh.on_close(.QuitApp)` 保存草稿并退出；快捷键提示和 `Ctrl+1/2/3`/`Ctrl+,` 绑定在 `draw*.blood` 中维护。
 6. **约束**：面板窗口形态（无边框浮动面板、失焦隐藏、顶部工具栏）集中在 `ui/run.blood` 的 `shell` 窗口声明与 C 平台函数，不散落各视图。修改 JSON/HTTP 纯逻辑时同步运行 `blood test`；修改 UI 或系统交互后需实际启动窗口验证受影响流程并记录结果。
 
 ## 文件索引
@@ -42,13 +46,14 @@ Windows 效率工具箱，Blood 0.0.21 + `pkg/ui` 原生桌面窗口，单个原
 |------|------|
 | `main.blood` | 入口，provide 服务后调用 `cliptools.ui.run` |
 | `types.blood` | `EntryKind` / `ClipboardEntry` / `NewEntry` / HTML→文本 / xxHash64 |
-| `store.blood` | 历史存储与分页/搜索/收藏/清理 |
+| `store.blood` | 历史存储与分页/搜索/收藏/清理；`ui/run.blood` 通过 `decode_png_scaled` + `Runner.with_window` 上传图片缩略图缓存 |
 | `clipboard.blood` | 剪贴板捕获与回写 |
 | `settings.blood` | 设置解析/保存（当前格式） |
 | `drafts.blood` | JSON/HTTP 草稿读写 |
 | `hotkeys.blood` | 快捷键解析、冲突检测、虚拟键与 `ui.Mods` 映射 |
-| `platform_win.blood` + `platform/win/*.c` | Windows FFI 边界与实现 |
+| `platform_win.blood` + `platform/win/*.c` + `platform/win/cliptools_icon.h` | Windows FFI 边界、图标/托盘/剪贴板/HTTP 实现 |
 | `json/` | 无损 JSON、过滤、转义、TypeScript 类型 |
 | `http/` | 请求模型、cURL 导入导出、请求构建、响应解析、历史/收藏存储 |
 | `ui/` | 原生面板状态/更新/绘制/主循环 |
-| `*_tests.blood` | 单元测试（`blood test`，当前 59 个） |
+| `package.cmd` + `installer/` | 一键打包入口、Inno Setup 安装包脚本、中文翻译与构建脚本（图标注入、版本自动递增） |
+| `*_tests.blood` | 单元测试（`blood test`，当前 60 个） |

@@ -1,0 +1,37 @@
+namespace cliptools.ui_tests
+
+test "fit image box preserves aspect ratio inside bounds" {
+    let small = cliptools.ui.fit_image_box(100u32, 50u32, 40u32, 30u32)
+    assert small.0 == 40.0f32
+    assert small.1 == 20.0f32
+    let wide = cliptools.ui.fit_image_box(800u32, 400u32, 340u32, 220u32)
+    assert wide.0 == 340.0f32
+    assert wide.1 == 170.0f32
+    let tall = cliptools.ui.fit_image_box(400u32, 800u32, 340u32, 220u32)
+    assert tall.0 == 110.0f32
+    assert tall.1 == 220.0f32
+    let native = cliptools.ui.fit_image_box(64u32, 48u32, 340u32, 220u32)
+    assert native.0 == 64.0f32
+    assert native.1 == 48.0f32
+}
+
+test "search window centers the match and respects unicode widths" {
+    let prefix = std.text.repeat("前", 60u64)
+    let suffix = std.text.repeat("后", 40u64)
+    let text = "${prefix}NEEDLE_MID${suffix}"
+    if cliptools.ui.search_window(text, "needle_mid", 44u64, 14u64) is .Some(snippet) {
+        assert snippet.contains("NEEDLE_MID")
+        assert snippet.starts_with("…")
+        assert snippet.ends_with("…")
+        assert cliptools.char_count(snippet) <= 46u64
+    } else {
+        assert false
+    }
+    assert cliptools.ui.search_window(text, "ABSENT", 44u64, 14u64) is .None
+    if cliptools.ui.search_window("NEEDLE_MID tail", "NEEDLE_MID", 44u64, 14u64) is .Some(short) {
+        assert short.starts_with("NEEDLE_MID")
+        assert !short.starts_with("…")
+    } else {
+        assert false
+    }
+}

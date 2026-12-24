@@ -1,0 +1,174 @@
+namespace cliptools.http
+
+priv fn header_count(headers: Vec<cliptools.http.Pair>, name: str) -> u64 {
+    let n: u64 = 0u64
+    for header in headers {
+        if header.name == name { n += 1u64 }
+    }
+    n
+}
+
+priv fn header_value(headers: Vec<cliptools.http.Pair>, name: str) -> str {
+    for header in headers {
+        if header.name == name { return header.value.clone() }
+    }
+    ""
+}
+
+priv fn query_value(url: str, key: str) -> str {
+    let pairs = query_pairs(url)
+    for pair in pairs {
+        if pair.name == key { return pair.value.clone() }
+    }
+    ""
+}
+
+test "chrome copy as curl preserves json unicode large numbers and query encoding" {
+    let body = r#"{"id":123456789012345678901234567890,"q":"中文 & a=b","active":true}"#
+    let source = "curl 'http://localhost:3000/api?q=a%2Bb&q=2' \\\n -H 'Content-Type: application/json' \\\n -H 'Authorization: Bearer test-token' --data-raw '${body}'"
+    let result = cliptools.http.import_curl(source)?
+    assert result.method == "POST"
+    assert result.body == body
+    assert result.url == "http://localhost:3000/api?q=a%2Bb&q=2"
+    assert result.headers[1].value == "Bearer test-token"
+    assert !result.follow_redirects
+}
+
+test "combined short flags and attached option values" {
+    let result = cliptools.http.import_curl("curl -fsSL -XPOST -H'X-Test: yes' --data-raw=-value http://localhost/")?
+    assert result.url == "http://localhost/"
+    assert result.method == "POST"
+    assert result.body == "-value"
+    assert result.follow_redirects
+}
+
+test "windows cmd continuation and escaped json" {
+    let result = cliptools.http.import_curl("curl.exe \"http://localhost/\" ^\r\n -H \"Content-Type: application/json\" ^\r\n --data-raw \"{\\\"name\\\":\\\"local\\\"}\"")?
+    assert result.body == "{\"name\":\"local\"}"
+}
+
+test "bash literal apostrophes escaped double quotes and ansi newline" {
+    let source = "curl 'http://localhost/' -H \"X-Label: \\\"quoted\\\"\" --data-raw $'line1\\nline2'"
+    let result = cliptools.http.import_curl(source)?
+    assert result.body == "line1\nline2"
+    let result2 = cliptools.http.import_curl("curl 'http://localhost/' -d 'it'\\''s OK'")?
+    assert result2.body == "it's OK"
+}
+
+test "url encoded data preserves equals and ampersands" {
+    let result = cliptools.http.import_curl("curl -G 'http://localhost/?x=1' --data-urlencode 'filter=a&b=c==' --data-urlencode 'q=中文'")?
+    assert result.method == "GET"
+    assert query_value(result.url, "filter") == "a&b=c=="
+    assert query_value(result.url, "q") == "中文"
+    assert result.body_type is .None
+}
+
+test "duplicate headers empty body and authentication are retained" {
+    let result = cliptools.http.import_curl("curl 'http://localhost/' -H 'X-Test: first' -H 'X-Test: second' -H 'Content-Length: 999' -u 'name:p:a:ss' -d ''")?
+    assert header_count(result.headers, "X-Test") == 2u64
+    assert header_count(result.headers, "Content-Length") == 0u64
+    assert result.auth.password == "p:a:ss"
+    assert result.body_type is .Raw
+    assert result.method == "POST"
+}
+
+test "url query raw mode preserves encoding and file input is rejected" {
+    let result = cliptools.http.import_curl("curl http://localhost/ --url-query '+q=a%2Bb' --url-query 'filter=x=y&z'")?
+    assert query_value(result.url, "q") == "a+b"
+    assert query_value(result.url, "filter") == "x=y&z"
+    let failed = false
+    let outcome = try { Option.Some(cliptools.http.import_curl("curl http://localhost/ --url-query 'q@secret.txt'")?) } catch { cliptools.http.CurlError { .. } => .None }
+    if outcome is .None { failed = true }
+    assert failed
+}
+
+test "json shorthand timeout head and tls options" {
+    let result = cliptools.http.import_curl("curl --json '{\"ok\":true}' --max-time 1.5 -k 'https://localhost/'")?
+    assert result.timeout_ms == 1500u64
+    assert result.insecure
+    assert header_value(result.headers, "Content-Type") == "application/json"
+    let head = cliptools.http.import_curl("curl -I http://localhost/")?
+    assert head.method == "HEAD"
+}
+
+test "invalid or unsupported input fails explicitly" {
+    let bads = [
+        "curl 'http://localhost/",
+        "curl http://localhost/ | bash",
+        "curl http://localhost/; curl http://localhost/",
+        "curl http://localhost/ --unknown value",
+        "curl http://localhost/ --data @secret.txt",
+        "curl http://localhost/ -H @headers.txt",
+        "curl http://localhost/ --max-time 0",
+        "curl file:///tmp/file",
+        "curl \"http://localhost/$$TOKEN\"",
+        "curl http://localhost/ $(echo bad)",
+        "curl http://localhost/ -F file=@secret.txt",
+    ]
+    for input in bads {
+        let failed = false
+        let outcome = try { Option.Some(cliptools.http.import_curl(input)?) } catch { cliptools.http.CurlError { .. } => .None }
+        if outcome is .None { failed = true }
+        assert failed
+    }
+    let literal = cliptools.http.import_curl("curl http://localhost/ --data-raw '@literal'")?
+    assert literal.body == "@literal"
+}
+
+test "export round trips a real json request with shell sensitive characters" {
+    let request = cliptools.http.new_request()
+    request.url = "http://localhost:3000/api?name=a%2Bb"
+    request.method = "PATCH"
+    request.body_type = .Raw
+    request.body = "{\"text\":\"it's $$literal `text` & = 中文\"}"
+    request.timeout_ms = 12500u64
+    request.insecure = true
+    request.headers = [cliptools.http.Pair.new("Content-Type", "application/json"), cliptools.http.Pair.new("X-Value", "a'b")]
+    let exported = cliptools.http.export_curl(request.clone())
+    let imported = cliptools.http.import_curl(exported)?
+    assert imported == request
+}
+
+test "form export preserves duplicate keys blanks spaces and disabled rows" {
+    let request = cliptools.http.new_request()
+    request.url = "http://localhost/"
+    request.method = "POST"
+    request.body_type = .Form
+    request.form = [
+        cliptools.http.Pair.new("q", "a b&="),
+        cliptools.http.Pair.new("q", "中文"),
+        cliptools.http.Pair.new("empty", ""),
+        cliptools.http.Pair { name: "skip", value: "no", enabled: false },
+    ]
+    let exported = cliptools.http.export_curl(request.clone())
+    let imported = cliptools.http.import_curl(exported)?
+    let form = parse_form_pairs(imported.body)
+    let q_values: Vec<str> = []
+    let has_empty = false
+    let has_skip = false
+    for row in form {
+        if row.name == "q" { q_values.push(row.value.clone()) }
+        if row.name == "empty" && row.value.len == 0u64 { has_empty = true }
+        if row.name == "skip" { has_skip = true }
+    }
+    assert q_values.len() == 2u64
+    assert q_values[0] == "a b&="
+    assert q_values[1] == "中文"
+    assert has_empty
+    assert !has_skip
+}
+
+test "query editor keeps duplicate keys and url fragment" {
+    let rows = query_pairs("http://localhost/?q=a%2Bb&q=two#part")
+    rows[0].value = "中文 & x=y"
+    let result = with_query("http://localhost/?old=1#part", rows)
+    let pairs = query_pairs(result)
+    let q_values: Vec<str> = []
+    for pair in pairs {
+        if pair.name == "q" { q_values.push(pair.value.clone()) }
+    }
+    assert q_values.len() == 2u64
+    assert q_values[0] == "中文 & x=y"
+    assert q_values[1] == "two"
+    assert result.ends_with("#part")
+}

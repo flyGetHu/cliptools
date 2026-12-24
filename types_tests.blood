@@ -1,0 +1,80 @@
+namespace cliptools
+
+test "cfhtml fragment extraction drops wrapper markers and trailing nul" {
+    let raw = "Version:0.9\r\nStartHTML:0000000001\r\n<!--StartFragment--><b>hi</b><!--EndFragment-->"
+    assert cliptools.strip_cfhtml_header(raw) == "<b>hi</b>"
+    let plain = "<html><body>x</body></html>"
+    assert cliptools.strip_cfhtml_header(plain.clone()) == plain
+}
+
+test "png dimensions read IHDR width and height" {
+    let data = std.bytes.Bytes.new()
+    data.push_byte(137u8)
+    data.push_byte(80u8)
+    data.push_byte(78u8)
+    data.push_byte(71u8)
+    data.push_byte(13u8)
+    data.push_byte(10u8)
+    data.push_byte(26u8)
+    data.push_byte(10u8)
+    data.push_byte(0u8)
+    data.push_byte(0u8)
+    data.push_byte(0u8)
+    data.push_byte(13u8)
+    data.push_byte(73u8)
+    data.push_byte(72u8)
+    data.push_byte(68u8)
+    data.push_byte(82u8)
+    data.push_byte(0u8)
+    data.push_byte(0u8)
+    data.push_byte(1u8)
+    data.push_byte(64u8)
+    data.push_byte(0u8)
+    data.push_byte(0u8)
+    data.push_byte(0u8)
+    data.push_byte(180u8)
+    let slice: [u8] = data.view_of()
+    let dims = cliptools.png_dimensions(slice)
+    assert dims.0 == 320u32
+    assert dims.1 == 180u32
+}
+
+test "hash_parts separates fields and kinds" {
+    let a: Vec<Vec<u8>> = [std.bytes.of_str("ab"), std.bytes.of_str("c")]
+    let b: Vec<Vec<u8>> = [std.bytes.of_str("a"), std.bytes.of_str("bc")]
+    let h1 = cliptools.hash_parts(.Text, a)
+    let h2 = cliptools.hash_parts(.Text, b)
+    assert h1 != h2
+    let h3 = cliptools.hash_parts(.Image, [std.bytes.of_str("ab"), std.bytes.of_str("c")])
+    assert h1 != h3
+}
+
+test "history privacy flag accepts windows dword and string zero" {
+    let dword_zero: [u8] = [0u8, 0u8, 0u8, 0u8]
+    assert excludes_history(dword_zero)
+    let zero_text: [u8] = [48u8]
+    assert excludes_history(zero_text)
+    let one: [u8] = [49u8]
+    assert !excludes_history(one)
+    let one_dword: [u8] = [1u8, 0u8, 0u8, 0u8]
+    assert !excludes_history(one_dword)
+}
+
+test "html_to_text strips tags and decodes entities" {
+    let text = cliptools.html_to_text("<p>A &amp; B &lt;tag&gt;</p><div>第二行 &#x4E2D;</div>")
+    assert text.contains("A & B <tag>")
+    assert text.contains("第二行 中")
+    assert !text.contains("<p>")
+}
+
+test "json_quote escapes control and quote characters" {
+    assert cliptools.json_quote("a\"b\\c\n\t") == "\"a\\\"b\\\\c\\n\\t\""
+    assert cliptools.json_quote("中文") == "\"中文\""
+}
+
+test "xxhash64 matches known vectors" {
+    let empty: [u8] = []
+    assert cliptools.xxhash64(empty) == 0xEF46DB3751D8E999u64
+    let a = std.bytes.of_str("a")
+    assert cliptools.xxhash64(a) == 0xD24EC4F1A98C6E5Bu64
+}

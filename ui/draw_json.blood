@@ -1,0 +1,78 @@
+/// JSON editor view: edit, format, filter, transform, inspect, and copy.
+namespace cliptools.ui
+
+pub fn draw_json(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 8.0, style: root_st }, { mut v =>
+        v.row("json_actions1", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+            action_button(mut v, "json_fmt", "格式化", .Primary, false, .JsonFormat { compact: false })
+            action_button(mut v, "json_min", "压缩", .Secondary, false, .JsonFormat { compact: true })
+            action_button(mut v, "json_escape", "转义", .Secondary, false, .JsonEscape)
+            action_button(mut v, "json_unescape", "反转义", .Secondary, false, .JsonUnescape)
+            action_button(mut v, "json_ts", "TypeScript 类型", .Secondary, false, .JsonTypescript)
+            v.spacer("json_actions1_gap", .Fill, .Fixed { pt: 1.0 })
+            small_label(mut v, "json_hint1", "Ctrl+Enter 格式化 · Ctrl+Shift+C 复制", t)
+        })
+        v.row("json_actions2", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+            action_button(mut v, "json_copy", "复制", .Secondary, false, .JsonCopy)
+            action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard)
+            action_button(mut v, "json_adopt", "采用过滤结果", .Ghost, s.json_original is .None, .JsonAdoptFilter)
+            action_button(mut v, "json_reset", "恢复原文", .Ghost, s.json_original is .None, .JsonResetFilter)
+            v.spacer("json_actions2_gap", .Fill, .Fixed { pt: 1.0 })
+            if s.json_original is .Some(_) {
+                small_label(mut v, "json_hint2", "过滤预览只读；编辑上方原文会实时更新预览", t)
+            } else {
+                small_label(mut v, "json_hint2", "Ctrl+V 粘贴 JSON", t)
+            }
+        })
+        let spec = field_spec(mut v, t, .Fill)
+        let field_value = match s.json_original {
+            .Some(original) => original.clone()
+            .None => s.json_text.clone()
+        }
+        v.field("json_text", "JSON 文本", field_value, spec, |move value| .JsonTextChanged { value })
+        v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
+        v.on_key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
+        let expr_spec = field_spec(mut v, t, .Fill)
+        v.row("json_filter_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+            small_label(mut v, "json_filter_label", "过滤", t)
+            v.field("json_expr", "过滤表达式，例如 .rows.filter(x=>x.enabled)", s.json_expr, expr_spec, |move value| .JsonExprChanged { value })
+        })
+        if s.json_error.len > 0u64 {
+            let err_st = error_style(mut v, t)
+            v.text("json_error", s.json_error, err_st)
+        } else if s.json_message.len > 0u64 {
+            let msg_st = ok_style(mut v, t)
+            v.text("json_msg", s.json_message, msg_st)
+        }
+        if s.persist_error.len > 0u64 {
+            let err_st = error_style(mut v, t)
+            v.text("json_persist_error", s.persist_error, err_st)
+        }
+        let area_st = v.style(ui.Style {
+            bg: .Some(t.surface)
+            border_w: 1.0
+            border: .Some(t.border)
+            radius: 8.0
+            pad: ui.Insets.all(10.0)
+        })
+        v.col("json_area", ui.Box { w: .Fill, h: .Fill, style: area_st }, { mut v =>
+            if s.json_types is .Some(types) {
+                v.row("json_ts_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+                    section_label(mut v, "json_ts_label", "TypeScript 类型", t)
+                    action_button(mut v, "json_ts_copy", "复制类型", .Secondary, false, .JsonCopy)
+                    action_button(mut v, "json_ts_back", "返回编辑", .Ghost, false, .JsonCloseTypes)
+                })
+                v.scroll("json_ts_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                    draw_text_lines(mut v, "json_ts_lines", types, t.text, 12.5, ui.FACE_MONO, 400u64)
+                })
+            } else {
+                section_label(mut v, "json_preview_label", if s.json_original is .Some(_) { "过滤预览（只读）" } else { "预览 / 当前内容" }, t)
+                v.scroll("json_preview_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                    draw_text_lines(mut v, "json_preview_lines", s.json_text, t.text, 12.5, ui.FACE_MONO, 400u64)
+                })
+            }
+        })
+    })
+}

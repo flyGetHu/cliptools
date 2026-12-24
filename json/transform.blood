@@ -1,0 +1,81 @@
+/// JSON filter preview, escape/unescape, and TypeScript type generation.
+namespace cliptools.json
+
+pub fn filter(text: str, expression: str) -> str fails { Error } {
+    let value = try { parse(text)? } catch { Error { message } =>
+        fail Error { message: "无法解析 JSON：${message}" }
+    }
+    let selected = select(value, expression)?
+    format_pretty(selected)
+}
+
+pub fn transform(text: str, operation: str) -> str fails { Error } {
+    if operation == "escape" {
+        cliptools.json_quote(text)
+    } else if operation == "unescape" {
+        let value = try { parse(text)? } catch { _ =>
+            fail Error { message: "反转义需要一个 JSON 字符串，例如 \"{\\\"key\\\":1}\"" }
+        }
+        match value {
+            .Str { value: s } => s
+            _ => fail Error { message: "反转义需要一个 JSON 字符串，例如 \"{\\\"key\\\":1}\"" }
+        }
+    } else if operation == "typescript" {
+        let value = try { parse(text)? } catch { Error { message } =>
+            fail Error { message: "JSON 无效：${message}" }
+        }
+        let body = typescript(value, 0u64)
+        "type Root = ${body};"
+    } else {
+        fail Error { message: "未知 JSON 操作" }
+    }
+}
+
+pub fn typescript(value: Value, depth: u64) -> str {
+    match value {
+        .Null => "null"
+        .Bool { .. } => "boolean"
+        .Number { .. } => "number"
+        .Str { .. } => "string"
+        .Array { items } => {
+            let types: Vec<str> = []
+            for item in items {
+                let rendered = typescript(item.clone(), depth)
+                let exists = false
+                for t in types {
+                    if t == rendered { exists = true }
+                }
+                if !exists { types.push(rendered) }
+            }
+            if types.len() == 0u64 {
+                "unknown[]"
+            } else {
+                types.sort()
+                let joined = ""
+                let i: u64 = 0u64
+                while i < types.len() {
+                    if i > 0u64 { joined.push(" | ") }
+                    joined.push(types[i])
+                    i += 1u64
+                }
+                "Array<${joined}>"
+            }
+        }
+        .Object { fields } => {
+            if fields.len() == 0u64 {
+                return "Record<string, unknown>"
+            }
+            let out = "{\n"
+            for field in fields {
+                indent(depth + 1u64, mut out)
+                out.push(cliptools.json_quote(field.key))
+                out.push(": ")
+                out.push(typescript(field.value.clone(), depth + 1u64))
+                out.push(";\n")
+            }
+            indent(depth, mut out)
+            out.push("}")
+            out
+        }
+    }
+}

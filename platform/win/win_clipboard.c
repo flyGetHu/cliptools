@@ -1,0 +1,1011 @@
+// Win32 clipboard (rich text, files, PNG/DIB via WIC), foreground/paste helpers, and tray icon.
+#ifdef _WIN32
+// Tell the Windows linker this is a GUI executable so launching it does not open a console window.
+__attribute__((section(".drectve"), used))
+static const char ct_subsystem_directive[] = "-subsystem:windows -entry:mainCRTStartup";
+#endif
+#include <windows.h>
+#include <winreg.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <objbase.h>
+#include <wincodec.h>
+#include <wchar.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <math.h>
+#include "cliptools_icon.h"
+
+static void *ct_alloc(size_t n) { return malloc(n ? n : 1); }
+
+typedef struct { uint8_t *data; size_t len; size_t cap; } CtBuf;
+static int buf_reserve(CtBuf *b, size_t extra) {
+    if (b->len + extra <= b->cap) return 1;
+    size_t next = b->cap ? b->cap * 2 : 256;
+    while (next < b->len + extra) next *= 2;
+    uint8_t *p = (uint8_t *)realloc(b->data, next);
+    if (!p) return 0;
+    b->data = p; b->cap = next; return 1;
+}
+static int buf_append(CtBuf *b, const void *src, size_t n) {
+    if (!buf_reserve(b, n)) return 0;
+    if (n) memcpy(b->data + b->len, src, n);
+    b->len += n; return 1;
+}
+static void buf_free(CtBuf *b) { free(b->data); b->data = NULL; b->len = b->cap = 0; }
+
+static wchar_t *utf8_to_wide(const uint8_t *s, size_t len) {
+    if (!s) { s = (const uint8_t *)""; len = 0; }
+    int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)len, NULL, 0);
+    if (n < 0) n = 0;
+    wchar_t *out = (wchar_t *)ct_alloc((size_t)(n + 1) * sizeof(wchar_t));
+    if (!out) return NULL;
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, (const char *)s, (int)len, out, n);
+    out[n] = 0; return out;
+}
+static int wide_to_utf8_buf(const wchar_t *w, int wlen, CtBuf *out) {
+    if (wlen < 0) wlen = (int)wcslen(w);
+    if (wlen == 0) return 1;
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, wlen, NULL, 0, NULL, NULL);
+    if (n <= 0) return 1;
+    if (!buf_reserve(out, (size_t)n)) return 0;
+    WideCharToMultiByte(CP_UTF8, 0, w, wlen, (char *)(out->data + out->len), n, NULL, NULL);
+    out->len += (size_t)n; return 1;
+}
+
+static HWND g_clip_owner = NULL;
+static LRESULT CALLBACK clip_wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return DefWindowProcW(h, m, w, l);
+}
+static HWND clip_owner(void) {
+    if (g_clip_owner) return g_clip_owner;
+    WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = clip_wnd_proc; wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"CliptoolsClipOwner";
+    RegisterClassW(&wc);
+    g_clip_owner = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    return g_clip_owner;
+}
+static int clip_open(void) {
+    for (int i = 0; i < 10; i++) {
+        if (OpenClipboard(clip_owner())) return 1;
+        Sleep(10);
+    }
+    return 0;
+}
+static UINT fmt_html(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"HTML Format"); return x; }
+static UINT fmt_rtf(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"Rich Text Format"); return x; }
+static UINT fmt_png(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"PNG"); return x; }
+static UINT fmt_cvi(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"Clipboard Viewer Ignore"); return x; }
+static UINT fmt_excl(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"); return x; }
+static UINT fmt_concealed(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"org.nspasteboard.ConcealedType"); return x; }
+static UINT fmt_caninclude(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"); return x; }
+
+static int get_global(UINT fmt, CtBuf *out) {
+    HANDLE h = GetClipboardData(fmt);
+    if (!h) return 0;
+    SIZE_T sz = GlobalSize(h);
+    void *p = GlobalLock(h);
+    if (!p) return 0;
+    if (sz > 0 && !buf_append(out, p, (size_t)sz)) { GlobalUnlock(h); return 0; }
+    GlobalUnlock(h);
+    return 1;
+}
+
+uint32_t ct_clip_sequence(void) { return (uint32_t)GetClipboardSequenceNumber(); }
+
+uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) {
+    if (!clip_open()) return 0;
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    CtBuf b = {0};
+    int ok = 0;
+    if (h) {
+        const wchar_t *w = (const wchar_t *)GlobalLock(h);
+        if (w) { ok = wide_to_utf8_buf(w, -1, &b); GlobalUnlock(h); }
+        if (ok && b.len > 0 && b.data[b.len - 1] == 0) b.len -= 1;
+        if (ok && b.len >= 2 && b.data[b.len - 1] == 0 && b.data[b.len - 2] == 0) b.len -= 2;
+    }
+    CloseClipboard();
+    uint64_t need = ok ? (uint64_t)b.len : 0;
+    if (out && cap > 0 && need > 0) {
+        size_t n = need <= cap ? (size_t)need : (size_t)cap;
+        memcpy(out, b.data, n);
+    }
+    buf_free(&b);
+    return need;
+}
+
+uint64_t ct_clip_read_format(int which, uint8_t *out, uint64_t cap) {
+    UINT fmt = which == 1 ? fmt_html() : which == 2 ? fmt_rtf() : fmt_png();
+    if (!clip_open()) return 0;
+    CtBuf b = {0};
+    int ok = get_global(fmt, &b);
+    CloseClipboard();
+    if (ok && (which == 1 || which == 2)) {
+        while (b.len > 0 && b.data[b.len - 1] == 0) b.len--;
+    }
+    uint64_t need = ok ? (uint64_t)b.len : 0;
+    if (out && cap > 0 && need > 0) {
+        size_t n = need <= cap ? (size_t)need : (size_t)cap;
+        memcpy(out, b.data, n);
+    }
+    buf_free(&b);
+    return need;
+}
+
+uint64_t ct_clip_read_files(uint8_t *out, uint64_t cap) {
+    if (!clip_open()) return 0;
+    HDROP hd = (HDROP)GetClipboardData(CF_HDROP);
+    CtBuf b = {0};
+    int ok = 0;
+    if (hd) {
+        ok = 1;
+        UINT count = DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0);
+        for (UINT i = 0; i < count; i++) {
+            UINT n = DragQueryFileW(hd, i, NULL, 0);
+            wchar_t *path = (wchar_t *)ct_alloc(((size_t)n + 1) * sizeof(wchar_t));
+            if (!path) { ok = 0; break; }
+            DragQueryFileW(hd, i, path, n + 1);
+            if (i > 0) { uint8_t z = 0; if (!buf_append(&b, &z, 1)) { free(path); ok = 0; break; } }
+            if (!wide_to_utf8_buf(path, (int)n, &b)) { free(path); ok = 0; break; }
+            free(path);
+        }
+    }
+    CloseClipboard();
+    uint64_t need = ok ? (uint64_t)b.len : 0;
+    if (out && cap > 0 && need > 0) {
+        size_t n = need <= cap ? (size_t)need : (size_t)cap;
+        memcpy(out, b.data, n);
+    }
+    buf_free(&b);
+    return need;
+}
+
+static int excludes_history_bytes(const uint8_t *p, size_t n) {
+    if (n >= 4 && p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 0) return 1;
+    return n == 1 && p[0] == '0';
+}
+
+uint32_t ct_clip_is_concealed(void) {
+    if (!clip_open()) return 0;
+    UINT cvi = fmt_cvi(), excl = fmt_excl(), concealed = fmt_concealed(), caninc = fmt_caninclude();
+    int result = 0;
+    UINT f = 0;
+    int has_caninc = 0;
+    while ((f = EnumClipboardFormats(f)) != 0) {
+        if (f == cvi || f == excl || f == concealed) { result = 1; break; }
+        if (f == caninc) has_caninc = 1;
+    }
+    if (!result && has_caninc) {
+        CtBuf b = {0};
+        if (get_global(caninc, &b)) {
+            if (excludes_history_bytes(b.data, b.len)) result = 1;
+            buf_free(&b);
+        }
+    }
+    CloseClipboard();
+    return (uint32_t)result;
+}
+
+uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap);
+
+uint32_t ct_clip_write_text(const uint8_t *data, uint64_t len) {
+    if (len == 0) return 0;
+    wchar_t *w = utf8_to_wide(data, (size_t)len);
+    if (!w) return 0;
+    size_t wlen = wcslen(w);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (wlen + 1) * sizeof(wchar_t));
+    if (!mem) { free(w); return 0; }
+    wchar_t *dst = (wchar_t *)GlobalLock(mem);
+    if (!dst) { GlobalFree(mem); free(w); return 0; }
+    memcpy(dst, w, (wlen + 1) * sizeof(wchar_t));
+    GlobalUnlock(mem); free(w);
+    if (!clip_open()) { GlobalFree(mem); return 0; }
+    int ok = 0;
+    if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != NULL) ok = 1;
+    if (!ok) GlobalFree(mem);
+    CloseClipboard();
+    return (uint32_t)ok;
+}
+
+static HGLOBAL utf8_global(const uint8_t *data, size_t len, int nul_terminate) {
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, len + (nul_terminate ? 1 : 0));
+    if (!mem) return NULL;
+    uint8_t *dst = (uint8_t *)GlobalLock(mem);
+    if (!dst) { GlobalFree(mem); return NULL; }
+    if (len) memcpy(dst, data, len);
+    if (nul_terminate) dst[len] = 0;
+    GlobalUnlock(mem);
+    return mem;
+}
+
+static HGLOBAL utf16_global(const uint8_t *data, size_t len, int extra_nul) {
+    wchar_t *w = utf8_to_wide(data, len);
+    if (!w) return NULL;
+    size_t wlen = wcslen(w);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (wlen + (extra_nul ? 2 : 1)) * sizeof(wchar_t));
+    if (!mem) { free(w); return NULL; }
+    wchar_t *dst = (wchar_t *)GlobalLock(mem);
+    if (!dst) { GlobalFree(mem); free(w); return NULL; }
+    memcpy(dst, w, wlen * sizeof(wchar_t));
+    if (extra_nul) {
+        dst[wlen] = 0;
+        dst[wlen + 1] = 0;
+    }
+    GlobalUnlock(mem); free(w);
+    return mem;
+}
+
+uint32_t ct_clip_write_rich(const uint8_t *text, uint64_t text_len, const uint8_t *html, uint64_t html_len, const uint8_t *rtf, uint64_t rtf_len) {
+    if (text_len == 0 && html_len == 0 && rtf_len == 0) return 0;
+    if (!clip_open()) return 0;
+    if (!EmptyClipboard()) { CloseClipboard(); return 0; }
+    int ok = 1;
+    if (text_len > 0) {
+        HGLOBAL mem = utf16_global(text, (size_t)text_len, 0);
+        if (!mem || !SetClipboardData(CF_UNICODETEXT, mem)) { if (mem) GlobalFree(mem); ok = 0; }
+    }
+    if (html_len > 0) {
+        const char *prefix = "Version:0.9\r\nStartHTML:%010zu\r\nEndHTML:%010zu\r\nStartFragment:%010zu\r\nEndFragment:%010zu\r\n";
+        char header[256];
+        size_t header_base = (size_t)snprintf(header, sizeof(header), prefix, (size_t)0, (size_t)0, (size_t)0, (size_t)0);
+        size_t start = header_base;
+        size_t end = header_base + (size_t)html_len;
+        int hn = snprintf(header, sizeof(header), prefix, start, end, start, end);
+        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (size_t)hn + (size_t)html_len + 1);
+        if (!mem) { ok = 0; }
+        else {
+            char *dst = (char *)GlobalLock(mem);
+            if (!dst) { GlobalFree(mem); ok = 0; }
+            else {
+                memcpy(dst, header, (size_t)hn);
+                memcpy(dst + hn, html, (size_t)html_len);
+                dst[hn + html_len] = 0;
+                GlobalUnlock(mem);
+                if (!SetClipboardData(fmt_html(), mem)) { GlobalFree(mem); ok = 0; }
+            }
+        }
+    }
+    if (rtf_len > 0) {
+        HGLOBAL mem = utf8_global(rtf, (size_t)rtf_len, 1);
+        if (!mem || !SetClipboardData(fmt_rtf(), mem)) { if (mem) GlobalFree(mem); ok = 0; }
+    }
+    CloseClipboard();
+    return (uint32_t)ok;
+}
+
+uint32_t ct_clip_write_files(const uint8_t *paths, uint64_t len) {
+    if (len == 0) return 0;
+    CtBuf wide = {0};
+    DROPFILES df; memset(&df, 0, sizeof(df));
+    df.pFiles = sizeof(DROPFILES); df.fWide = TRUE;
+    if (!buf_append(&wide, &df, sizeof(df))) return 0;
+    size_t start = 0; int count = 0;
+    for (size_t i = 0; i <= (size_t)len; i++) {
+        if (i == (size_t)len || paths[i] == 0) {
+            if (i > start) {
+                wchar_t *w = utf8_to_wide(paths + start, i - start);
+                if (!w) { buf_free(&wide); return 0; }
+                size_t wl = (wcslen(w) + 1) * sizeof(wchar_t);
+                if (!buf_append(&wide, w, wl)) { free(w); buf_free(&wide); return 0; }
+                free(w); count++;
+            }
+            start = i + 1;
+        }
+    }
+    if (count == 0) { buf_free(&wide); return 0; }
+    wchar_t z = 0;
+    if (!buf_append(&wide, &z, sizeof(z))) { buf_free(&wide); return 0; }
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, wide.len);
+    if (!mem) { buf_free(&wide); return 0; }
+    void *dst = GlobalLock(mem);
+    if (!dst) { GlobalFree(mem); buf_free(&wide); return 0; }
+    memcpy(dst, wide.data, wide.len);
+    GlobalUnlock(mem); buf_free(&wide);
+    if (!clip_open()) { GlobalFree(mem); return 0; }
+    int ok = 0;
+    if (EmptyClipboard() && SetClipboardData(CF_HDROP, mem) != NULL) ok = 1;
+    if (!ok) GlobalFree(mem);
+    CloseClipboard();
+    return (uint32_t)ok;
+}
+
+// ---------- WIC PNG/DIB helpers ----------
+static int wic_factory(IWICImagingFactory **out) {
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) return 0;
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)out);
+    return SUCCEEDED(hr);
+}
+
+static int encode_png_from_bgra(const uint8_t *bgra, UINT w, UINT h, UINT stride, CtBuf *out) {
+    IWICImagingFactory *fac = NULL;
+    IWICBitmap *bmp = NULL; IStream *stm = NULL;
+    IWICBitmapEncoder *enc = NULL; IWICBitmapFrameEncode *frame = NULL;
+    int ok = 0;
+    if (!wic_factory(&fac)) return 0;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    if (SUCCEEDED(IWICImagingFactory_CreateBitmapFromMemory(fac, w, h, &GUID_WICPixelFormat32bppBGRA, stride, stride * h, (BYTE *)bgra, &bmp)) &&
+        SUCCEEDED(CreateStreamOnHGlobal(NULL, TRUE, &stm)) &&
+        SUCCEEDED(IWICImagingFactory_CreateEncoder(fac, &GUID_ContainerFormatPng, NULL, &enc)) &&
+        SUCCEEDED(IWICBitmapEncoder_Initialize(enc, stm, WICBitmapEncoderNoCache)) &&
+        SUCCEEDED(IWICBitmapEncoder_CreateNewFrame(enc, &frame, NULL)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_Initialize(frame, NULL)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_SetPixelFormat(frame, &fmt)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_SetSize(frame, w, h)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_WriteSource(frame, (IWICBitmapSource *)bmp, NULL)) &&
+        SUCCEEDED(IWICBitmapFrameEncode_Commit(frame)) &&
+        SUCCEEDED(IWICBitmapEncoder_Commit(enc))) {
+        HGLOBAL hg = NULL;
+        if (SUCCEEDED(GetHGlobalFromStream(stm, &hg)) && hg) {
+            SIZE_T sz = GlobalSize(hg);
+            void *p = GlobalLock(hg);
+            if (p) { ok = buf_append(out, p, (size_t)sz); GlobalUnlock(hg); }
+        }
+    }
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (enc) IWICBitmapEncoder_Release(enc);
+    if (stm) IStream_Release(stm);
+    if (bmp) IWICBitmap_Release(bmp);
+    IWICImagingFactory_Release(fac);
+    return ok;
+}
+
+static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT *out_h, CtBuf *out) {
+    IWICImagingFactory *fac = NULL;
+    IWICStream *wstm = NULL; IStream *stm = NULL;
+    IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *frame = NULL;
+    IWICFormatConverter *conv = NULL;
+    int ok = 0;
+    if (!wic_factory(&fac)) return 0;
+    if (SUCCEEDED(CreateStreamOnHGlobal(NULL, TRUE, &stm))) {
+        HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
+        if (hg) {
+            void *dst = GlobalLock(hg);
+            memcpy(dst, png, len);
+            GlobalUnlock(hg);
+            IStream_Release(stm); stm = NULL;
+            if (FAILED(CreateStreamOnHGlobal(hg, TRUE, &stm))) { GlobalFree(hg); stm = NULL; }
+        }
+    }    if (stm &&
+        SUCCEEDED(IWICImagingFactory_CreateStream(fac, &wstm)) &&
+        SUCCEEDED(IWICStream_InitializeFromIStream(wstm, stm)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)wstm, NULL, WICDecodeMetadataCacheOnLoad, &dec)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &frame)) &&
+        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(fac, &conv))) {
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0) {
+            if (SUCCEEDED(IWICFormatConverter_Initialize(conv, (IWICBitmapSource *)frame, &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeMedianCut))) {
+                size_t stride = (size_t)w * 4;
+                if (buf_reserve(out, stride * h)) {
+                    if (SUCCEEDED(IWICFormatConverter_CopyPixels(conv, NULL, w * 4, (UINT)(stride * h), out->data))) {
+                        out->len = stride * h; *out_w = w; *out_h = h; ok = 1;
+                    }
+                }
+            }
+        }
+    }
+    if (conv) IWICFormatConverter_Release(conv);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (dec) IWICBitmapDecoder_Release(dec);
+    if (stm) IStream_Release(stm);
+    IWICImagingFactory_Release(fac);
+    return ok;
+}
+
+// Decode a PNG into straight-alpha RGBA, scaled to tw x th for thumbnails/previews.
+uint64_t ct_decode_png_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
+    if (!png || !out || tw == 0 || th == 0 || tw > 4096u || th > 4096u) return 0;
+    uint64_t need = (uint64_t)tw * (uint64_t)th * 4u;
+    if (cap < need) return 0;
+    UINT sw = 0, sh = 0;
+    CtBuf bgra = {0};
+    if (!decode_png_to_bgra(png, (size_t)len, &sw, &sh, &bgra) || sw == 0 || sh == 0) {
+        buf_free(&bgra);
+        return 0;
+    }
+    for (uint32_t y = 0; y < th; y++) {
+        double fy = ((double)y + 0.5) * (double)sh / (double)th - 0.5;
+        if (fy < 0.0) fy = 0.0;
+        if (fy > (double)(sh - 1u)) fy = (double)(sh - 1u);
+        int y0 = (int)floor(fy);
+        if (y0 >= (int)sh) y0 = (int)sh - 1;
+        int y1 = y0 + 1 < (int)sh ? y0 + 1 : y0;
+        double wy = fy - (double)y0;
+        for (uint32_t x = 0; x < tw; x++) {
+            double fx = ((double)x + 0.5) * (double)sw / (double)tw - 0.5;
+            if (fx < 0.0) fx = 0.0;
+            if (fx > (double)(sw - 1u)) fx = (double)(sw - 1u);
+            int x0 = (int)floor(fx);
+            if (x0 >= (int)sw) x0 = (int)sw - 1;
+            int x1 = x0 + 1 < (int)sw ? x0 + 1 : x0;
+            double wx = fx - (double)x0;
+            double w00 = (1.0 - wx) * (1.0 - wy);
+            double w10 = wx * (1.0 - wy);
+            double w01 = (1.0 - wx) * wy;
+            double w11 = wx * wy;
+            const uint8_t *p00 = bgra.data + ((size_t)y0 * sw + (size_t)x0) * 4u;
+            const uint8_t *p10 = bgra.data + ((size_t)y0 * sw + (size_t)x1) * 4u;
+            const uint8_t *p01 = bgra.data + ((size_t)y1 * sw + (size_t)x0) * 4u;
+            const uint8_t *p11 = bgra.data + ((size_t)y1 * sw + (size_t)x1) * 4u;
+            double a00 = p00[3], a10 = p10[3], a01 = p01[3], a11 = p11[3];
+            double alpha = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+            double r = 0.0, g = 0.0, b = 0.0;
+            if (alpha > 0.5) {
+                r = (w00 * p00[2] * a00 + w10 * p10[2] * a10 + w01 * p01[2] * a01 + w11 * p11[2] * a11) / alpha;
+                g = (w00 * p00[1] * a00 + w10 * p10[1] * a10 + w01 * p01[1] * a01 + w11 * p11[1] * a11) / alpha;
+                b = (w00 * p00[0] * a00 + w10 * p10[0] * a10 + w01 * p01[0] * a01 + w11 * p11[0] * a11) / alpha;
+            }
+            uint8_t *dst = out + ((size_t)y * tw + x) * 4u;
+            dst[0] = (uint8_t)(r + 0.5);
+            dst[1] = (uint8_t)(g + 0.5);
+            dst[2] = (uint8_t)(b + 0.5);
+            dst[3] = (uint8_t)(alpha + 0.5);
+        }
+    }
+    buf_free(&bgra);
+    return need;
+}
+
+static HICON create_icon_from_png(const unsigned char *png, size_t len) {
+    UINT w = 0, h = 0;
+    CtBuf bgra = {0};
+    if (!decode_png_to_bgra(png, len, &w, &h, &bgra) || w == 0 || h == 0) {
+        buf_free(&bgra);
+        return NULL;
+    }
+    BITMAPV5HEADER bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = (LONG)w;
+    bi.bV5Height = -(LONG)h;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00FF0000u;
+    bi.bV5GreenMask = 0x0000FF00u;
+    bi.bV5BlueMask = 0x000000FFu;
+    bi.bV5AlphaMask = 0xFF000000u;
+    HDC dc = GetDC(NULL);
+    void *bits = NULL;
+    HBITMAP color = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    HICON icon = NULL;
+    if (color && bits) {
+        memcpy(bits, bgra.data, (size_t)w * (size_t)h * 4u);
+        size_t mstride = (((size_t)w + 15u) / 16u) * 2u;
+        uint8_t *mbits = (uint8_t *)calloc(1, mstride * (size_t)h);
+        if (mbits) {
+            HBITMAP mask = CreateBitmap((int)w, (int)h, 1, 1, mbits);
+            free(mbits);
+            if (mask) {
+                ICONINFO ii;
+                memset(&ii, 0, sizeof(ii));
+                ii.fIcon = TRUE;
+                ii.hbmMask = mask;
+                ii.hbmColor = color;
+                icon = CreateIconIndirect(&ii);
+                DeleteObject(mask);
+            }
+        }
+    }
+    if (color) DeleteObject(color);
+    if (dc) ReleaseDC(NULL, dc);
+    buf_free(&bgra);
+    return icon;
+}
+
+static HICON g_icon_small = NULL;
+static HICON g_icon_big = NULL;
+
+static HICON app_icon_small(void) {
+    if (!g_icon_small) {
+        g_icon_small = create_icon_from_png(ct_icon_png_32, sizeof(ct_icon_png_32));
+        if (!g_icon_small) g_icon_small = LoadIconW(NULL, IDI_APPLICATION);
+    }
+    return g_icon_small;
+}
+
+static HICON app_icon_big(void) {
+    if (!g_icon_big) {
+        g_icon_big = create_icon_from_png(ct_icon_png_64, sizeof(ct_icon_png_64));
+        if (!g_icon_big) g_icon_big = LoadIconW(NULL, IDI_APPLICATION);
+    }
+    return g_icon_big;
+}
+
+static BOOL CALLBACK find_own_window(HWND h, LPARAM lp);
+
+void ct_set_window_icon(uint64_t host_handle) {
+    (void)host_handle;
+    HWND h = NULL;
+    EnumWindows(find_own_window, (LPARAM)&h);
+    if (!h || !IsWindow(h)) return;
+    HICON hsmall = app_icon_small();
+    HICON hbig = app_icon_big();
+    if (hsmall) (void)SendMessageW(h, WM_SETICON, (WPARAM)ICON_SMALL, (LPARAM)hsmall);
+    if (hbig) (void)SendMessageW(h, WM_SETICON, (WPARAM)ICON_BIG, (LPARAM)hbig);
+}
+
+static int dib_to_png(const uint8_t *dib, size_t len, CtBuf *out) {
+    if (len < 40) return 0;
+    const BITMAPINFOHEADER *bi = (const BITMAPINFOHEADER *)dib;
+    if (bi->biSize < 40 || len < bi->biSize) return 0;
+    int w = bi->biWidth;
+    int h = bi->biHeight;
+    int top_down = h < 0;
+    UINT width = (UINT)w;
+    UINT height = (UINT)(top_down ? -h : h);
+    if (w <= 0 || height == 0 || width > 16384 || height > 16384) return 0;
+    if (bi->biBitCount != 24 && bi->biBitCount != 32) return 0;
+    if (bi->biCompression != BI_RGB && bi->biCompression != BI_BITFIELDS) return 0;
+    size_t bpp = bi->biBitCount / 8;
+    size_t row = ((size_t)w * bi->biBitCount + 31) / 32 * 4;
+    size_t offset = bi->biSize;
+    if (bi->biBitCount <= 8) offset += (size_t)(1u << bi->biBitCount) * 4;
+    if (bi->biCompression == BI_BITFIELDS && bi->biSize == 40) offset += 12;
+    if (offset + row * height > len) return 0;
+    CtBuf bgra = {0};
+    if (!buf_reserve(&bgra, (size_t)width * height * 4)) return 0;
+    bgra.len = (size_t)width * height * 4;
+    int any_alpha = 0;
+    for (UINT y = 0; y < height; y++) {
+        UINT src_y = top_down ? y : (height - 1 - y);
+        const uint8_t *src = dib + offset + (size_t)src_y * row;
+        uint8_t *dst = bgra.data + (size_t)y * width * 4;
+        for (UINT x = 0; x < width; x++) {
+            dst[x * 4 + 0] = src[x * bpp + 0];
+            dst[x * 4 + 1] = src[x * bpp + 1];
+            dst[x * 4 + 2] = src[x * bpp + 2];
+            dst[x * 4 + 3] = bpp == 4 ? src[x * 4 + 3] : 255;
+            if (bpp == 4 && src[x * 4 + 3] != 0) any_alpha = 1;
+        }
+    }
+    if (bpp == 4 && !any_alpha) {
+        for (size_t i = 0; i < bgra.len; i += 4) bgra.data[i + 3] = 255;
+    }
+    int ok = encode_png_from_bgra(bgra.data, width, height, width * 4, out);
+    buf_free(&bgra);
+    return ok;
+}
+
+uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
+    CtBuf result = {0};
+    if (!clip_open()) return 0;
+    CtBuf direct = {0};
+    int have = get_global(fmt_png(), &direct);
+    if (have && direct.len > 0) {
+        result = direct;
+    } else {
+        buf_free(&direct);
+        CtBuf dib = {0};
+        if (get_global(CF_DIBV5, &dib) || get_global(CF_DIB, &dib)) {
+            dib_to_png(dib.data, dib.len, &result);
+            buf_free(&dib);
+        }
+    }
+    CloseClipboard();
+    uint64_t need = result.len;
+    if (out && cap > 0 && need > 0) {
+        size_t n = need <= cap ? (size_t)need : (size_t)cap;
+        memcpy(out, result.data, n);
+    }
+    buf_free(&result);
+    return need;
+}
+
+uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
+    if (!png || len == 0) return 0;
+    UINT w = 0, h = 0;
+    CtBuf bgra = {0};
+    int decoded = decode_png_to_bgra(png, (size_t)len, &w, &h, &bgra);
+    HGLOBAL dib_mem = NULL;
+    if (decoded) {
+        size_t row = (size_t)w * 4;
+        size_t pixels = row * h;
+        size_t total = sizeof(BITMAPINFOHEADER) + pixels;
+        dib_mem = GlobalAlloc(GMEM_MOVEABLE, total);
+        if (dib_mem) {
+            uint8_t *dst = (uint8_t *)GlobalLock(dib_mem);
+            if (!dst) { GlobalFree(dib_mem); dib_mem = NULL; }
+            else {
+                BITMAPINFOHEADER bi; memset(&bi, 0, sizeof(bi));
+                bi.biSize = sizeof(BITMAPINFOHEADER);
+                bi.biWidth = (LONG)w; bi.biHeight = (LONG)h;
+                bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = BI_RGB;
+                memcpy(dst, &bi, sizeof(bi));
+                for (UINT y = 0; y < h; y++) {
+                    const uint8_t *src = bgra.data + (size_t)(h - 1 - y) * row;
+                    memcpy(dst + sizeof(bi) + (size_t)y * row, src, row);
+                }
+                GlobalUnlock(dib_mem);
+            }
+        }
+        buf_free(&bgra);
+    }
+    HGLOBAL png_mem = utf8_global(png, (size_t)len, 0);
+    if (!png_mem) { if (dib_mem) GlobalFree(dib_mem); return 0; }
+    if (!clip_open()) { GlobalFree(png_mem); if (dib_mem) GlobalFree(dib_mem); return 0; }
+    int ok = 0;
+    if (EmptyClipboard()) {
+        ok = 1;
+        if (dib_mem && !SetClipboardData(CF_DIB, dib_mem)) { GlobalFree(dib_mem); }
+        if (!SetClipboardData(fmt_png(), png_mem)) { GlobalFree(png_mem); ok = 0; }
+    } else {
+        GlobalFree(png_mem); if (dib_mem) GlobalFree(dib_mem);
+    }
+    CloseClipboard();
+    return (uint32_t)ok;
+}
+
+// ---------- single instance per data directory ----------
+static HANDLE g_instance_mutex = NULL;
+static HANDLE g_activate_event = NULL;
+
+static uint64_t fnv1a_bytes(const uint8_t *p, size_t n) {
+    uint64_t h = 1469598103934665603ULL;
+    for (size_t i = 0; i < n; i++) { h ^= (uint64_t)p[i]; h *= 1099511628211ULL; }
+    return h;
+}
+
+uint32_t ct_single_instance(const uint8_t *key, uint64_t len) {
+    if (g_instance_mutex) return 1;
+    uint64_t h = fnv1a_bytes(key, (size_t)len);
+    wchar_t mname[96];
+    wchar_t ename[96];
+    _snwprintf(mname, 96, L"Local\\cliptools_mutex_%016llx", (unsigned long long)h);
+    _snwprintf(ename, 96, L"Local\\cliptools_activate_%016llx", (unsigned long long)h);
+    HANDLE m = CreateMutexW(NULL, TRUE, mname);
+    if (!m) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(m);
+        for (int i = 0; i < 30; i++) {
+            HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, ename);
+            if (ev) { SetEvent(ev); CloseHandle(ev); break; }
+            Sleep(10);
+        }
+        return 0;
+    }
+    g_instance_mutex = m;
+    g_activate_event = CreateEventW(NULL, FALSE, FALSE, ename);
+    return 1;
+}
+
+uint32_t ct_instance_activate_poll(void) {
+    if (!g_activate_event) return 0;
+    return WaitForSingleObject(g_activate_event, 0u) == WAIT_OBJECT_0 ? 1u : 0u;
+}
+
+// ---------- command line flags and per-user autostart ----------
+#define CT_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+#define CT_APPROVAL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
+#define CT_AUTOSTART_VALUE L"cliptools"
+
+uint32_t ct_has_arg(const uint8_t *arg, uint64_t len) {
+    if (!arg || len == 0u) return 0u;
+    wchar_t *want = utf8_to_wide(arg, (size_t)len);
+    if (!want) return 0u;
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    uint32_t found = 0u;
+    if (argv) {
+        for (int i = 1; i < argc; i++) {
+            if (wcscmp(argv[i], want) == 0) { found = 1u; break; }
+        }
+        LocalFree((HLOCAL)argv);
+    }
+    free(want);
+    return found;
+}
+
+static int autostart_delete_value(const wchar_t *subkey) {
+    HKEY key = NULL;
+    LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_SET_VALUE, &key);
+    if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) return 1;
+    if (rc != ERROR_SUCCESS) return 0;
+    rc = RegDeleteValueW(key, CT_AUTOSTART_VALUE);
+    RegCloseKey(key);
+    return (rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND) ? 1 : 0;
+}
+
+static int autostart_approval_disabled(void) {
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, CT_APPROVAL_KEY, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return 0;
+    unsigned char data[64];
+    DWORD size = (DWORD)sizeof(data);
+    DWORD type = 0;
+    LONG rc = RegQueryValueExW(key, CT_AUTOSTART_VALUE, NULL, &type, data, &size);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || size < 1u) return 0;
+    // StartupApproved binary data: odd first byte means disabled in Task Manager / Settings.
+    return (data[0] & 1u) != 0u ? 1 : 0;
+}
+
+uint32_t ct_autostart_enabled(void) {
+    HKEY key = NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, CT_RUN_KEY, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return 0u;
+    DWORD size = 0;
+    DWORD type = 0;
+    LONG rc = RegQueryValueExW(key, CT_AUTOSTART_VALUE, NULL, &type, NULL, &size);
+    RegCloseKey(key);
+    if (rc != ERROR_SUCCESS || type != REG_SZ || size < sizeof(wchar_t)) return 0u;
+    if (autostart_approval_disabled()) return 0u;
+    return 1u;
+}
+
+uint32_t ct_autostart_set(uint32_t enabled) {
+    if (enabled) {
+        wchar_t exe[2048];
+        DWORD n = GetModuleFileNameW(NULL, exe, (DWORD)(sizeof(exe) / sizeof(exe[0])));
+        if (n == 0u || n >= (DWORD)(sizeof(exe) / sizeof(exe[0]))) return 0u;
+        wchar_t cmd[2100];
+        int m = _snwprintf(cmd, (size_t)(sizeof(cmd) / sizeof(cmd[0])), L"\"%ls\" --autostart", exe);
+        if (m <= 0 || (size_t)m >= sizeof(cmd) / sizeof(cmd[0])) return 0u;
+        cmd[m] = 0;
+        HKEY key = NULL;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, CT_RUN_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS) return 0u;
+        DWORD bytes = (DWORD)((wcslen(cmd) + 1u) * sizeof(wchar_t));
+        LONG rc = RegSetValueExW(key, CT_AUTOSTART_VALUE, 0, REG_SZ, (const BYTE *)cmd, bytes);
+        RegCloseKey(key);
+        if (rc != ERROR_SUCCESS) return 0u;
+        (void)autostart_delete_value(CT_APPROVAL_KEY);
+        return 1u;
+    }
+    if (!autostart_delete_value(CT_RUN_KEY)) return 0u;
+    (void)autostart_delete_value(CT_APPROVAL_KEY);
+    return 1u;
+}
+
+// ---------- foreground, paste, centering ----------
+uint32_t ct_tick_ms(void) { return (uint32_t)GetTickCount(); }
+
+uint64_t ct_epoch_ms(void) {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER u;
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (uint64_t)((u.QuadPart - 116444736000000000ULL) / 10000ULL);
+}
+
+uint64_t ct_format_local_time(uint64_t epoch_ms, uint8_t *out, uint64_t cap) {
+    ULARGE_INTEGER u;
+    u.QuadPart = 116444736000000000ULL + epoch_ms * 10000ULL;
+    FILETIME utc;
+    utc.dwLowDateTime = u.LowPart;
+    utc.dwHighDateTime = u.HighPart;
+    FILETIME local;
+    SYSTEMTIME st;
+    if (!FileTimeToLocalFileTime(&utc, &local) || !FileTimeToSystemTime(&local, &st)) return 0;
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u",
+                     (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+                     (unsigned)st.wHour, (unsigned)st.wMinute);
+    if (n <= 0) return 0;
+    if (out && cap > 0) {
+        size_t copy = (size_t)n < (size_t)cap ? (size_t)n : (size_t)cap;
+        memcpy(out, buf, copy);
+    }
+    return (uint64_t)n;
+}
+
+uint32_t ct_foreground_is_ours(void) {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId() ? 1u : 0u;
+}
+
+static int send_ctrl_v(void) {
+    INPUT in[4]; memset(in, 0, sizeof(in));
+    for (int i = 0; i < 4; i++) in[i].type = INPUT_KEYBOARD;
+    in[0].ki.wVk = VK_CONTROL; in[0].ki.dwFlags = 0;
+    in[1].ki.wVk = 'V'; in[1].ki.dwFlags = 0;
+    in[2].ki.wVk = 'V'; in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[3].ki.wVk = VK_CONTROL; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    UINT sent = SendInput(4, in, sizeof(INPUT));
+    return sent == 4u ? 1 : 0;
+}
+
+static DWORD WINAPI paste_thread(LPVOID arg) {
+    (void)arg;
+    Sleep(180);
+    send_ctrl_v();
+    return 0;
+}
+
+uint32_t ct_schedule_paste(void) {
+    HANDLE t = CreateThread(NULL, 0, paste_thread, NULL, 0, NULL);
+    if (!t) return 0;
+    CloseHandle(t);
+    return 1;
+}
+
+uint32_t ct_send_paste_now(void) { return (uint32_t)send_ctrl_v(); }
+
+static BOOL CALLBACK find_own_window(HWND h, LPARAM lp) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId()) return TRUE;
+    wchar_t cls[128];
+    if (GetClassNameW(h, cls, 128) > 0 && wcscmp(cls, L"BloodUiWindowClass") == 0) {
+        *(HWND *)lp = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+uint32_t ct_focus_own_window(void) {
+    HWND h = NULL;
+    EnumWindows(find_own_window, (LPARAM)&h);
+    if (!h) return 0;
+    ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
+    return 1;
+}
+
+static HWND g_prev_foreground = NULL;
+
+static int window_belongs_to_us(HWND h) {
+    DWORD pid = 0;
+    if (!h) return 0;
+    GetWindowThreadProcessId(h, &pid);
+    return pid == GetCurrentProcessId() ? 1 : 0;
+}
+
+// Remember the application that was in front before the panel opened, so hiding or
+// pasting can return focus to it (hiding the foreground window picks an arbitrary window).
+uint32_t ct_remember_foreground(void) {
+    HWND fg = GetForegroundWindow();
+    if (!fg || window_belongs_to_us(fg)) return 0;
+    g_prev_foreground = fg;
+    return 1;
+}
+
+uint32_t ct_restore_foreground(void) {
+    HWND h = g_prev_foreground;
+    g_prev_foreground = NULL;
+    if (!h || !IsWindow(h) || !IsWindowVisible(h)) return 0;
+    SetForegroundWindow(h);
+    return GetForegroundWindow() == h ? 1u : 0u;
+}
+
+void ct_clear_foreground(void) {
+    g_prev_foreground = NULL;
+}
+
+static void work_area_metrics(double *scale_out, double *left_out, double *top_out, double *w_out, double *h_out) {
+    RECT rc;
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &rc, 0)) { rc.left = 0; rc.top = 0; rc.right = 1024; rc.bottom = 768; }
+    UINT dpi = 96;
+    HMODULE shcore = LoadLibraryW(L"Shcore.dll");
+    if (shcore) {
+        typedef HRESULT (WINAPI *GetDpiForMonitorFn)(HMONITOR, int, UINT *, UINT *);
+        GetDpiForMonitorFn fn = (GetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+        if (fn) {
+            POINT origin = { 0, 0 };
+            HMONITOR mon = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+            UINT dx = 96, dy = 96;
+            if (SUCCEEDED(fn(mon, 0, &dx, &dy)) && dx >= 48) dpi = dx;
+        }
+        FreeLibrary(shcore);
+    }
+    if (dpi == 96) {
+        HMODULE user = GetModuleHandleW(L"user32.dll");
+        if (user) {
+            typedef UINT (WINAPI *GetDpiForSystemFn)(void);
+            GetDpiForSystemFn fn = (GetDpiForSystemFn)(void *)GetProcAddress(user, "GetDpiForSystem");
+            if (fn) { UINT sys = fn(); if (sys >= 48) dpi = sys; }
+        }
+    }
+    double scale = dpi >= 48 ? (double)dpi / 96.0 : 1.0;
+    *scale_out = scale;
+    *left_out = (double)rc.left / scale;
+    *top_out = (double)rc.top / scale;
+    *w_out = (double)(rc.right - rc.left) / scale;
+    *h_out = (double)(rc.bottom - rc.top) / scale;
+}
+
+int32_t ct_center_x(uint32_t w_pt) {
+    double scale, left, top, w, h;
+    work_area_metrics(&scale, &left, &top, &w, &h);
+    double x = left + (w - (double)w_pt) / 2.0;
+    if (x < left) x = left;
+    return (int32_t)(x + 0.5);
+}
+
+int32_t ct_center_y(uint32_t h_pt) {
+    double scale, left, top, w, h;
+    work_area_metrics(&scale, &left, &top, &w, &h);
+    double y = top + (h - (double)h_pt) / 2.0;
+    if (y < top) y = top;
+    return (int32_t)(y + 0.5);
+}
+
+// ---------- tray icon ----------
+static HANDLE g_tray_thread = NULL;
+static HWND g_tray_hwnd = NULL;
+static volatile LONG g_tray_cmd = 0;
+#define CT_TRAY_MSG (WM_APP + 77)
+#define CT_TRAY_ID 1
+
+static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == CT_TRAY_MSG) {
+        if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK) {
+            InterlockedExchange(&g_tray_cmd, 1);
+        } else if (l == WM_RBUTTONUP || l == WM_CONTEXTMENU) {
+            HMENU menu = CreatePopupMenu();
+            AppendMenuW(menu, MF_STRING, 1, L"剪贴板历史");
+            AppendMenuW(menu, MF_STRING, 2, L"JSON 格式化");
+            AppendMenuW(menu, MF_STRING, 3, L"HTTP 调试");
+            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(menu, MF_STRING, 4, L"退出 cliptools");
+            POINT pt; GetCursorPos(&pt);
+            SetForegroundWindow(h);
+            int cmd = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
+            DestroyMenu(menu);
+            if (cmd) InterlockedExchange(&g_tray_cmd, cmd);
+        }
+        return 0;
+    }
+    if (m == WM_CLOSE) {
+        NOTIFYICONDATAW nid; memset(&nid, 0, sizeof(nid));
+        nid.cbSize = sizeof(nid); nid.hWnd = h; nid.uID = CT_TRAY_ID;
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        DestroyWindow(h);
+        return 0;
+    }
+    if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static DWORD WINAPI tray_thread(LPVOID arg) {
+    (void)arg;
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    WNDCLASSW wc; memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = tray_proc; wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"CliptoolsTrayWindow";
+    RegisterClassW(&wc);
+    HWND w = CreateWindowExW(0, wc.lpszClassName, L"cliptools tray", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    if (!w) { CoUninitialize(); return 0; }
+    g_tray_hwnd = w;
+    NOTIFYICONDATAW nid; memset(&nid, 0, sizeof(nid));
+    nid.cbSize = sizeof(nid); nid.hWnd = w; nid.uID = CT_TRAY_ID;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = CT_TRAY_MSG;
+    nid.hIcon = app_icon_small();
+    wcscpy_s(nid.szTip, 128, L"cliptools");
+    Shell_NotifyIconW(NIM_ADD, &nid);
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    CoUninitialize();
+    return 0;
+}
+
+uint32_t ct_tray_start(void) {
+    if (g_tray_thread) return 1;
+    g_tray_thread = CreateThread(NULL, 0, tray_thread, NULL, 0, NULL);
+    if (!g_tray_thread) return 0;
+    return 1;
+}
+
+int32_t ct_tray_poll(void) {
+    return (int32_t)InterlockedExchange(&g_tray_cmd, 0);
+}
+
+void ct_tray_stop(void) {
+    if (g_tray_hwnd) PostMessageW(g_tray_hwnd, WM_CLOSE, 0, 0);
+    if (g_tray_thread) {
+        WaitForSingleObject(g_tray_thread, 2000);
+        CloseHandle(g_tray_thread);
+        g_tray_thread = NULL;
+        g_tray_hwnd = NULL;
+    }
+}

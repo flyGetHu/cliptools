@@ -1,0 +1,39 @@
+namespace cliptools
+
+test "validates modifiers and detects equivalent combinations" {
+    let ok = try { Option.Some(cliptools.validate("alt+space")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert ok is .Some(_)
+    let bad1 = try { Option.Some(cliptools.validate("shift+a")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert bad1 is .None
+    let bad2 = try { Option.Some(cliptools.validate("not+a+hotkey")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert bad2 is .None
+    let settings = cliptools.Settings {}
+    settings.set_hotkey_value(cliptools.PLUGIN_CLIPBOARD, "ctrl+alt+v")
+    let conflict = try { Option.Some(cliptools.check_conflict(settings, cliptools.PLUGIN_JSON, "Alt+Control+KeyV")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert conflict is .None
+    let same = try { Option.Some(cliptools.check_conflict(settings, cliptools.PLUGIN_CLIPBOARD, "alt+ctrl+v")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert same is .Some(_)
+    let distinct = try { Option.Some(cliptools.check_conflict(settings, cliptools.PLUGIN_JSON, "ctrl+alt+j")?) } catch { cliptools.ShortcutError { .. } => .None }
+    assert distinct is .Some(_)
+}
+
+test "shortcut parses aliases and maps keys for Windows" {
+    let a = cliptools.parse_shortcut("alt+space")?
+    let b = cliptools.parse_shortcut("Alt+Space")?
+    assert a == b
+    assert a.virtual_key() == 32u32
+    let v = cliptools.parse_shortcut("Alt+Control+KeyV")?
+    assert v.virtual_key() == 86u32
+    let f5 = cliptools.parse_shortcut("ctrl+F5")?
+    assert f5.virtual_key() == 116u32
+    let digit = cliptools.parse_shortcut("ctrl+Digit1")?
+    assert digit.virtual_key() == 49u32
+}
+
+test "ui key conversion records modifier shortcuts only" {
+    let mods = ui.Mods { cmd: true, opt: true }
+    let recorded = shortcut_from_ui(ui.KeyIn.Char { ch: 106u32 }, mods)
+    assert recorded == .Some("ctrl+alt+j")
+    let plain = shortcut_from_ui(ui.KeyIn.Char { ch: 106u32 }, ui.Mods {})
+    assert plain is .None
+}

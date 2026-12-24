@@ -1,0 +1,287 @@
+namespace cliptools.store_tests
+
+priv fn text_entry(text: str) -> cliptools.NewEntry {
+    cliptools.NewEntry { kind: .Text, text: .Some(text.clone()), content_hash: "hash-${text}" }
+}
+
+priv fn try_record(mut store: cliptools.Store, entry: cliptools.NewEntry, now: i64) -> Option<cliptools.RecordOutcome> needs { std.sys.Fs } {
+    try { Option.Some(store.record(entry, now)?) } catch { cliptools.StoreError { .. } => .None }
+}
+
+priv fn try_pin(mut store: cliptools.Store, id: i64) -> Option<cliptools.ClipboardEntry> needs { std.sys.Fs } {
+    try { store.toggle_pin(id)? } catch { cliptools.StoreError { .. } => .None }
+}
+
+priv fn try_delete(mut store: cliptools.Store, id: i64) -> bool needs { std.sys.Fs } {
+    try { store.delete(id)? } catch { cliptools.StoreError { .. } => false }
+}
+
+priv fn inserted_id(outcome: Option<cliptools.RecordOutcome>) -> i64 {
+    if outcome is .Some(rec) {
+        match rec {
+            .Inserted { entry } => entry.id
+            .UpdatedExisting { entry } => entry.id
+        }
+    } else { 0i64 }
+}
+
+test "search matches unicode case in text and file paths" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-unicode")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let first = try_record(mut store, cliptools.NewEntry { kind: .Text, text: .Some("ΩPEL ωPEL Greek"), content_hash: "h1" }, 1i64)
+        assert first is .Some(_)
+        assert store.history_page(10i64, 0i64, "ωpel", .All).entries.len() == 1u64
+        let file = cliptools.NewEntry { kind: .Files, files: ["C:/文档/ΩPEL.txt"], content_hash: "h2" }
+        let second = try_record(mut store, file, 2i64)
+        assert second is .Some(_)
+        assert store.history_page(10i64, 0i64, "ωpel.txt", .All).entries.len() == 1u64
+    }
+}
+
+test "favorites are filtered before paging and all remain reachable" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-favorites")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let i = 0i64
+        while i < 1100i64 {
+            let outcome = try_record(mut store, text_entry("entry-${i}"), i)
+            assert outcome is .Some(_)
+            if i < 600i64 {
+                let id = inserted_id(outcome)
+                let _ = try_pin(mut store, id)
+            }
+            i += 1i64
+        }
+        let seen: Vec<i64> = []
+        let offset = 0i64
+        while offset < 600i64 {
+            let page = store.history_page(60i64, offset, "", .Star)
+            assert page.total == 600i64
+            assert page.favorite_count == 600i64
+            for entry in page.entries {
+                assert entry.pinned
+                seen.push(entry.id)
+            }
+            offset += 60i64
+        }
+        assert seen.len() == 600u64
+        let filtered = store.history_page(60i64, 0i64, "entry-599", .Star)
+        assert filtered.total == 1i64
+    }
+}
+
+test "long search preview shows match without changing full content" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-preview")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let prefix = std.text.repeat("前", 800u64)
+        let suffix = std.text.repeat("后", 800u64)
+        let text = "${prefix}ΩPEL${suffix}"
+        let _ = try_record(mut store, text_entry(text.clone()), 1i64)
+        let page = store.history_page(60i64, 0i64, "ωpel", .Text)
+        let entry = page.entries[0].clone()
+        let preview = entry.text ?? ""
+        assert preview.contains("ΩPEL")
+        assert cliptools.char_count(preview) <= 502u64
+        let full = store.get(entry.id) ?? cliptools.ClipboardEntry {}
+        assert full.text == .Some(text.clone())
+    }
+}
+
+test "re-copying an old entry moves it to the very top" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-dedup-top")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let _ = try_record(mut store, text_entry("a"), 1i64)
+        let _ = try_record(mut store, text_entry("b"), 2i64)
+        let _ = try_record(mut store, text_entry("c"), 3i64)
+        let _ = try_record(mut store, text_entry("d"), 4i64)
+        let _ = try_record(mut store, text_entry("b"), 5i64)
+        let page = store.history_page(10i64, 0i64, "", .All)
+        assert page.entries.len() == 4u64
+        assert page.entries[0u64].text == .Some("b")
+        assert page.entries[1u64].text == .Some("d")
+        let reopened = cliptools.Store.open(dir)?
+        let page2 = reopened.history_page(10i64, 0i64, "", .All)
+        assert page2.entries[0u64].text == .Some("b")
+    }
+}
+
+test "record inserts then dedup bumps" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-dedup")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let first = try_record(mut store, text_entry("a"), 1i64)
+        if first is .Some(outcome) {
+            match outcome {
+                .Inserted { entry } => assert entry.text == .Some("a")
+                .UpdatedExisting { .. } => assert false
+            }
+        } else { assert false }
+        let second = try_record(mut store, text_entry("a"), 2i64)
+        if second is .Some(outcome) {
+            match outcome {
+                .Inserted { .. } => assert false
+                .UpdatedExisting { entry } => assert entry.created_at == 2i64
+            }
+        } else { assert false }
+        assert store.history_page(10i64, 0i64, "", .All).entries.len() == 1u64
+    }
+}
+
+test "list orders by recency and pin trimming keeps favorites" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-order")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let _ = try_record(mut store, text_entry("old"), 10i64)
+        let _ = try_record(mut store, text_entry("new"), 20i64)
+        let list = store.history_page(10i64, 0i64, "", .All).entries
+        assert list.len() == 2u64
+        assert list[0].text == .Some("new")
+        let pinned_id = inserted_id(try_record(mut store, text_entry("keep me"), 30i64))
+        let _ = try_pin(mut store, pinned_id)
+        let i = 1i64
+        while i < 5i64 {
+            let _ = try_record(mut store, text_entry("e${i}"), 30i64 + i)
+            i += 1i64
+        }
+        store.enforce_limit(3i64)
+        let after = store.history_page(10i64, 0i64, "", .All).entries
+        assert after.len() == 4u64
+        let has_pinned = false
+        for entry in after { if entry.id == pinned_id { has_pinned = true } }
+        assert has_pinned
+    }
+}
+
+test "enforce limit trims oldest unpinned and cleans blob" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-trim")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let png: Vec<u8> = [0x89u8, 80u8, 78u8, 71u8, 1u8, 2u8, 3u8]
+        let first = cliptools.NewEntry { kind: .Image, image_png: .Some(png), content_hash: "hash-img" }
+        let _ = try_record(mut store, first, 1i64)
+        let i = 1i64
+        while i < 5i64 {
+            let _ = try_record(mut store, text_entry("e${i}"), 1i64 + i)
+            i += 1i64
+        }
+        store.enforce_limit(3i64)
+        let list = store.history_page(10i64, 0i64, "", .All).entries
+        assert list.len() == 3u64
+        for entry in list { assert !(entry.kind is .Image) }
+        let left = try { std.sys.Fs.list(store.blobs_dir)? } catch { std.sys.IoError { .. } => [] }
+        assert left.len() == 0u64
+    }
+}
+
+test "preview truncates at 500 characters and keeps full text on get" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-full")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let exact = std.text.repeat("y", 500u64)
+        let long = std.text.repeat("z", 1500u64)
+        let _ = try_record(mut store, text_entry(exact.clone()), 1i64)
+        let _ = try_record(mut store, text_entry(long.clone()), 2i64)
+        let list = store.history_page(10i64, 0i64, "", .All).entries
+        let got_exact = false
+        let got_long = false
+        let long_id = 0i64
+        for entry in list {
+            if entry.text == .Some(exact.clone()) { got_exact = true }
+            if entry.text is .Some(t) && t.ends_with("…") {
+                got_long = true
+                long_id = entry.id
+                assert cliptools.char_count(t) == 501u64
+            }
+        }
+        assert got_exact
+        assert got_long
+        let full = store.get(long_id) ?? cliptools.ClipboardEntry {}
+        assert full.text == .Some(long.clone())
+    }
+}
+
+test "html only rich text gets plain preview and search" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-html")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let entry = cliptools.NewEntry { kind: .RichText, html: .Some("<p style=\"font-size:20px\">Visible body</p>"), content_hash: "h-html" }
+        let _ = try_record(mut store, entry, 1i64)
+        assert store.history_page(10i64, 0i64, "body", .All).entries.len() == 1u64
+        assert store.history_page(10i64, 0i64, "font-size", .All).entries.len() == 0u64
+        let list = store.history_page(10i64, 0i64, "", .All).entries
+        assert list[0].text == .Some("Visible body")
+        assert list[0].html is .None
+        assert list[0].text_length == 12u64
+    }
+}
+
+test "delete cleans image copy but never original files and clear preserves favorites" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-delete")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let original = std.path.join(store.data_dir, "original.txt")
+        let _ = std.sys.write_text(original, "keep this file") ?? ()
+        let image = cliptools.NewEntry { kind: .Image, image_png: .Some([1u8, 2u8, 3u8]), content_hash: "h-image" }
+        let saved_id = inserted_id(try_record(mut store, image, 1i64))
+        let saved = store.get(saved_id) ?? cliptools.ClipboardEntry {}
+        let blob = saved.blob_path ?? ""
+        assert blob.len() > 0u64
+        assert try_delete(mut store, saved_id)
+        assert !try_delete(mut store, saved_id)
+        let file_entry = cliptools.NewEntry { kind: .Files, files: [original.clone()], content_hash: "h-file" }
+        let file_id = inserted_id(try_record(mut store, file_entry, 2i64))
+        assert try_delete(mut store, file_id)
+        assert (std.sys.Fs.exists(original) ?? false)
+        let fav_id = inserted_id(try_record(mut store, text_entry("favorite"), 3i64))
+        let _ = try_pin(mut store, fav_id)
+        let discard = cliptools.NewEntry { kind: .Image, image_png: .Some([1u8, 2u8, 3u8]), content_hash: "h-image2" }
+        let _ = try_record(mut store, discard, 4i64)
+        let _ = try { store.clear_unpinned()?; true } catch { cliptools.StoreError { .. } => false }
+        let remaining = store.history_page(10i64, 0i64, "", .All).entries
+        assert remaining.len() == 1u64
+        assert remaining[0].id == fav_id
+        let left = try { std.sys.Fs.list(store.blobs_dir)? } catch { std.sys.IoError { .. } => [] }
+        assert left.len() == 0u64
+    }
+}
+
+test "history survives reopening from disk" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-reopen")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir.clone())?
+        let _ = try_record(mut store, cliptools.NewEntry { kind: .Text, text: .Some("持久化 文本\n第二行"), content_hash: "h-persist" }, 123i64)
+        let _ = try_record(mut store, cliptools.NewEntry { kind: .Files, files: ["C:\\A.txt", "C:\\B.txt"], content_hash: "h-files" }, 456i64)
+        let reopened = cliptools.Store.open(dir)?
+        let list = reopened.history_page(10i64, 0i64, "", .All).entries
+        assert list.len() == 2u64
+        assert list[0].kind is .Files
+        assert list[0].files.len() == 2u64
+        assert list[0].files[0] == "C:\\A.txt"
+        assert list[1].text == .Some("持久化 文本\n第二行")
+    }
+}

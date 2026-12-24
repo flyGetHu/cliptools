@@ -1,0 +1,57 @@
+namespace cliptools
+
+test "http and json drafts round trip through disk" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let request = cliptools.http.new_request()
+        request.method = "PUT"
+        request.url = "https://example.com/draft"
+        request.headers.push(cliptools.http.Pair { name: "X-Draft", value: "1", enabled: true })
+        request.body_type = .Raw
+        request.body = "draft body"
+        request.timeout_ms = 5000u64
+        cliptools.save_http_draft(dir.clone(), request.clone())?
+        if cliptools.load_http_draft(dir.clone()) is .Some(back) {
+            assert back.method == "PUT"
+            assert back.url == "https://example.com/draft"
+            assert back.headers.len() == 1u64
+            assert back.headers[0u64].name == "X-Draft"
+            assert back.body == "draft body"
+            assert back.timeout_ms == 5000u64
+        } else {
+            assert false
+        }
+        cliptools.save_json_draft(dir.clone(), "{\"a\":1}", ".a", .Some("{\"a\":1}"))?
+        if cliptools.load_json_draft(dir.clone()) is .Some(draft) {
+            assert draft.text == "{\"a\":1}"
+            assert draft.expr == ".a"
+            if draft.original is .Some(original) {
+                assert original == "{\"a\":1}"
+            } else {
+                assert false
+            }
+        } else {
+            assert false
+        }
+    }
+}
+
+test "missing and broken drafts are ignored" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts-missing")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        assert cliptools.load_http_draft(dir.clone()) is .None
+        assert cliptools.load_json_draft(dir.clone()) is .None
+        cliptools.save_json_draft(dir.clone(), "", "", .None)?
+        if cliptools.load_json_draft(dir.clone()) is .Some(draft) {
+            assert draft.text == ""
+            assert draft.expr == ""
+            assert draft.original is .None
+        } else {
+            assert false
+        }
+    }
+}

@@ -1,0 +1,245 @@
+/// Clipboard history view: search, categories, list, detail, and actions.
+namespace cliptools.ui
+
+pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    v.col("clip", ui.Box { h: .Fill, w: .Fill, gap: 8.0, style: root_st }, { mut v =>
+        let spec = field_spec(mut v, t, .Fill)
+        v.row("clip_search_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            v.field("clip_search", "搜索剪贴板历史", s.clip_query, spec, |move value| .ClipQueryChanged { value })
+            v.on_key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1i64 })
+            v.on_key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1i64 })
+            v.on_key(ui.KeyIn.PageUp, ui.Mods {}, .ClipPage { delta: -1i64 })
+            v.on_key(ui.KeyIn.PageDown, ui.Mods {}, .ClipPage { delta: 1i64 })
+            v.on_key(ui.KeyIn.Home, ui.Mods {}, .MoveSelectionEdge { end: false })
+            v.on_key(ui.KeyIn.End, ui.Mods {}, .MoveSelectionEdge { end: true })
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
+            v.on_key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
+            v.on_key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
+            v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+            if s.clip_query.len == 0u64 {
+                v.on_key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
+            }
+            action_button(mut v, "clear_btn", "清空", if s.confirm_clear { .Danger } else { .Ghost }, false, .AskClear)
+            if s.confirm_clear {
+                action_button(mut v, "clear_yes", "确认清空未收藏", .Danger, false, .ConfirmClear)
+                action_button(mut v, "clear_no", "取消", .Ghost, false, .CancelClear)
+            }
+        })
+        ui.kit.segments(mut v, "clip_cats", ["全部", "文本", "图像", "文件", "收藏"], category_index(s.clip_category), 400.0, .Dark, |i| .ClipCategoryPicked { index: i })
+        v.row("clip_body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, { mut v =>
+            let list_st = v.style(ui.Style {
+                bg: .Some(t.surface)
+                border_w: 1.0
+                border: .Some(t.border)
+                radius: 8.0
+                pad: ui.Insets.all(6.0)
+            })
+            let total_n = s.clip_entries.len()
+            let win_start = if s.clip_window_start < total_n { s.clip_window_start } else { 0u64 }
+            let win_count = if total_n > win_start {
+                let left = total_n - win_start
+                if left > CLIP_WINDOW { CLIP_WINDOW } else { left }
+            } else { 0u64 }
+            let win_end = win_start + win_count
+            v.col("clip_list_col", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fill, gap: 6.0 }, { mut v =>
+                v.scroll("clip_list", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: list_st }, { mut v =>
+                    if total_n == 0u64 {
+                        if s.clip_query.len > 0u64 {
+                            small_label(mut v, "clip_empty", "没有匹配的剪贴板记录", t)
+                        } else {
+                            small_label(mut v, "clip_empty", "暂无剪贴板记录", t)
+                            small_label(mut v, "clip_empty_hint", "复制文本、文件或截图后会自动出现在这里", t)
+                        }
+                    }
+                    let i = 0u64
+                    while i < win_count {
+                        let entry = s.clip_entries[win_start + i].clone()
+                        let active = entry.id == s.clip_selected
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, 0.22) } else { t.surface })
+                            hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.08))
+                            radius: 6.0
+                            pad: ui.Insets.xy(8.0, 5.0)
+                        })
+                        let title = if s.clip_query.len > 0u64 {
+                            match search_window(entry.text ?? "", s.clip_query, 30u64, 10u64) {
+                                .Some(snippet) => snippet
+                                .None => one_line(entry.text ?? "", 30u64)
+                            }
+                        } else {
+                            one_line(entry.text ?? "", 30u64)
+                        }
+                        let kind_label = status_of_request(entry)
+                        let pin_label = if entry.pinned { "收藏" } else { "" }
+                        let files_hint = if entry.kind is .Files && entry.files.len() > 0u64 { one_line(entry.files[0u64], 30u64) } else { "" }
+                        let image_hint = if entry.kind is .Image { image_preview(entry) } else { "" }
+                        let preview = if entry.kind is .Files { files_hint }
+                            else if entry.kind is .Image { image_hint }
+                            else { title }
+                        let thumb: Option<ImageThumb> = if entry.kind is .Image { thumb_for(s, entry.blob_path ?? "") } else { .None }
+                        v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 6.0, style: row_st }, { mut v =>
+                            v.on_click(.EntryClicked { id: entry.id })
+                            if entry.kind is .Image {
+                                if thumb is .Some(t) {
+                                    if t.image is .Some(image_id) {
+                                        let ow = if entry.image_width > 0u32 && entry.image_height > 0u32 { entry.image_width } else { t.width }
+                                        let oh = if entry.image_width > 0u32 && entry.image_height > 0u32 { entry.image_height } else { t.height }
+                                        let box = fit_image_box(ow, oh, 40u32, 30u32)
+                                        v.image("thumb", ui.Size { w: box.0, h: box.1 }, image_id)
+                                    }
+                                }
+                            }
+                            let kind_st = text_style(mut v, t.muted, 11.5, ui.FACE_SEMIBOLD)
+                            v.col("meta", ui.Box { w: .Fixed { pt: 46.0 }, gap: 2.0 }, { mut v =>
+                                v.text("kind", kind_label, kind_st)
+                                if entry.pinned {
+                                    let pin_st = text_style(mut v, t.accent, 11.0, ui.FACE_MEDIUM)
+                                    v.text("pin", pin_label, pin_st)
+                                }
+                            })
+                            let body_st = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
+                            v.text("preview", preview, body_st)
+                        })
+                        i += 1u64
+                    }
+                })
+                if total_n > CLIP_WINDOW {
+                    v.row("clip_pager", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+                        small_label(mut v, "clip_range", "${win_start + 1u64}-${win_end} / ${total_n}", t)
+                        v.spacer("clip_pager_gap", .Fill, .Fixed { pt: 1.0 })
+                        action_button(mut v, "clip_prev", "上页", .Ghost, win_start == 0u64, .ClipPage { delta: -1i64 })
+                        action_button(mut v, "clip_next", "下页", .Ghost, win_end >= total_n, .ClipPage { delta: 1i64 })
+                    })
+                }
+            })
+            let detail_st = v.style(ui.Style {
+                bg: .Some(t.surface)
+                border_w: 1.0
+                border: .Some(t.border)
+                radius: 8.0
+                pad: ui.Insets.all(10.0)
+            })
+            v.col("clip_detail", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: detail_st }, { mut v =>
+                if s.clip_detail is .Some(entry) {
+                    let d = entry.clone()
+                    let head_st = text_style(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+                    let pin_suffix = if d.pinned { " · 已收藏" } else { "" }
+                    let head = "${status_of_request(d)}${pin_suffix}"
+                    v.text("detail_head", head, head_st)
+                    let match_text: Option<str> = .None
+                    if s.clip_query.len > 0u64 && (d.kind is .Text || d.kind is .RichText) {
+                        match_text = search_window(d.text ?? "", s.clip_query, 80u64, 24u64)
+                    }
+                    if match_text is .Some(snippet) {
+                        let match_st = text_style(mut v, t.accent, 12.0, ui.FACE_MEDIUM)
+                        v.text("detail_match", "匹配：${snippet}", match_st)
+                    }
+                    v.scroll("detail_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                        if d.kind is .Files {
+                            open_files_lines(mut v, d, t)
+                        } else if d.kind is .Image {
+                            let path_opt = d.blob_path.clone()
+                            let path = match path_opt {
+                                .Some(value) => value.clone()
+                                .None => "(无文件)"
+                            }
+                            let dims = if d.image_width > 0u32 && d.image_height > 0u32 {
+                                "${d.image_width}×${d.image_height} 像素\n"
+                            } else { "" }
+                            v.col("img_detail_col", ui.Box { w: .Fill, gap: 8.0 }, { mut v =>
+                                if path_opt is .Some(blob) {
+                                    let detail_thumb = thumb_for(s, blob)
+                                    if detail_thumb is .Some(t) {
+                                        if t.image is .Some(image_id) {
+                                            let ow = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_width } else { t.width }
+                                            let oh = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_height } else { t.height }
+                                            let box = fit_image_box(ow, oh, 340u32, 220u32)
+                                            v.col("img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                                                v.image("detail_image", ui.Size { w: box.0, h: box.1 }, image_id)
+                                            })
+                                        }
+                                    }
+                                }
+                                draw_text_lines(mut v, "img_info", "${dims}图像文件：${path}", t.text, 12.5, ui.FACE_MONO, 20u64)
+                            })
+                        } else {
+                            draw_text_lines(mut v, "detail_text", d.text ?? "(空)", t.text, 12.5, ui.FACE_REGULAR, 400u64)
+                        }
+                    })
+                    v.row("detail_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+                        let id = d.id
+                        action_button(mut v, "copy_btn", "复制", .Secondary, false, .CopyEntry { id })
+                        action_button(mut v, "paste_btn", "粘贴", .Primary, false, .PasteEntry { id })
+                        if d.pinned {
+                            action_button(mut v, "pin_btn", "取消收藏", .Ghost, false, .TogglePin { id })
+                        } else {
+                            action_button(mut v, "pin_btn", "收藏", .Ghost, false, .TogglePin { id })
+                        }
+                        action_button(mut v, "del_btn", "删除", .Danger, false, .DeleteEntry { id })
+                    })
+                } else {
+                    small_label(mut v, "detail_empty", "选择左侧记录查看内容", t)
+                }
+            })
+        })
+        if s.clip_error.len > 0u64 {
+            v.row("clip_error_row", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                let err_st = error_style(mut v, t)
+                v.text("clip_error", s.clip_error, err_st)
+            })
+        }
+        let saved_hotkeys = s.settings.get()
+        let clip_hk = saved_hotkeys.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? ""
+        let json_hk = saved_hotkeys.hotkey_for(cliptools.PLUGIN_JSON) ?? ""
+        let http_hk = saved_hotkeys.hotkey_for(cliptools.PLUGIN_HTTP) ?? ""
+        v.row("clip_global_row", ui.Box { w: .Fill, align: .Center }, { mut v =>
+            small_label(mut v, "clip_global_hint", "全局唤起：${clip_hk} 剪贴板 · ${json_hk} JSON · ${http_hk} HTTP · 隐藏后可从托盘打开", t)
+        })
+        v.row("clip_status_row", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
+            let status_st = text_style(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+            v.text("clip_counts", "${s.clip_total} 条记录 · 收藏 ${s.clip_favorites}", status_st)
+            if s.clip_query.len > 0u64 {
+                small_label(mut v, "clip_hint", "↑↓ 选择 · Enter 粘贴 · Ctrl+C 复制 · Ctrl+P 收藏 · Esc 清空搜索", t)
+            } else {
+                small_label(mut v, "clip_hint", "↑↓ 选择 · Enter 粘贴 · Ctrl+C 复制 · Ctrl+P 收藏 · Del 删除 · PgUp/PgDn 翻页", t)
+            }
+            v.spacer("clip_status_gap", .Fill, .Fixed { pt: 1.0 })
+            if s.clip_status.len > 0u64 {
+                let msg_st = ok_style(mut v, t)
+                v.text("clip_status", s.clip_status, msg_st)
+            }
+        })
+    })
+}
+
+priv fn image_preview(entry: cliptools.ClipboardEntry) -> str {
+    let tail = ""
+    let path = entry.blob_path ?? ""
+    if path.len > 12u64 {
+        tail = path[path.len - 12u64..path.len].clone()
+    } else if path.len > 0u64 {
+        tail = path.clone()
+    }
+    if entry.image_width > 0u32 && entry.image_height > 0u32 {
+        if tail.len > 0u64 {
+            return "${entry.image_width}×${entry.image_height} · ${tail}"
+        }
+        return "${entry.image_width}×${entry.image_height} 像素"
+    }
+    if tail.len > 0u64 { return "PNG · ${tail}" }
+    "PNG 图片"
+}
+
+priv fn open_files_lines(mut v: ui.View<Msg>, entry: cliptools.ClipboardEntry, t: ui.Theme) {
+    let st = text_style(mut v, t.text, 12.5, ui.FACE_MONO)
+    v.col("files_list", ui.Box { gap: 2.0, w: .Fill }, { mut v =>
+        for i in 0..entry.files.len() {
+            let path = entry.files[i].clone()
+            v.col_ix(i, ui.Box { w: .Fill }, { mut v =>
+                v.text("line", path, st)
+            })
+        }
+    })
+}

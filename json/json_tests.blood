@@ -1,0 +1,92 @@
+namespace cliptools.json_tests
+
+test "formatting preserves large numbers and key order" {
+    let input = r#"{"z":123456789012345678901234567890,"a":[true,null,"中文"]}"#
+    let formatted = cliptools.json.format(input, false)?
+    assert formatted.contains("123456789012345678901234567890")
+    let zpos = formatted.find("\"z\"") ?? 9999u64
+    let apos = formatted.find("\"a\"") ?? 0u64
+    assert zpos < apos
+    assert cliptools.json.format(formatted, true)? == input
+}
+
+test "invalid json reports line without replacing input" {
+    let input = "{\n \"key\":\n}"
+    let result = try { cliptools.json.format(input, false)? } catch { cliptools.json.Error { message } => message }
+    assert result.contains("第 3 行")
+}
+
+test "escaping roundtrips unicode and large numbers" {
+    let input = "{\n\"中文\":123456789012345678901234567890\n}"
+    let escaped = cliptools.json.transform(input, "escape")?
+    assert cliptools.json.transform(escaped, "unescape")? == input
+    let bad = try { Option.Some(cliptools.json.transform("{}", "unescape")?) } catch { cliptools.json.Error { .. } => .None }
+    assert bad is .None
+}
+
+test "typescript handles empty arrays mixed types and escaped keys" {
+    let output = cliptools.json.transform(r#"{"items":[1,"a",null],"empty":[],"quote\"key":true}"#, "typescript")?
+    assert output.contains("Array<null | number | string>")
+    assert output.contains("unknown[]")
+    assert output.contains("\"quote\\\"key\": boolean")
+    assert output.starts_with("type Root = {")
+}
+
+test "selects nested paths and preserves large numbers" {
+    let input = r#"{"rows":[{"id":123456789012345678901234567890,"enabled":true},{"id":2,"enabled":false}],"a.b":[[1,2]]}"#
+    let parsed = cliptools.json.parse(input)?
+    let result = cliptools.json.select(parsed, ".rows.filter(x=>x.enabled).map(x=>x.id)")?
+    assert cliptools.json.format_compact(result) == "[123456789012345678901234567890]"
+    let input2 = r#"{"a.b":[[1,2]]}"#
+    let parsed2 = cliptools.json.parse(input2)?
+    let result2 = cliptools.json.select(parsed2, "this[\"a.b\"][0][1]")?
+    assert cliptools.json.format_compact(result2) == "2"
+}
+
+test "equality handles brackets inside keys and large numbers" {
+    let input = r#"[{"a]b":"yes","n":12345678901234567890},{"a]b":"no","n":12345678901234567891}]"#
+    let parsed = cliptools.json.parse(input)?
+    let result = cliptools.json.select(parsed, ".filter(x=>x[\"a]b\"]===\"yes\").map(x=>x.n)")?
+    assert cliptools.json.format_compact(result) == "[12345678901234567890]"
+}
+
+test "malformed expressions fail without evaluating code" {
+    let source = "[{\"a\":1}]"
+    let expressions = [".map(x=>alert(x))", ".a[", ".map(x=>x.constructor())", ".map(x=>x);fetch('url')", "[999]"]
+    for expression in expressions {
+        let failed = false
+        let parsed = cliptools.json.parse(source)?
+        let outcome = try { Option.Some(cliptools.json.select(parsed, expression)?) } catch { cliptools.json.Error { .. } => .None }
+        if outcome is .None { failed = true }
+        assert failed
+    }
+}
+
+test "filtering numbers does not round tiny values to zero" {
+    let input = "[0,-0.0,1e-1000,123456789012345678901234567890]"
+    let parsed = cliptools.json.parse(input)?
+    let result = cliptools.json.select(parsed, ".filter(x=>x)")?
+    assert cliptools.json.format_compact(result) == "[1e-1000,123456789012345678901234567890]"
+}
+
+test "filter preview formats selected output" {
+    let input = r#"{"rows":[{"id":1,"enabled":true},{"id":2,"enabled":false}]}"#
+    let output = cliptools.json.filter(input, ".rows.filter(x=>x.enabled)")?
+    assert output.contains("\"id\": 1")
+    assert !output.contains("\"id\": 2")
+}
+
+test "parser keeps order and last duplicate value" {
+    let value = cliptools.json.parse(r#"{"a":1,"b":2,"a":3}"#)?
+    assert cliptools.json.format_compact(value) == r#"{"a":3,"b":2}"#
+}
+
+test "parser rejects trailing commas malformed numbers and lone surrogates" {
+    let bads = ["[1,]", "{\"a\":1,}", "01", "1.", "+1", "\"\\ud800\"", "\"\\uDC00\""]
+    for bad in bads {
+        let failed = false
+        let outcome = try { Option.Some(cliptools.json.parse(bad)?) } catch { cliptools.json.Error { .. } => .None }
+        if outcome is .None { failed = true }
+        assert failed
+    }
+}

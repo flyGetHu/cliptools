@@ -1,0 +1,101 @@
+/// Small reusable view builders so the feature views stay readable.
+namespace cliptools.ui
+
+pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, disabled: bool, msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, .Dark, msg.clone())
+}
+
+pub fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+
+pub fn field_spec(mut v: ui.View<Msg>, t: ui.Theme, w: ui.Sizing) -> ui.FieldSpec {
+    let st = v.style(ui.Style {
+        bg: .Some(t.surface)
+        color: .Some(t.text)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 5.0)
+    })
+    ui.FieldSpec { w, h: .Fixed { pt: 32.0 }, style: st }
+}
+
+pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32, face: u8, max_lines: u64) {
+    let st = text_style(mut v, color, size, face)
+    if text.len == 0u64 {
+        v.text(key, "(空)", st)
+        return
+    }
+    // The UI text engine drops very long single lines, so hard-wrap each source line into
+    // bounded scalar chunks before rendering. Stop early once the display limit is exceeded.
+    let chunk_chars: u64 = 100u64
+    let rendered: Vec<str> = []
+    let overflow = false
+    for raw_line in text.lines() {
+        if rendered.len() > max_lines {
+            overflow = true
+            break
+        }
+        if raw_line.len == 0u64 {
+            rendered.push(" ")
+            if rendered.len() > max_lines { overflow = true; break }
+            continue
+        }
+        let chunk = ""
+        let count = 0u64
+        let stopped = false
+        for c in std.text.chars(raw_line) {
+            if count >= chunk_chars {
+                rendered.push(chunk.clone())
+                chunk = ""
+                count = 0u64
+                if rendered.len() > max_lines {
+                    overflow = true
+                    stopped = true
+                    break
+                }
+            }
+            chunk.push_scalar(c)
+            count += 1u64
+        }
+        if stopped { break }
+        if chunk.len > 0u64 {
+            rendered.push(chunk)
+            if rendered.len() > max_lines { overflow = true }
+        }
+    }
+    if rendered.len() == 0u64 {
+        rendered.push(" ")
+    }
+    let count = if rendered.len() > max_lines { max_lines } else { rendered.len() }
+    v.col(key, ui.Box { gap: 2.0, w: .Fill }, { mut v =>
+        for i in 0..count {
+            let line = rendered[i].clone()
+            v.col_ix(i, ui.Box { w: .Fill }, { mut v =>
+                v.text("line", line, st)
+            })
+        }
+        if overflow || rendered.len() > max_lines {
+            v.text("more", "…（内容较长，仅显示前 ${max_lines} 行）", st)
+        }
+    })
+}
+
+pub fn error_style(mut v: ui.View<Msg>, t: ui.Theme) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xE5484Du32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+}
+
+pub fn ok_style(mut v: ui.View<Msg>, t: ui.Theme) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x30A46Cu32, 1.0)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
+}
+
+pub fn section_label(mut v: ui.View<Msg>, key: str, text: str, t: ui.Theme) {
+    let st = text_style(mut v, t.muted, 12.5, ui.FACE_SEMIBOLD)
+    v.text(key, text, st)
+}
+
+pub fn small_label(mut v: ui.View<Msg>, key: str, text: str, t: ui.Theme) {
+    let st = text_style(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+    v.text(key, text, st)
+}
