@@ -75,6 +75,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     let last_feature: Option<u64> = .None
     let was_visible = false
     while !state.quit {
+        let previous_viewer = state.image_view.clone()
         let keep = runner.next(mut state, shell, draw, update)
         let edited = panes.read_input(mut state)
         if !keep {
@@ -100,8 +101,9 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         was_visible = state.visible
         let faded = feedback.expire(mut state)
         let uploaded_thumb = sync_one_thumbnail(mut runner, mut state, handle)
+        let viewer_changed = sync_image_viewer(mut runner, mut state, handle, previous_viewer)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
-        if faded || edited || synced || changed || uploaded_thumb {
+        if faded || edited || synced || changed || uploaded_thumb || viewer_changed {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
         }

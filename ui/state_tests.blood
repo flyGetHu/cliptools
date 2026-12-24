@@ -15,6 +15,37 @@ test "fit image box preserves aspect ratio inside bounds" {
     assert native.1 == 48.0f32
 }
 
+test "image viewer opens, toggles fit, and closes without hiding the panel" {
+    let s = cliptools.ui.State {}
+    dispatch(mut s, .OpenImageViewer { path: "C:\\pictures\\photo.jpg" })
+    if s.image_view is .Some(view) {
+        assert view.path == "C:\\pictures\\photo.jpg"
+        assert view.fit
+    } else {
+        assert false
+    }
+    dispatch(mut s, .ToggleImageFit)
+    if s.image_view is .Some(view) { assert !view.fit } else { assert false }
+    dispatch(mut s, .Escape)
+    assert s.image_view is .None
+    assert s.visible
+}
+
+test "thumbnail path resolves image blobs and jpeg file entries" {
+    let files = cliptools.ClipboardEntry {
+        kind: .Files
+        files: ["C:\\docs\\note.txt", "C:\\pictures\\photo.JPG"]
+    }
+    assert cliptools.ui.thumb_path_for(files) == .Some("C:\\pictures\\photo.JPG")
+    let blob = cliptools.ClipboardEntry {
+        kind: .Image
+        blob_path: .Some("C:\\data\\blobs\\1234.png")
+    }
+    assert cliptools.ui.thumb_path_for(blob) == .Some("C:\\data\\blobs\\1234.png")
+    let text = cliptools.ClipboardEntry { kind: .Text, text: .Some("hello") }
+    assert cliptools.ui.thumb_path_for(text) is .None
+}
+
 test "search window centers the match and respects unicode widths" {
     let prefix = std.text.repeat("前", 60u64)
     let suffix = std.text.repeat("后", 40u64)

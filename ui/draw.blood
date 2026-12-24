@@ -5,76 +5,144 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, .HotkeyActivated { id: 1u32 })
     v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, .HotkeyActivated { id: 2u32 })
     v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, .HotkeyActivated { id: 3u32 })
-    v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
-    v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_CLIPBOARD })
-    v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_JSON })
-    v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_HTTP })
-    v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .OpenSettings)
-    if s.feature == FEATURE_CLIPBOARD {
-        v.key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1i64 })
-        v.key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1i64 })
-        v.key(ui.KeyIn.PageUp, ui.Mods {}, .ClipPage { delta: -1i64 })
-        v.key(ui.KeyIn.PageDown, ui.Mods {}, .ClipPage { delta: 1i64 })
-        v.key(ui.KeyIn.Home, ui.Mods {}, .MoveSelectionEdge { end: false })
-        v.key(ui.KeyIn.End, ui.Mods {}, .MoveSelectionEdge { end: true })
-        v.key(ui.KeyIn.Enter, ui.Mods { shift: true }, .PastePlain)
-        v.key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
-        v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
-        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
-        if s.clip_query.len == 0u64 {
-            v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
-        }
-    } else if s.feature == FEATURE_JSON {
-        if s.finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext) }
-        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .JsonFind)
-        v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
-        v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
-    } else if s.feature == FEATURE_HTTP {
-        if body_visible(s) {
-            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .BodyFind)
-        }
-        v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .HttpSend)
-        v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .HttpCopyResponse)
-        v.key(ui.KeyIn.Char { ch: 104u32 }, ui.Mods { cmd: true, shift: true }, .HttpListMode { mode: HTTP_LIST_HISTORY })
-        v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .HttpListMode { mode: HTTP_LIST_FAVORITES })
-        if s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
-            v.key(ui.KeyIn.Up, ui.Mods {}, .HttpHistoryMove { delta: -1i64 })
-            v.key(ui.KeyIn.Down, ui.Mods {}, .HttpHistoryMove { delta: 1i64 })
-            v.key(ui.KeyIn.Enter, ui.Mods {}, .HttpHistoryLoad { id: 0i64 })
-            v.key(ui.KeyIn.PageUp, ui.Mods {}, .HttpHistoryPage { delta: -1i64 })
-            v.key(ui.KeyIn.PageDown, ui.Mods {}, .HttpHistoryPage { delta: 1i64 })
-            v.key(ui.KeyIn.Home, ui.Mods {}, .HttpHistoryMove { delta: -9999i64 })
-            v.key(ui.KeyIn.End, ui.Mods {}, .HttpHistoryMove { delta: 9999i64 })
-            v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .HttpHistoryFavorite { id: 0i64 })
-            v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true, shift: true }, .HttpHistoryDelete { id: 0i64 })
+    v.key(ui.KeyIn.Escape, ui.Mods {}, if s.image_view is .Some(_) { .Noop } else { .Escape })
+    if s.image_view is .None {
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_CLIPBOARD })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_JSON })
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_HTTP })
+        v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .OpenSettings)
+        if s.feature == FEATURE_CLIPBOARD {
+            v.key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1i64 })
+            v.key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1i64 })
+            v.key(ui.KeyIn.PageUp, ui.Mods {}, .ClipPage { delta: -1i64 })
+            v.key(ui.KeyIn.PageDown, ui.Mods {}, .ClipPage { delta: 1i64 })
+            v.key(ui.KeyIn.Home, ui.Mods {}, .MoveSelectionEdge { end: false })
+            v.key(ui.KeyIn.End, ui.Mods {}, .MoveSelectionEdge { end: true })
+            v.key(ui.KeyIn.Enter, ui.Mods { shift: true }, .PastePlain)
+            v.key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
+            v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
+            if s.clip_query.len == 0u64 {
+                v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
+            }
+        } else if s.feature == FEATURE_JSON {
+            if s.finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext) }
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .JsonFind)
+            v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
+        } else if s.feature == FEATURE_HTTP {
+            if body_visible(s) {
+                v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .BodyFind)
+            }
+            v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .HttpSend)
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .HttpCopyResponse)
+            v.key(ui.KeyIn.Char { ch: 104u32 }, ui.Mods { cmd: true, shift: true }, .HttpListMode { mode: HTTP_LIST_HISTORY })
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .HttpListMode { mode: HTTP_LIST_FAVORITES })
+            if s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
+                v.key(ui.KeyIn.Up, ui.Mods {}, .HttpHistoryMove { delta: -1i64 })
+                v.key(ui.KeyIn.Down, ui.Mods {}, .HttpHistoryMove { delta: 1i64 })
+                v.key(ui.KeyIn.Enter, ui.Mods {}, .HttpHistoryLoad { id: 0i64 })
+                v.key(ui.KeyIn.PageUp, ui.Mods {}, .HttpHistoryPage { delta: -1i64 })
+                v.key(ui.KeyIn.PageDown, ui.Mods {}, .HttpHistoryPage { delta: 1i64 })
+                v.key(ui.KeyIn.Home, ui.Mods {}, .HttpHistoryMove { delta: -9999i64 })
+                v.key(ui.KeyIn.End, ui.Mods {}, .HttpHistoryMove { delta: 9999i64 })
+                v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .HttpHistoryFavorite { id: 0i64 })
+                v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true, shift: true }, .HttpHistoryDelete { id: 0i64 })
+            }
         }
     }
     let t = panel_theme()
     let root_style = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
     v.col("root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
-        let bar_style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
-        v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
-            nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD })
-            nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
-            nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
-            v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
-            if s.visible && !s.focus_pending && !s.had_foreground {
-                small_label(mut v, "activate_hint", "点击面板后输入", t)
+        v.stack("root_layers", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+            v.col("app", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                let bar_style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 10.0) })
+                v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
+                    nav_tab(mut v, "tab_clip", "剪贴板", "Ctrl+1", s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD })
+                    nav_tab(mut v, "tab_json", "JSON", "Ctrl+2", s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON })
+                    nav_tab(mut v, "tab_http", "HTTP", "Ctrl+3", s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP })
+                    v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
+                    if s.visible && !s.focus_pending && !s.had_foreground {
+                        small_label(mut v, "activate_hint", "点击面板后输入", t)
+                    }
+                    nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
+                    action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
+                })
+                let rule = v.style(ui.Style { bg: .Some(t.border) })
+                v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
+                if s.feature == FEATURE_CLIPBOARD {
+                    draw_clipboard(s, mut v)
+                } else if s.feature == FEATURE_JSON {
+                    draw_json(s, mut v)
+                } else if s.feature == FEATURE_HTTP {
+                    draw_http(s, mut v)
+                } else {
+                    draw_settings(s, mut v)
+                }
+            })
+            if s.image_view is .Some(_) {
+                draw_image_viewer(s, mut v)
             }
-            nav_tab(mut v, "tab_settings", "设置", "Ctrl+,", s.feature == FEATURE_SETTINGS, .OpenSettings)
-            action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel)
         })
-        let rule = v.style(ui.Style { bg: .Some(t.border) })
-        v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
-        if s.feature == FEATURE_CLIPBOARD {
-            draw_clipboard(s, mut v)
-        } else if s.feature == FEATURE_JSON {
-            draw_json(s, mut v)
-        } else if s.feature == FEATURE_HTTP {
-            draw_http(s, mut v)
-        } else {
-            draw_settings(s, mut v)
-        }
+    })
+}
+
+/// Full-size image viewer overlay opened by clicking a thumbnail or detail preview.
+pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
+    let t = panel_theme()
+    let view = s.image_view ?? return
+    let avail_w = if v.width() > 80.0 { (v.width() - 56.0).to_u32() } else { 704u32 }
+    let avail_h = if v.height() > 160.0 { (v.height() - 120.0).to_u32() } else { 520u32 }
+    let scrim_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.78))
+    })
+    v.stack("image_viewer", ui.Box { w: .Fill, h: .Fill, style: scrim_st }, { mut v =>
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.CloseImageViewer)
+        v.decorative()
+        let sheet_st = v.style(ui.Style {
+            overlay: true
+            blocks_input: true
+            bg: .Some(t.bg)
+            pad: ui.Insets.all(14.0)
+        })
+        v.col("viewer_sheet", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: sheet_st }, { mut v =>
+            v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseImageViewer)
+            v.row("viewer_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+                let title_st = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
+                let dims = if view.width > 0u32 && view.height > 0u32 {
+                    "${view.width}×${view.height}"
+                } else { "原图" }
+                v.text("viewer_title", "${one_line(view.path, 52)}  ·  ${dims}", title_st)
+                v.spacer("viewer_gap", .Fill, .Fixed { pt: 1.0 })
+                action_button(mut v, "viewer_fit", if view.fit { "1:1 原图" } else { "适应窗口" }, .Secondary, false, .ToggleImageFit)
+                action_button(mut v, "viewer_close", "关闭", .Ghost, false, .CloseImageViewer)
+            })
+            v.scroll("viewer_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                if view.image is .Some(image_id) {
+                    let (w, h) = if view.fit {
+                        fit_image_box(view.width, view.height, avail_w, avail_h)
+                    } else {
+                        (view.upload_w.to_f32(), view.upload_h.to_f32())
+                    }
+                    v.col("viewer_image_wrap", ui.Box {
+                        w: .Fill
+                        align: if view.fit { .Center } else { .Start }
+                    }, { mut v =>
+                        v.on_click(.ToggleImageFit)
+                        v.image("viewer_image", ui.Size { w, h }, image_id)
+                    })
+                } else if view.error.len > 0u64 {
+                    let err_st = error_style(mut v, t)
+                    v.text("viewer_error", view.error, err_st)
+                } else {
+                    small_label(mut v, "viewer_loading", "正在载入原图…", t)
+                }
+            })
+            small_label(mut v, "viewer_hint", "点击图片切换 1:1 / 适应窗口；Esc 或点击空白处关闭", t)
+        })
     })
 }
 

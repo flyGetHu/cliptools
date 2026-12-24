@@ -5,7 +5,7 @@ Windows 效率工具箱，Blood 0.0.21 + `pkg/ui` 原生桌面窗口，单个原
 ## 技术栈与约束
 
 - 语言与 UI：Blood 0.0.21、官方包 `ui` / `ui.app` / `ui.desktop`（版本与内容由 `package.lock` 锁定）。
-- 系统能力：`platform/win/win_clipboard.c` 与 `win_http.c` 通过 Blood FFI（`ct_*` 符号，`package.blood` 的 `windows: Link`）调用 Win32 / WIC / WinHTTP / 注册表（`advapi32`）；Blood 侧统一经 `platform_win.blood` 的 `extern service Win` 包装。开机自启写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\cliptools`（命令带 `--autostart`，启动时隐藏到托盘），并同步检查/清理 `Explorer\StartupApproved\Run`。
+- 系统能力：`platform/win/win_clipboard.c` 与 `win_http.c` 通过 Blood FFI（`ct_*` 符号，`package.blood` 的 `windows: Link`）调用 Win32 / WIC / WinHTTP / 注册表（`advapi32`）；Blood 侧统一经 `platform_win.blood` 的 `extern service Win` 包装。WIC 解码按容器自动识别 PNG/JPEG/BMP/GIF/WebP/TIFF/ICO：剪贴板 JPEG 内容转 PNG 存 blob，图片文件条目也通过 `ui/thumbnails.blood` 读取原文件生成缩略图；点击缩略图/详情预览由 `ui/draw.blood` 打开大图查看器（适应窗口/1:1 切换，纹理在关闭时释放）。开机自启写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\cliptools`（命令带 `--autostart`，启动时隐藏到托盘），并同步检查/清理 `Explorer\StartupApproved\Run`。
 - 可执行文件必须是 Windows GUI 子系统（无控制台窗口）：`win_clipboard.c` 的 `.drectve` 固定 `-subsystem:windows -entry:mainCRTStartup`，不要删除。
 - 托盘/窗口图标：`cliptools.ico` 为原始应用图标，`cliptools_icon.h` 内嵌 32×32/64×64 PNG，`win_clipboard.c` 运行时生成 HICON 并设置 `WM_SETICON` 与托盘 `NOTIFYICONDATA.hIcon`。
 - 安装包：`installer/cliptools.iss`（Inno Setup 6，简体中文翻译 `ChineseSimplified.isl`）按当前用户安装到 `%LOCALAPPDATA%\Programs\cliptools`；`installer/build-installer.ps1` 每次默认把 `package.blood` 的补丁版本号加 1（`-NoBump` 可禁止），先构建 exe、用 Win32 资源 API 注入 `cliptools.ico`（Blood 编译器不写 PE 图标资源）并校验 GUI 子系统，再编译 `build\cliptools-<version>-setup.exe`。主窗口必须保留 `ui/run.blood` 的 `sh.on_close(.QuitApp)`，安装/升级/卸载脚本通过 `WM_CLOSE` 请求运行中的实例保存草稿并退出，卸载时清理开机自启注册表值。

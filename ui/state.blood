@@ -31,6 +31,9 @@ pub enum Msg {
     ClipQueryChanged { value: str }
     ClipCategoryPicked { index: u64 }
     EntryClicked { id: i64 }
+    OpenImageViewer { path: str }
+    CloseImageViewer
+    ToggleImageFit
     MoveSelection { delta: i64 }
     MoveSelectionEdge { end: bool }
     ClipPage { delta: i64 }
@@ -131,6 +134,18 @@ pub struct ImageThumb {
     pub height: u32 = 0u32
 }
 
+pub struct ImageViewer {
+    pub path: str = ""
+    pub image: Option<ui.ImageId> = .None
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub upload_w: u32 = 0u32
+    pub upload_h: u32 = 0u32
+    pub attempted: bool = false
+    pub error: str = ""
+    pub fit: bool = true
+}
+
 pub struct State {
     pub visible: bool = true,
     pub feature: u64 = FEATURE_CLIPBOARD,
@@ -159,6 +174,7 @@ pub struct State {
     pub reload_history: bool = false,
     pub clip_error: str = "",
     pub image_thumbs: Vec<ImageThumb> = [],
+    pub image_view: Option<ImageViewer> = .None,
     pub confirm_clear: bool = false,
     pub last_click_id: i64 = 0i64,
     pub last_click_tick: u64 = 0u64,

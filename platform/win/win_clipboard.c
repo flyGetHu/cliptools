@@ -101,6 +101,7 @@ static void clip_close_read(void) {
 static UINT fmt_html(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"HTML Format"); return x; }
 static UINT fmt_rtf(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"Rich Text Format"); return x; }
 static UINT fmt_png(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"PNG"); return x; }
+static UINT fmt_jpeg(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"JPEG"); return x; }
 static UINT fmt_cvi(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"Clipboard Viewer Ignore"); return x; }
 static UINT fmt_excl(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"); return x; }
 static UINT fmt_todesk(void) { static UINT x; if (!x) x = RegisterClipboardFormatW(L"dyn.com.todesk.owner"); return x; }
@@ -367,6 +368,20 @@ static int encode_png_from_bgra(const uint8_t *bgra, UINT w, UINT h, UINT stride
     return ok;
 }
 
+static IStream *stream_from_bytes(const uint8_t *data, size_t len) {
+    if (!data || len == 0) return NULL;
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (!hg) return NULL;
+    void *dst = GlobalLock(hg);
+    if (!dst) { GlobalFree(hg); return NULL; }
+    memcpy(dst, data, len);
+    GlobalUnlock(hg);
+    IStream *stm = NULL;
+    if (FAILED(CreateStreamOnHGlobal(hg, TRUE, &stm))) { GlobalFree(hg); return NULL; }
+    return stm;
+}
+
+// WIC auto-detects the container, so this handles PNG, JPEG, BMP, GIF, WebP, TIFF, ICO, etc.
 static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT *out_h, CtBuf *out) {
     IWICImagingFactory *fac = NULL;
     IWICStream *wstm = NULL; IStream *stm = NULL;
@@ -374,16 +389,8 @@ static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT 
     IWICFormatConverter *conv = NULL;
     int ok = 0;
     if (!wic_factory(&fac)) return 0;
-    if (SUCCEEDED(CreateStreamOnHGlobal(NULL, TRUE, &stm))) {
-        HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
-        if (hg) {
-            void *dst = GlobalLock(hg);
-            memcpy(dst, png, len);
-            GlobalUnlock(hg);
-            IStream_Release(stm); stm = NULL;
-            if (FAILED(CreateStreamOnHGlobal(hg, TRUE, &stm))) { GlobalFree(hg); stm = NULL; }
-        }
-    }    if (stm &&
+    stm = stream_from_bytes(png, len);
+    if (stm &&
         SUCCEEDED(IWICImagingFactory_CreateStream(fac, &wstm)) &&
         SUCCEEDED(IWICStream_InitializeFromIStream(wstm, stm)) &&
         SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)wstm, NULL, WICDecodeMetadataCacheOnLoad, &dec)) &&
@@ -410,8 +417,37 @@ static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT 
     return ok;
 }
 
-// Decode a PNG into straight-alpha RGBA, scaled to tw x th for thumbnails/previews.
-uint64_t ct_decode_png_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
+// Read natural dimensions of any WIC-supported image without decoding pixels.
+// Returns ((uint64_t)width << 32) | height, or 0 on failure.
+uint64_t ct_image_dimensions(const uint8_t *data, uint64_t len) {
+    if (!data || len == 0 || len > 0x7FFFFFFFu) return 0;
+    IWICImagingFactory *fac = NULL;
+    IWICStream *wstm = NULL; IStream *stm = NULL;
+    IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *frame = NULL;
+    uint64_t result = 0;
+    if (!wic_factory(&fac)) return 0;
+    stm = stream_from_bytes(data, (size_t)len);
+    if (stm &&
+        SUCCEEDED(IWICImagingFactory_CreateStream(fac, &wstm)) &&
+        SUCCEEDED(IWICStream_InitializeFromIStream(wstm, stm)) &&
+        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)wstm, NULL, WICDecodeMetadataCacheOnLoad, &dec)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &frame))) {
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0) {
+            result = ((uint64_t)w << 32) | (uint64_t)h;
+        }
+    }
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (dec) IWICBitmapDecoder_Release(dec);
+    if (wstm) IWICStream_Release(wstm);
+    if (stm) IStream_Release(stm);
+    IWICImagingFactory_Release(fac);
+    return result;
+}
+
+// Decode any WIC-supported image (PNG/JPEG/BMP/...) into straight-alpha RGBA,
+// scaled to tw x th for thumbnails/previews.
+uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
     if (!png || !out || tw == 0 || th == 0 || tw > 4096u || th > 4096u) return 0;
     uint64_t need = (uint64_t)tw * (uint64_t)th * 4u;
     if (cap < need) return 0;
@@ -603,6 +639,18 @@ uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
         if (get_global(CF_DIBV5, &dib) || get_global(CF_DIB, &dib)) {
             dib_to_png(dib.data, dib.len, &result);
             buf_free(&dib);
+        }
+        if (result.len == 0) {
+            CtBuf jpg = {0};
+            if (get_global(fmt_jpeg(), &jpg) && jpg.len > 0) {
+                UINT w = 0, h = 0;
+                CtBuf bgra = {0};
+                if (decode_png_to_bgra(jpg.data, jpg.len, &w, &h, &bgra) && w > 0 && h > 0) {
+                    encode_png_from_bgra(bgra.data, w, h, (size_t)w * 4, &result);
+                }
+                buf_free(&bgra);
+            }
+            buf_free(&jpg);
         }
     }
     clip_close_read();

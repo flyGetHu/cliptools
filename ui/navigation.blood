@@ -9,6 +9,10 @@ priv fn clear_query(mut s: State) {
 }
 
 priv fn handle_escape(mut s: State) {
+    if s.image_view is .Some(_) {
+        s.image_view = .None
+        return
+    }
     if s.feature == FEATURE_CLIPBOARD {
         if s.confirm_clear {
             s.confirm_clear = false
@@ -73,6 +77,7 @@ priv fn handle_hotkey(mut s: State, id: u32) {
 
 // Only a hidden-to-visible transition needs a new monitor and a return target.
 priv fn show_feature(mut s: State, target: u64) {
+    s.image_view = .None
     s.http_clear_confirm = false
     s.feature = target
     s.focus_field_ticks = 3u64

@@ -11,6 +11,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HidePanel => {
             s.visible = false
             s.confirm_clear = false
+            s.image_view = .None
         }
         .Escape => handle_escape(mut s)
         .HotkeyActivated { id } => handle_hotkey(mut s, id)
@@ -32,6 +33,18 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .EntryClicked { id } => {
             handle_entry_click(mut s, id)
             s.focus_field_ticks = 3u64
+        }
+        .OpenImageViewer { path } => {
+            s.image_view = .Some(ImageViewer { path })
+            s.focus_field_ticks = 0u64
+        }
+        .CloseImageViewer => s.image_view = .None
+        .ToggleImageFit => {
+            if s.image_view is .Some(view) {
+                let next = view.clone()
+                next.fit = !next.fit
+                s.image_view = .Some(next)
+            }
         }
         .MoveSelection { delta } => move_selection(mut s, delta)
         .MoveSelectionEdge { end } => move_selection_edge(mut s, end)

@@ -23,7 +23,8 @@ pub extern service Win {
     fn clip_read_format(which: i32, mut out: [u8]) -> u64 = "ct_clip_read_format"
     fn clip_read_files(mut out: [u8]) -> u64 = "ct_clip_read_files"
     fn clip_read_png(mut out: [u8]) -> u64 = "ct_clip_read_png"
-    fn decode_png_rgba(data: [u8], tw: u32, th: u32, mut out: [u8]) -> u64 = "ct_decode_png_rgba"
+    fn decode_image_rgba(data: [u8], tw: u32, th: u32, mut out: [u8]) -> u64 = "ct_decode_image_rgba"
+    fn image_dimensions(data: [u8]) -> u64 = "ct_image_dimensions"
     fn clip_is_concealed() -> u32 = "ct_clip_is_concealed"
     fn clip_write_text(data: [u8]) -> u32 = "ct_clip_write_text"
     fn clip_write_rich(text: [u8], html: [u8], rtf: [u8]) -> u32 = "ct_clip_write_rich"
@@ -147,12 +148,20 @@ pub struct DecodedImage {
     pub height: u32 = 0u32
 }
 
-pub fn decode_png_scaled(png: [u8], tw: u32, th: u32) -> Option<DecodedImage> needs { Win } {
+/// Reads natural dimensions of any WIC-supported image (PNG/JPEG/BMP/GIF/WebP/TIFF/ICO).
+pub fn image_dimensions(data: [u8]) -> (u32, u32) needs { Win } {
+    let packed = Win.image_dimensions(data)
+    if packed == 0u64 { return (0u32, 0u32) }
+    ((packed >> 32u64).to_u32(), (packed & 0xFFFFFFFFu64).to_u32())
+}
+
+/// Decodes any WIC-supported image into straight-alpha RGBA scaled to tw x th.
+pub fn decode_image_scaled(data: [u8], tw: u32, th: u32) -> Option<DecodedImage> needs { Win } {
     if tw == 0u32 || th == 0u32 || tw > 4096u32 || th > 4096u32 { return .None }
     let need = tw.to_u64() * th.to_u64() * 4u64
     let raw = std.bytes.Bytes.zeroed(need)
     let dst: [u8] = raw.slice_mut(0u64, need)
-    let got = Win.decode_png_rgba(png, tw, th, mut dst)
+    let got = Win.decode_image_rgba(data, tw, th, mut dst)
     if got != need { return .None }
     .Some(DecodedImage { rgba: raw.into_vec(), width: tw, height: th })
 }

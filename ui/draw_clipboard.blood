@@ -148,17 +148,21 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                     let preview = if entry.kind is .Files { files_hint }
                         else if entry.kind is .Image { image_hint }
                         else { title }
-                    let thumb: Option<ImageThumb> = if entry.kind is .Image { thumb_for(s, entry.blob_path ?? "") } else { .None }
+                    let thumb_path = thumb_path_for(entry)
+                    let thumb: Option<ImageThumb> = if thumb_path is .Some(path) { thumb_for(s, path) } else { .None }
                     v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 6.0, h: .Fixed { pt: if short { 24.0 } else { 39.0 } }, style: row_st }, { mut v =>
                         v.on_click(.EntryClicked { id: entry.id })
-                        if entry.kind is .Image {
-                            if thumb is .Some(image_thumb) {
-                                if image_thumb.image is .Some(image_id) {
-                                    let ow = if entry.image_width > 0u32 && entry.image_height > 0u32 { entry.image_width } else { image_thumb.width }
-                                    let oh = if entry.image_width > 0u32 && entry.image_height > 0u32 { entry.image_height } else { image_thumb.height }
-                                    let box = fit_image_box(ow, oh, 32u32, 22u32)
-                                    v.image("thumb", ui.Size { w: box.0, h: box.1 }, image_id)
+                        if thumb is .Some(image_thumb) {
+                            if image_thumb.image is .Some(image_id) {
+                                let box = fit_image_box(image_thumb.width, image_thumb.height, 32u32, 22u32)
+                                let viewer_path = match thumb_path {
+                                    .Some(value) => value.clone()
+                                    .None => ""
                                 }
+                                v.col("thumb_btn", ui.Box { w: .Hug, h: .Hug }, { mut v =>
+                                    v.on_click(.OpenImageViewer { path: viewer_path })
+                                    v.image("thumb", ui.Size { w: box.0, h: box.1 }, image_id)
+                                })
                             }
                         }
                         let meta_st = text_style(mut v, if entry.pinned { t.accent } else { t.muted }, 11.5, ui.FACE_MEDIUM)
@@ -166,7 +170,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                             v.text("index", "${i + 1u64}", meta_st)
                         })
                         let body_st = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
-                        let available = list_width - (if entry.kind is .Image { 86.0 } else { 48.0 })
+                        let available = list_width - (if thumb_path is .Some(_) { 86.0 } else { 48.0 })
                         let line = fit_preview(mut v, preview, available)
                         v.col("meta", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
                             v.text("preview", line, body_st)
@@ -216,7 +220,20 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                 }
                 v.scroll("detail_scroll_${d.id}", ui.Box { w: .Fill, h: .Fill }, { mut v =>
                     if d.kind is .Files {
-                        open_files_lines(mut v, d, t)
+                        v.col("files_detail_col", ui.Box { w: .Fill, gap: 8.0 }, { mut v =>
+                            if thumb_path_for(d) is .Some(path) {
+                                if thumb_for(s, path) is .Some(image_thumb) {
+                                    if image_thumb.image is .Some(image_id) {
+                                        let box = fit_image_box(image_thumb.width, image_thumb.height, if narrow { 250u32 } else { 300u32 }, 220u32)
+                                        v.col("file_img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                                            v.on_click(.OpenImageViewer { path: path.clone() })
+                                            v.image("file_detail_image", ui.Size { w: box.0, h: box.1 }, image_id)
+                                        })
+                                    }
+                                }
+                            }
+                            open_files_lines(mut v, d, t)
+                        })
                     } else if d.kind is .Image {
                         let path_opt = d.blob_path.clone()
                         let path = match path_opt {
@@ -235,6 +252,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                         let oh = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_height } else { image_thumb.height }
                                         let box = fit_image_box(ow, oh, if narrow { 250u32 } else { 300u32 }, 220u32)
                                         v.col("img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                                            v.on_click(.OpenImageViewer { path: blob.clone() })
                                             v.image("detail_image", ui.Size { w: box.0, h: box.1 }, image_id)
                                         })
                                     }
