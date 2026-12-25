@@ -70,5 +70,6 @@ pub fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Icon, title: str, color
         icon(mut v, glyph, color)
         let ink = text_style(mut v, color, 13.0, ui.FACE_MEDIUM)
         v.text("label", title, ink)
+        v.describe(ui.SELECTABLE, title.clone())
     })
 }

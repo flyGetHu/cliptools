@@ -22,7 +22,7 @@ pub fn panel_theme(dark: bool) -> ui.Theme {
         t.border = ui.Color.from_rgb(0xD8D8DEu32, 1.0)
         t.text = ui.Color.from_rgb(0x1D1D1Fu32, 1.0)
         t.muted = ui.Color.from_rgb(0x6E6E73u32, 1.0)
-        t.subtle = ui.Color.from_rgb(0x8E8E93u32, 1.0)
+        t.subtle = ui.Color.from_rgb(0x6E6E73u32, 1.0)
         t.accent = ui.Color.from_rgb(0x007AFFu32, 1.0)
         t
     }
@@ -121,6 +121,7 @@ pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.But
             focus_for: v.scope_id().child(key)
         })
         v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
+        v.describe(ui.SELECTABLE, label.clone())
     } else if kind is .Primary {
         let st = v.style(ui.Style {
             bg: .Some(primary_fill(dark))
@@ -134,8 +135,10 @@ pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.But
             focus_for: v.scope_id().child(key)
         })
         v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
+        v.describe(ui.SELECTABLE, label.clone())
     } else {
         ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, kt, msg.clone())
+        v.describe(ui.SELECTABLE, label.clone())
     }
 }
 

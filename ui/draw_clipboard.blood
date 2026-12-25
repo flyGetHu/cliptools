@@ -103,7 +103,12 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 let msg_st = ok_style(mut v, s.dark_mode)
                 v.text("clip_status", s.clip_status, msg_st)
             } else if total_n > 0u64 {
-                small_label(mut v, "clip_counts", "${s.clip_total} 条", t)
+                let count_text = if s.clip_query.len > 0u64 || s.clip_category != .All {
+                    "${s.clip_total} / ${s.store.entries.len()} 条"
+                } else {
+                    "${s.clip_total} 条"
+                }
+                small_label(mut v, "clip_counts", count_text, t)
                 if v.width() >= 740.0 {
                     let zoom_hint = if s.clip_detail is .Some(d) {
                         if thumb_path_for(d) is .Some(_) { "    → 看大图" } else { "" }
@@ -248,7 +253,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                             if thumb_path_for(d) is .Some(path) {
                                 if thumb_for(s, path) is .Some(image_thumb) {
                                     if image_thumb.image is .Some(image_id) {
-                                        let box = fit_image_box(image_thumb.width, image_thumb.height, if narrow { 180u32 } else { 300u32 }, if narrow { 120u32 } else { 220u32 })
+                                        let box = fit_image_box(image_thumb.width, image_thumb.height, if narrow { 160u32 } else { 300u32 }, if narrow { 100u32 } else { 220u32 })
                                         v.col("file_img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
                                             v.on_click(.OpenImageViewer { path: path.clone() })
                                             v.image("file_detail_image", ui.Size { w: box.0, h: box.1 }, image_id)
@@ -274,7 +279,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                     if image_thumb.image is .Some(image_id) {
                                         let ow = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_width } else { image_thumb.width }
                                         let oh = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_height } else { image_thumb.height }
-                                        let box = fit_image_box(ow, oh, if narrow { 180u32 } else { 300u32 }, if narrow { 120u32 } else { 220u32 })
+                                        let box = fit_image_box(ow, oh, if narrow { 160u32 } else { 300u32 }, if narrow { 100u32 } else { 220u32 })
                                         v.col("img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
                                             v.on_click(.OpenImageViewer { path: blob.clone() })
                                             v.image("detail_image", ui.Size { w: box.0, h: box.1 }, image_id)

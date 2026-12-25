@@ -85,14 +85,14 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             v.image("brand_icon", ui.Size { w: 22.0, h: 22.0 }, brand_id)
         } else {
             let brand_st = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0x7C6CF0u32, 1.0))
+                bg: .Some(t.surface)
                 border_w: 1.0
-                border: .Some(ui.Color.from_rgb(0x9D90FFu32, 1.0))
+                border: .Some(t.border)
                 radius: 6.0
                 squircle: true
             })
             v.col("brand", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: brand_st }, { mut v =>
-                let ink = text_style(mut v, ui.Color.from_rgb(0xFFFFFFu32, 1.0), 13.0, ui.FACE_SEMIBOLD)
+                let ink = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
                 v.text("mark", "C", ink)
             })
         }
@@ -219,7 +219,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
             pad: ui.Insets.all(16.0)
         })
         v.col("help_center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }, { mut v =>
-            v.col("help_sheet", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, gap: 10.0, style: sheet_st }, { mut v =>
+            v.col("help_sheet", ui.Box { w: .Fill, max_w: 540.0, h: .Hug, gap: 10.0, style: sheet_st }, { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, .ToggleHelp)
                 v.row("help_head", ui.Box { w: .Fill, align: .Center }, { mut v =>
                     let head = text_style(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
@@ -227,7 +227,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                     v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                     action_button(mut v, "help_close", "关闭", .Ghost, false, .ToggleHelp, s.dark_mode)
                 })
-                v.scroll("help_scroll", ui.Box { w: .Fill, max_h: 400.0 }, { mut v =>
+                v.scroll("help_scroll", ui.Box { w: .Fill, max_h: 560.0 }, { mut v =>
                     section_label(mut v, "grp_global", "全局唤起", t)
                     help_row(mut v, "hr_clip", "剪贴板", clip_hk, s.dark_mode)
                     help_row(mut v, "hr_json", "JSON", json_hk, s.dark_mode)
@@ -259,17 +259,18 @@ priv fn help_row(mut v: ui.View<Msg>, key: str, label: str, keys: str, dark: boo
         bg: .Some(ui.Color.over_srgb(t.surface, t.accent, if dark { 0.12 } else { 0.08 }))
         border_w: 1.0
         border: .Some(ui.Color.over_srgb(t.border, t.accent, 0.35))
-        color: .Some(accent_ink(dark))
-        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
         radius: 5.0
         squircle: true
         pad: ui.Insets.xy(6.0, 2.0)
     })
-    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }, { mut v =>
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 1.0) }, { mut v =>
         let ls = text_style(mut v, t.text, 12.5, ui.FACE_REGULAR)
         v.text("label", label, ls)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        v.text("keys", keys, cap_st)
+        v.col("keys_box", ui.Box { w: .Hug, style: cap_st }, { mut v =>
+            let ks = text_style(mut v, accent_ink(dark), 11.5, ui.FACE_MEDIUM)
+            v.text("keys", keys, ks)
+        })
     })
 }
 
@@ -298,6 +299,7 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active:
             let hint = text_style(mut v, t.muted, 11.0, ui.FACE_REGULAR)
             v.text("shortcut", shortcut, hint)
         }
+        v.describe(ui.SELECTABLE | if active { ui.SELECTED } else { 0u8 }, name.clone())
     })
 }
 
