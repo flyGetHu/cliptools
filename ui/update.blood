@@ -158,6 +158,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.feature = s.settings_back_feature
             s.focus_field_ticks = 3u64
         }
+        .ResetPanelSize => s.panel_size_reset = true
         .GesturePicked { index } => {
             s.pending_gesture = if index == 0u64 { 0i64 } else { 1i64 }
             s.settings_message = ""

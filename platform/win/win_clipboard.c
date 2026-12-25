@@ -1020,8 +1020,10 @@ static void position_panel(HWND panel, int width_pt, int height_pt) {
     if (!dpi) dpi = USER_DEFAULT_SCREEN_DPI;
     int w = MulDiv(width_pt, dpi, USER_DEFAULT_SCREEN_DPI);
     int h = MulDiv(height_pt, dpi, USER_DEFAULT_SCREEN_DPI);
-    if (w > width) w = width;
-    if (h > height) h = height;
+    int cap_w = (width * 9) / 10;
+    int cap_h = (height * 9) / 10;
+    if (w > cap_w) w = cap_w;
+    if (h > cap_h) h = cap_h;
     SetWindowPos(panel, NULL, area.left + (width - w) / 2, area.top + (height - h) / 2,
                  w, h, flags);
 }

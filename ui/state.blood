@@ -80,6 +80,7 @@ pub enum Msg {
     OpenSettings
     LeaveSettings
     GesturePicked { index: u64 }
+    ResetPanelSize
     ToggleAutostart
     HotkeyInputChanged { which: u64, value: str }
     SaveHotkey { which: u64 }
@@ -159,6 +160,7 @@ pub struct State {
     pub dark_mode: bool = true,
     pub brand_image: Option<ui.ImageId> = .None,
     pub brand_loaded: bool = false,
+    pub panel_size_reset: bool = false,
     pub fonts_loaded: bool = false,
     pub mono_face: u8 = ui.FACE_MONO,
     pub help_open: bool = false,

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <wctype.h>
+#include "win_panel.h"
 
 enum { SOURCE, PREVIEW, SECRET, BODY, SLOT_COUNT };
 typedef struct {
@@ -163,6 +164,7 @@ static void record_key(UINT key) {
         down(VK_SHIFT)?"shift+":"",down(VK_LWIN)||down(VK_RWIN)?"win+":"",name);
 }
 static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    ct_panel_resize_msg(h, m, wp, lp);
     if (m==WM_KILLFOCUS) {
         for (int i=0;i<SLOT_COUNT;i++) {
             if (wp && ((HWND)wp==panes[i].edit || (HWND)wp==panes[i].frame)) return 0;
@@ -203,6 +205,7 @@ void ct_panel_attach(void) {
     panel=ct_panel_window();
     if (!panel) return;
     host_proc=(WNDPROC)SetWindowLongPtrW(panel,GWLP_WNDPROC,(LONG_PTR)panel_proc);
+    ct_panel_enable_resize(panel);
     LoadLibraryW(L"Msftedit.dll");
 }
 static RECT pixels(float x,float y,float w,float h) {

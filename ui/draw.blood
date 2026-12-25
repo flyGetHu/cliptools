@@ -380,6 +380,7 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
         v.row("settings_actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             action_button(mut v, "settings_back", "返回  Esc", .Secondary, false, .LeaveSettings, s.dark_mode)
             v.spacer("settings_gap", .Fill, .Fixed { pt: 1.0 })
+            action_button(mut v, "settings_reset_size", "恢复默认窗口尺寸", .Ghost, false, .ResetPanelSize, s.dark_mode)
             action_button(mut v, "settings_quit", "退出 cliptools", .Ghost, false, .ConfirmQuit, s.dark_mode)
         })
     })

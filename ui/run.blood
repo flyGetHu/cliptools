@@ -1,13 +1,18 @@
 /// Application entry loop: owns services, side effects, timers, and the Runner.
 namespace cliptools.ui
 
-priv const PANEL_WIDTH: u32 = 760u32
-priv const PANEL_HEIGHT: u32 = 640u32
+priv fn panel_size() -> ui.app.Size needs { cliptools.Win } {
+    let packed = cliptools.Win.panel_size()
+    let w = (packed >> 32u64).to_u32()
+    let h = packed.to_u32()
+    ui.app.Size { w: w.to_f32(), h: h.to_f32() }
+}
 
-pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) needs { cliptools.Win } {
+    let size = panel_size()
     let spec = ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
-            size: ui.app.Size { w: PANEL_WIDTH.to_f32(), h: PANEL_HEIGHT.to_f32() }
+            size
             min: .Some(ui.app.Size { w: 560.0, h: 480.0 })
             focus: ui.PanelFocus.Activating
             // The first reveal waits for native placement on the cursor monitor.
@@ -41,6 +46,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     }
     cliptools.Win.log_start(std.bytes.of_str(data_dir))
     defer cliptools.Win.log_stop()
+    cliptools.Win.panel_size_init(std.bytes.of_str(data_dir.clone()))
     let _ = cliptools.Win.fonts_prepare(std.bytes.of_str(data_dir.clone()))
     let settings = cliptools.SettingsStore.open(data_dir.clone())
     let state = new_state(cliptools.Store {}, move settings)
@@ -149,6 +155,13 @@ priv fn sync_mono_font(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.
 pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
     let changed = false
+
+    if s.panel_size_reset {
+        s.panel_size_reset = false
+        cliptools.Win.panel_reset_size()
+        s.settings_message = "已恢复默认窗口尺寸"
+        changed = true
+    }
 
     if s.tick_count % 6u64 == 0u64 {
         let dark = cliptools.system_dark()
@@ -388,7 +401,8 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     if s.visible && (s.focus_pending || refocus) && handle != 0u64 {
         log_event(.Show)
         let _ = cliptools.remember_foreground()
-        s.had_foreground = cliptools.focus_own_window(PANEL_WIDTH, PANEL_HEIGHT)
+        let size = panel_size()
+        s.had_foreground = cliptools.focus_own_window(size.w.to_u32(), size.h.to_u32())
         if s.had_foreground { s.focus_field_ticks = 3u64 }
         log_event(if s.had_foreground { .Focused } else { .AwaitingFocus })
         s.focus_pending = false
