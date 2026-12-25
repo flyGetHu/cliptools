@@ -38,6 +38,12 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         } else if s.feature == FEATURE_HTTP {
             if body_visible(s) {
                 v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .BodyFind)
+            } else if s.http_response is .Some(_) && s.http_list_mode == HTTP_LIST_RESPONSE && !s.http_request_expanded {
+                v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .RespFind)
+                if s.resp_finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext) }
+            }
+            if s.http_response is .Some(_) || s.http_request_expanded || s.http_list_mode != HTTP_LIST_RESPONSE {
+                v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { cmd: true, shift: true }, .HttpExpandToggle)
             }
             v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .HttpSend)
             v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .HttpCopyResponse)
@@ -246,6 +252,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                     help_row(mut v, "hr_exec", "JSON / HTTP 执行", "Ctrl+Enter", s.dark_mode)
                     help_row(mut v, "hr_copy", "复制结果 / 响应", "Ctrl+Shift+C", s.dark_mode)
                     help_row(mut v, "hr_hist", "HTTP 历史 / 收藏 / 删除", "Ctrl+Shift+H / F / D", s.dark_mode)
+                    help_row(mut v, "hr_http_expand", "HTTP 展开请求 / 查找响应", "Ctrl+Shift+E · Ctrl+F", s.dark_mode)
                 })
                 small_label(mut v, "help_note", "失焦自动收起，粘贴后焦点回到原应用；单击粘贴会直接写入前台应用。", t)
             })

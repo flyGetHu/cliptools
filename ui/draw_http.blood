@@ -26,6 +26,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
         let expanded = s.http_request_expanded
         let list_mode = s.http_list_mode != HTTP_LIST_RESPONSE && !expanded
         let compact = v.width() < COMPACT_WIDTH
+        let wide_hints = v.width() >= 720.0
         let details = expanded || (!list_mode && !has_response)
         let inline_message = !has_response && s.http_list_mode == HTTP_LIST_RESPONSE && s.http_error.len == 0u64 && !s.http_sending
         let request_h: ui.Sizing = if details { .Fill } else { .Hug }
@@ -70,13 +71,14 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     v.spacer("message_gap", .Fill, .Fixed { pt: 1.0 })
                 }
                 if has_response || s.http_list_mode != HTTP_LIST_RESPONSE {
-                    action_button(mut v, "http_expand", if expanded { "收起请求" } else { "展开请求" }, .Secondary, false, .HttpExpandToggle, s.dark_mode)
+                    let expand_label = if expanded { "收起请求" } else { "展开请求" }
+                    action_button(mut v, "http_expand", if wide_hints { "${expand_label}  Ctrl+Shift+E" } else { expand_label }, .Secondary, false, .HttpExpandToggle, s.dark_mode)
                 }
                 if s.http_list_mode != HTTP_LIST_RESPONSE {
                     action_button(mut v, "http_resp_tab", if has_response { "返回响应" } else { "返回请求" }, .Ghost, false, .HttpListMode { mode: HTTP_LIST_RESPONSE }, s.dark_mode)
                 }
-                action_button(mut v, "http_hist", "历史 ${s.http_history_count}", if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
-                action_button(mut v, "http_fav", "收藏 ${s.http_favorite_count}", if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
+                action_button(mut v, "http_hist", if wide_hints { "历史 ${s.http_history_count}  Ctrl+Shift+H" } else { "历史 ${s.http_history_count}" }, if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
+                action_button(mut v, "http_fav", if wide_hints { "收藏 ${s.http_favorite_count}  Ctrl+Shift+F" } else { "收藏 ${s.http_favorite_count}" }, if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
             })
             if s.http_insecure {
                 let danger = ui.Color.from_rgb(if s.dark_mode { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
@@ -99,7 +101,10 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 let err_st = error_style(mut v, s.dark_mode)
                 v.text("http_error", s.http_error, err_st)
             } else if s.http_sending {
-                small_label(mut v, "sending", "正在发送请求…", t)
+                let waited = if s.http_send_start_ms > 0i64 && s.clock_ms > s.http_send_start_ms {
+                    (s.clock_ms - s.http_send_start_ms) / 1000i64
+                } else { 0i64 }
+                small_label(mut v, "sending", if waited > 0i64 { "正在发送请求… ${waited} 秒" } else { "正在发送请求…" }, t)
             } else if !inline_message && s.http_message.len > 0u64 {
                 let st = ok_style(mut v, s.dark_mode)
                 v.text("http_msg", s.http_message, st)
@@ -163,7 +168,7 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     })
     let search = field_spec(mut v, t, .Fill)
     request_field(mut v, s, "history_search", "搜索 URL 或请求方法", s.http_search, search, |move value| .HttpSearch { value })
-    small_label(mut v, "http_hist_hint", "↑↓ 选择    Enter 载入    Ctrl+P 收藏    Esc 返回", t)
+    small_label(mut v, "http_hist_hint", "↑↓ 选择    Enter 载入    Ctrl+P 收藏    Ctrl+Shift+D 删除    Esc 返回", t)
     let total = s.http_list_entries.len()
     let start = if s.http_list_window_start < total { s.http_list_window_start } else { 0u64 }
     let count = if total > start {
@@ -228,13 +233,12 @@ priv fn draw_headers(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let i = 0u64
     while i < s.http_headers.len() {
         let row = s.http_headers[i].clone()
-        let toggle_label = if row.enabled { "已启用" } else { "已停用" }
         let name_spec = field_spec(mut v, t, .Fixed { pt: 150.0 })
         let val_spec = field_spec(mut v, t, .Fill)
         let sensitive = sensitive_header(row.name)
         let revealed = s.revealed_header is .Some(current) && current == i
         v.row("header_${i}", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
-            action_button(mut v, "hdr_toggle", toggle_label, .Ghost, false, .HttpHeaderToggle { index: i }, s.dark_mode)
+            toggle_chip(mut v, "hdr_toggle", row.enabled, .HttpHeaderToggle { index: i }, s.dark_mode)
             request_field(mut v, s, "hdr_name", "请求头名称", row.name, name_spec, |move value| .HttpHeaderName { index: i, value })
             if sensitive && !revealed {
                 small_label(mut v, "masked", if row.value.len == 0u64 { "尚未填写" } else { "••••••••" }, t)
@@ -284,11 +288,10 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         let i = 0u64
         while i < s.http_form.len() {
             let row = s.http_form[i].clone()
-            let toggle_label = if row.enabled { "已启用" } else { "已停用" }
             let name_spec = field_spec(mut v, t, .Fixed { pt: 150.0 })
             let val_spec = field_spec(mut v, t, .Fill)
             v.row("form_${i}", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
-                action_button(mut v, "form_toggle", toggle_label, .Ghost, false, .HttpFormToggle { index: i }, s.dark_mode)
+                toggle_chip(mut v, "form_toggle", row.enabled, .HttpFormToggle { index: i }, s.dark_mode)
                 request_field(mut v, s, "form_name", "参数名", row.name, name_spec, |move value| .HttpFormName { index: i, value })
                 request_field(mut v, s, "form_value", "参数值", row.value, val_spec, |move value| .HttpFormValue { index: i, value })
                 action_button(mut v, "form_del", "删除", .Ghost, false, .HttpFormRemove { index: i }, s.dark_mode)
@@ -336,7 +339,12 @@ priv fn draw_options(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.http_response is .Some(r) {
         let cut = if r.truncated { " · 已截断" } else { "" }
-        let status_line = "HTTP ${r.status} ${cliptools.http.status_text(r.status)} · ${r.duration_ms} ms · ${r.size} 字节${cut}"
+        let status_word = if r.status >= 500u32 { "服务端错误" }
+            else if r.status >= 400u32 { "客户端错误" }
+            else if r.status >= 300u32 { "重定向" }
+            else if r.status >= 200u32 { "成功" }
+            else { "信息" }
+        let status_line = "HTTP ${r.status} ${cliptools.http.status_text(r.status)} · ${status_word} · ${r.duration_ms} ms · ${r.size} 字节${cut}"
         v.row("http_resp_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let ink = status_ink(s.dark_mode, r.status >= 400u32, r.status >= 300u32)
             let st = text_style(mut v, ink, 13.0, ui.FACE_SEMIBOLD)
@@ -349,9 +357,20 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 action_button(mut v, "headers", if s.http_show_headers { "收起响应头" } else { "响应头" }, .Ghost, false, .HttpHeadersToggle, s.dark_mode)
             }
             if !r.is_binary && r.body.len > 0u64 {
+                action_button(mut v, "resp_find", "查找", .Ghost, false, .RespFind, s.dark_mode)
                 action_button(mut v, "http_resp_copy", "复制原文", .Secondary, false, .HttpCopyResponse, s.dark_mode)
             }
         })
+        if s.resp_finding && !r.is_binary && r.body.len > 0u64 {
+            v.row("resp_find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                let spec = field_spec(mut v, t, .Fill)
+                v.field("query", "查找响应正文", s.resp_find_text, spec, |move value| .RespFindChanged { value })
+                v.on_key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext)
+                v.on_key(ui.KeyIn.Escape, ui.Mods {}, .RespFind)
+                action_button(mut v, "next", "下一个", .Secondary, s.resp_find_text.len == 0u64, .RespFindNext, s.dark_mode)
+                action_button(mut v, "close", "关闭", .Ghost, false, .RespFind, s.dark_mode)
+            })
+        }
         let url_st = text_style(mut v, t.muted, 11.5, s.mono_face)
         v.scroll("url_scroll", ui.Box { w: .Fill, max_h: 42.0 }, { mut v =>
             v.text("http_resp_url", r.url, url_st)
@@ -410,4 +429,25 @@ priv fn method_button(mut v: ui.View<Msg>, key: str, method: str, msg: Msg, togg
     })
     let label = if toggle { "${one_line(method, 10u64)}  ▾" } else { method.clone() }
     v.button_box(key, label, if toggle { .Fixed { pt: 92.0 } } else { .Hug }, .Fixed { pt: 32.0 }, st, msg.clone())
+    v.describe(ui.SELECTABLE, label.clone())
+}
+
+/// Enabled/disabled chip with color, wording and SELECTED semantics.
+priv fn toggle_chip(mut v: ui.View<Msg>, key: str, enabled: bool, move msg: Msg, dark: bool) {
+    let t = panel_theme(dark)
+    let ink = if enabled { accent_ink(dark) } else { t.muted }
+    let st = v.style(ui.Style {
+        bg: .Some(if enabled { ui.Color.over_srgb(t.surface, t.accent, 0.14) } else { t.surface })
+        border_w: 1.0
+        border: .Some(t.border)
+        color: .Some(ink)
+        radius: 6.0
+        squircle: true
+        pad: ui.Insets.xy(7.0, 4.0)
+        font: ui.Font.aligned(11.5, ui.FACE_MEDIUM, .Center)
+        focus_for: v.scope_id().child(key)
+    })
+    let label = if enabled { "已启用" } else { "已停用" }
+    v.button_box(key, label, .Hug, .Fixed { pt: 30.0 }, st, move msg)
+    v.describe(ui.SELECTABLE | if enabled { ui.SELECTED } else { 0u8 }, label)
 }

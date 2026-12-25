@@ -143,6 +143,12 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 let result = if s.http_raw { response.body.clone() } else { s.http_pretty ?? response.body.clone() }
                 let _ = show_editor(cliptools.PREVIEW_EDITOR, lw.session.scene.rect_of(slot), result, mut panes.preview, false)
             } else { cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR) }
+            if s.http_response is .Some(_) && s.feature == FEATURE_HTTP && s.resp_find_next {
+                s.resp_find_next = false
+                let found = cliptools.Win.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32
+                s.http_error = if found { "" } else { "响应中未找到匹配项" }
+                changed = true
+            }
         }
         return changed
     }

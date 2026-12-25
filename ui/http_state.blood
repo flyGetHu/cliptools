@@ -177,7 +177,9 @@ pub fn http_import_curl(mut s: State, source: str) {
         s.http_list_mode = HTTP_LIST_RESPONSE
         s.http_error = ""
         s.http_response = .None
-        s.http_message = "已导入，未发送"
+        let headers = s.http_headers.len()
+        let body_hint = if s.http_body.len > 0u64 { " · 请求体" } else { "" }
+        s.http_message = "已导入 ${s.http_method} · ${headers} 个请求头${body_hint}，未发送"
     }
 }
 

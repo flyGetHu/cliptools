@@ -301,6 +301,15 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .BodyFindChanged { value } => s.body_find_text = value
         .BodyFindNext => s.body_find_next = true
         .BodyFormat => format_body(mut s)
+        .RespFind => {
+            s.resp_finding = !s.resp_finding
+            s.resp_find_next = false
+            s.http_message = ""
+            s.http_error = ""
+            s.focus_field_ticks = if s.resp_finding { 2u64 } else { 0u64 }
+        }
+        .RespFindChanged { value } => s.resp_find_text = value
+        .RespFindNext => s.resp_find_next = true
         .HttpBodyTypePicked { index } => {
             if index <= BODY_FORM {
                 s.body_finding = false
@@ -336,15 +345,18 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.http_list_mode = HTTP_LIST_RESPONSE
                 s.http_clear_confirm = false
                 s.http_request_expanded = false
+                s.resp_finding = false
             }
         }
         .HttpHeadersToggle => s.http_show_headers = !s.http_show_headers
         .HttpExpandToggle => {
             s.http_request_expanded = !s.http_request_expanded
             s.http_clear_confirm = false
+            s.resp_finding = false
         }
         .HttpListMode { mode } => {
             s.http_method_open = false
+            s.resp_finding = false
             s.http_list_mode = if mode == HTTP_LIST_HISTORY { HTTP_LIST_HISTORY }
                 else if mode == HTTP_LIST_FAVORITES { HTTP_LIST_FAVORITES }
                 else { HTTP_LIST_RESPONSE }
@@ -407,6 +419,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             ui.key("root").child("json_view").child("find_bar").child("query")
         } else if body_visible(s) && s.body_finding {
             ui.key("root").child("http_view").child("http_request_card").child("body_editor").child("find_bar").child("query")
+        } else if s.feature == FEATURE_HTTP && s.resp_finding && s.http_response is .Some(_) {
+            ui.key("root").child("http_view").child("http_response_card").child("resp_find_bar").child("query")
         } else if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
             ui.key("root").child("http_view").child("http_history_card").child("history_search")
         } else { primary_field_id(s.feature) }

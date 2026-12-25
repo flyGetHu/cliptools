@@ -116,6 +116,9 @@ pub enum Msg {
     BodyFindChanged { value: str }
     BodyFindNext
     BodyFormat
+    RespFind
+    RespFindChanged { value: str }
+    RespFindNext
     HttpBodyTypePicked { index: u64 }
     HttpBodyChanged { value: str }
     HttpAuthPicked { index: u64 }
@@ -246,6 +249,10 @@ pub struct State {
     pub body_finding: bool = false,
     pub body_find_text: str = "",
     pub body_find_next: bool = false,
+    pub resp_finding: bool = false,
+    pub resp_find_text: str = "",
+    pub resp_find_next: bool = false,
+    pub http_send_start_ms: i64 = 0i64,
     pub body_error: str = "",
     pub focus_body: bool = false,
     pub reset_body: bool = false,

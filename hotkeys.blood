@@ -132,7 +132,7 @@ pub fn check_conflict(settings: Settings, plugin_id: str, shortcut: str) fails {
     // hotkeys cannot swallow them or show contradictory hints.
     let reserved = [
         "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+,", "ctrl+f", "ctrl+c", "ctrl+p",
-        "ctrl+enter", "ctrl+shift+c", "ctrl+shift+d", "ctrl+shift+h", "ctrl+shift+f",
+        "ctrl+enter", "ctrl+shift+c", "ctrl+shift+d", "ctrl+shift+e", "ctrl+shift+h", "ctrl+shift+f",
         "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
         "esc", "delete", "enter"
     ]

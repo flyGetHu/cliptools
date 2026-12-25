@@ -348,7 +348,7 @@ void ct_editor_set(uint32_t index,uint32_t reset,const uint8_t *data,uint64_t le
     free(s);
 }
 uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
-    if (index!=SOURCE && index!=BODY) return 0;
+    if (index!=SOURCE && index!=BODY && index!=PREVIEW) return 0;
     Pane *p=&panes[index];
     WCHAR *s=decode(data,len);
     if (!s || !p->edit) { free(s); return 0; }

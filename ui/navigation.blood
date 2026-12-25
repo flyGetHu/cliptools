@@ -52,6 +52,8 @@ priv fn handle_escape(mut s: State) {
         }
         s.feature = s.settings_back_feature
         s.focus_field_ticks = 3u64
+    } else if s.resp_finding {
+        s.resp_finding = false
     } else if s.feature == FEATURE_HTTP && s.http_method_open {
         s.http_method_open = false
     } else if s.feature == FEATURE_HTTP && s.http_clear_confirm {
@@ -132,6 +134,7 @@ pub fn esc_action_label(s: State) -> str {
         if s.retention_choice is .Some(_) { return "取消清理确认" }
         return "返回功能页"
     }
+    if s.resp_finding { return "关闭查找" }
     if s.feature == FEATURE_HTTP && s.http_method_open { return "关闭方法菜单" }
     if s.feature == FEATURE_HTTP && s.http_clear_confirm { return "取消清空" }
     if body_visible(s) && s.body_finding { return "关闭查找" }
