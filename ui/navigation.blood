@@ -17,6 +17,14 @@ priv fn handle_escape(mut s: State) {
         s.confirm_quit = false
         return
     }
+    if s.text_view {
+        s.text_view = false
+        s.text_view_bound = false
+        s.text_find_open = false
+        s.text_find_miss = false
+        s.focus_field_ticks = 3u64
+        return
+    }
     if s.image_view is .Some(_) {
         s.image_view = .None
         s.focus_field_ticks = 3u64
@@ -117,6 +125,7 @@ priv fn handle_entry_click(mut s: State, id: i64) {
 pub fn esc_action_label(s: State) -> str {
     if s.help_open { return "关闭快捷键速查" }
     if s.confirm_quit { return "取消退出确认" }
+    if s.text_view { return "关闭全文" }
     if s.image_view is .Some(_) { return "关闭大图" }
     if s.feature == FEATURE_CLIPBOARD {
         if s.confirm_clear { return "取消清空" }

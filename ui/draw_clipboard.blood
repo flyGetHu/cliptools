@@ -119,7 +119,9 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 }
                 small_label(mut v, "clip_counts", count_text, t)
                 let zoom_hint = if s.clip_detail is .Some(d) {
-                    if thumb_path_for(d) is .Some(_) { "    → 看大图" } else { "" }
+                    if thumb_path_for(d) is .Some(_) { "    → 看大图" }
+                    else if (d.kind is .Text || d.kind is .RichText) && needs_expand(d.text ?? "", 96u64) { "    → 看全文" }
+                    else { "" }
                 } else { "" }
                 small_label(mut v, "clip_hint", if v.width() >= 740.0 { "Alt+数字 快速粘贴    Shift+Enter 纯文本${zoom_hint}" } else { "Alt+1..9 粘贴${zoom_hint}" }, t)
             }
@@ -265,8 +267,9 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
             let age = relative_time(s.clock_ms, entry.created_at)
             let muted_st = text_style(mut v, t.muted, 11.0, ui.FACE_REGULAR)
             v.text("time", age, muted_st)
-            if active && (entry.kind is .Text || entry.kind is .RichText) && (s.clip_expanded || expandable) {
+            if active && (entry.kind is .Text || entry.kind is .RichText) && expandable {
                 action_button(mut v, "expand", if s.clip_expanded { "收起" } else { "展开" }, .Ghost, false, .ClipToggleExpand, s.dark_mode)
+                action_button(mut v, "full_text", "查看全文", .Ghost, false, .OpenTextViewer, s.dark_mode)
             }
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             let summary = entry_summary(entry)

@@ -37,6 +37,11 @@ pub enum Msg {
     OpenImageViewer { path: str }
     OpenSelectedImage
     CloseImageViewer
+    OpenTextViewer
+    CloseTextViewer
+    TextFind
+    TextFindChanged { value: str }
+    TextFindNext
     ToggleImageFit
     MoveSelection { delta: i64 }
     MoveSelectionEdge { end: bool }
@@ -194,6 +199,12 @@ pub struct State {
     pub clip_error: str = "",
     pub image_thumbs: Vec<ImageThumb> = [],
     pub image_view: Option<ImageViewer> = .None,
+    pub text_view: bool = false,
+    pub text_view_bound: bool = false,
+    pub text_find_open: bool = false,
+    pub text_find_text: str = "",
+    pub text_find_next: bool = false,
+    pub text_find_miss: bool = false,
     pub confirm_clear: bool = false,
     pub last_click_id: i64 = 0i64,
     pub last_click_tick: u64 = 0u64,

@@ -63,6 +63,25 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         defer runner.restore_slot(ix, move lw)
         let root = ui.key("root").child("json_view")
         let changed = false
+        if s.visible && s.text_view {
+            if !s.text_view_bound {
+                panes.preview = .None
+                s.text_view_bound = true
+            }
+            let slot = ui.key("viewer_root").child("text_viewer").child("text_viewer_sheet").child("text_body")
+            let full = if s.clip_detail is .Some(d) { d.text ?? "" } else { "" }
+            let shown = show_editor(cliptools.PREVIEW_EDITOR, lw.session.scene.rect_of(slot), full, mut panes.preview, false)
+            if shown && s.text_find_next {
+                s.text_find_next = false
+                let found = cliptools.Win.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.text_find_text)) != 0u32
+                s.text_find_miss = !found
+                changed = true
+            }
+            cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
+            cliptools.Win.editor_hide(cliptools.BODY_EDITOR)
+            cliptools.Win.editor_hide(cliptools.SECRET_EDITOR)
+            return changed
+        }
         let slot = cliptools.Win.quick_slot()
         let list = ui.key("root").child("clip").child("clip_body").child("clip_list_col").child("clip_list")
         if s.visible && s.feature == FEATURE_CLIPBOARD && lw.session.scene.rect_of(list) is .Some(r) {
