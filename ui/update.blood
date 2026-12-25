@@ -69,6 +69,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             clip_page(mut s, delta)
             s.focus_field_ticks = 3u64
         }
+        .ClipToggleExpand => s.clip_expanded = !s.clip_expanded
         .CopySelected => {
             if s.clip_selected != 0i64 {
                 s.pending_copy_entry = s.clip_selected

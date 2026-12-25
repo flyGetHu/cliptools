@@ -41,6 +41,7 @@ pub enum Msg {
     MoveSelection { delta: i64 }
     MoveSelectionEdge { end: bool }
     ClipPage { delta: i64 }
+    ClipToggleExpand
     HttpListMode { mode: u64 }
     HttpHistoryMove { delta: i64 }
     HttpHistoryPage { delta: i64 }
@@ -160,6 +161,7 @@ pub struct State {
     pub dark_mode: bool = true,
     pub brand_image: Option<ui.ImageId> = .None,
     pub brand_loaded: bool = false,
+    pub clip_expanded: bool = false,
     pub panel_size_reset: bool = false,
     pub fonts_loaded: bool = false,
     pub mono_face: u8 = ui.FACE_MONO,
@@ -396,6 +398,8 @@ pub fn ensure_clip_visible(mut s: State) {
 }
 
 pub fn refresh_detail(mut s: State) {
+    let same = if s.clip_detail is .Some(prev) { prev.id == s.clip_selected } else { false }
+    if !same { s.clip_expanded = false }
     if s.clip_selected == 0i64 {
         s.clip_detail = .None
         s.clip_tool = .None
