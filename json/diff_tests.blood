@@ -1,0 +1,39 @@
+namespace cliptools.json
+
+test "diff reports added removed modified and type changes by JSONPath" {
+    let left = "{\"name\":\"cliptools\",\"old\":1,\"nested\":{\"a\":true},\"list\":[1,2]}"
+    let right = "{\"name\":\"cliptools 2\",\"new\":3,\"nested\":{\"a\":\"yes\"},\"list\":[1,2,3]}"
+    let report = cliptools.json.diff(left, right)?
+    assert !report.same
+    assert report.added == 2u64
+    assert report.removed == 1u64
+    assert report.modified == 1u64
+    assert report.type_changed == 1u64
+    let hits = 0u64
+    for item in report.items {
+        if item.path == "$.name" && item.kind is .Modified { hits += 1u64 }
+        if item.path == "$.old" && item.kind is .Removed { hits += 1u64 }
+        if item.path == "$.new" && item.kind is .Added { hits += 1u64 }
+        if item.path == "$.nested.a" && item.kind is .TypeChanged { hits += 1u64 }
+        if item.path == "$.list[2]" && item.kind is .Added { hits += 1u64 }
+    }
+    assert hits == 5u64
+}
+
+test "diff ignores formatting whitespace and tracks pretty line numbers" {
+    let left = "{\n  \"a\": 1,\n  \"b\": {\n    \"c\": 2\n  }\n}"
+    let right = "{\"a\":1,\"b\":{\"c\":3}}"
+    let report = cliptools.json.diff(left, right)?
+    assert !report.same
+    assert report.items.len() == 1u64
+    assert report.items[0u64].path == "$.b.c"
+    assert report.items[0u64].line == 4u64
+    assert report.items[0u64].before == "2"
+    assert report.items[0u64].after == "3"
+}
+
+test "identical json with different formatting is unchanged" {
+    let report = cliptools.json.diff("{\"a\":[1,2],\"b\":true}", "{\n  \"b\": true,\n  \"a\": [1, 2]\n}")?
+    assert report.same
+    assert report.items.len() == 0u64
+}

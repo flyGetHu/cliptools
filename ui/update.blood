@@ -13,6 +13,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CancelQuit => s.confirm_quit = false
         .HidePanel => {
             s.visible = false
+            s.json_diff_open = false
             s.confirm_clear = false
             s.image_view = .None
             s.help_open = false
@@ -231,8 +232,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 json_apply_filter(mut s)
             } else {
                 s.json_text = value
-                s.json_error = ""
                 s.json_message = ""
+                validate_json_live(mut s)
             }
             mark_json_draft(mut s)
         }
@@ -277,6 +278,33 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .JsonCloseTypes => {
             s.json_types = .None
             s.json_message = ""
+        }
+        .JsonDiffToggle => {
+            if s.json_diff_open {
+                s.json_diff_open = false
+                s.json_diff_error = ""
+                s.json_diff_report = .None
+                s.focus_field_ticks = 3u64
+            } else {
+                s.json_diff_open = true
+                s.json_diff_mode = 0u64
+                s.json_diff_selected = 0u64
+                s.json_diff_window_start = 0u64
+                s.json_diff_clipboard = true
+                refresh_json_diff(mut s)
+            }
+        }
+        .JsonDiffImportClipboard => s.json_diff_clipboard = true
+        .JsonDiffMode { mode } => {
+            s.json_diff_mode = mode
+            s.focus_field_ticks = if mode == 1u64 { 1u64 } else { 0u64 }
+        }
+        .JsonDiffPick { index } => s.json_diff_selected = index
+        .JsonDiffNext => diff_move(mut s, 1i64)
+        .JsonDiffPrev => diff_move(mut s, -1i64)
+        .JsonDiffRightChanged { value } => {
+            s.json_diff_right = value
+            refresh_json_diff(mut s)
         }
         .HttpRevealHeader { index } => {
             if s.revealed_header is .Some(current) && current == index {

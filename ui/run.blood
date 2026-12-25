@@ -263,6 +263,15 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         schedule_http_draft(mut s)
         changed = true
     }
+    if s.json_diff_clipboard && s.json_diff_open {
+        s.json_diff_clipboard = false
+        let text = cliptools.clipboard_text()
+        if text.len > 0u64 {
+            s.json_diff_right = text
+            refresh_json_diff(mut s)
+            changed = true
+        }
+    }
 
     // HTTP history / favorites intents.
     if s.http_pending_load != 0i64 {

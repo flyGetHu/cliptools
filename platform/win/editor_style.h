@@ -9,9 +9,13 @@ static COLORREF editor_num_ink = RGB(255,196,132);
 static COLORREF editor_word_ink = RGB(211,165,255);
 #define EDITOR_BG editor_bg
 #define EDITOR_FG editor_fg
+#ifndef CFU_NONE
+#define CFU_NONE 0
+#define CFU_WAVE 10
+#endif
 static void format_range(Pane *p,LONG first,LONG last,COLORREF color,BOOL hidden) {
-    CHARFORMAT2W fmt={.cbSize=sizeof fmt,.dwMask=CFM_HIDDEN|CFM_COLOR,
-        .dwEffects=hidden?CFE_HIDDEN:0,.crTextColor=color};
+    CHARFORMAT2W fmt={.cbSize=sizeof fmt,.dwMask=CFM_HIDDEN|CFM_COLOR|CFM_UNDERLINE|CFM_UNDERLINETYPE,
+        .dwEffects=hidden?CFE_HIDDEN:0,.bUnderlineType=(BYTE)CFU_NONE,.crTextColor=color};
     select_range(p->edit,first,last);
     SendMessageW(p->edit,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&fmt);
 }
@@ -147,7 +151,14 @@ static LRESULT CALLBACK gutter_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             WCHAR label[32];
             swprintf(label,32,L"%ld",line+1);
             RECT box={0,pt.y,r.right-step,pt.y+step};
-            SetTextColor(dc,editor_gutter_ink);
+            int is_err=(int)(line+1)==p->err_row && p->err_row>0;
+            if (is_err) {
+                HBRUSH red=CreateSolidBrush(RGB(255,105,106));
+                RECT bar={0,pt.y,3,pt.y+step};
+                FillRect(dc,&bar,red);
+                DeleteObject(red);
+            }
+            SetTextColor(dc,is_err ? RGB(255,105,106) : editor_gutter_ink);
             DrawTextW(dc,label,-1,&box,DT_RIGHT|DT_SINGLELINE);
             if (open>=0) {
                 SetTextColor(dc,editor_fold_ink);

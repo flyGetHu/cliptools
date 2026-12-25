@@ -19,6 +19,8 @@ typedef struct {
     int dpi;
     BOOL dirty, updating, composing;
     LONG fold_start, fold_end;
+    LONG err_from, err_to;
+    int err_row;
 } Pane;
 static Pane panes[SLOT_COUNT];
 static HWND panel;
@@ -132,14 +134,14 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
             return SendMessageW(h,key=='Y'||down(VK_SHIFT)?EM_REDO:EM_UNDO,0,0);
         }
         if (key==VK_ESCAPE || (down(VK_CONTROL) && ((key>='1' && key<='3') || key==VK_OEM_COMMA ||
-            key==VK_RETURN || key=='F' || (down(VK_SHIFT) && (key=='C'||key=='H'))))) {
+            key==VK_RETURN || key=='F' || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'))))) {
             if (key=='F' && !down(VK_SHIFT)) SetForegroundWindow(panel);
             return SendMessageW(panel,msg,key,lp);
         }
     }
     if (p==&panes[SECRET] && msg==WM_CHAR && key==1) return 0;
     if (msg==WM_CHAR && (key==VK_ESCAPE || key=='\n' || (down(VK_CONTROL) &&
-        (key==6 || (down(VK_SHIFT) && (key==3 || key==26)))))) return 0;
+        (key==6 || (down(VK_SHIFT) && (key==3 || key==26 || key=='M' || key=='m')))))) return 0;
     if (document && !p->composing) {
         if (p->fold_end && (msg==WM_CHAR || msg==WM_KEYDOWN || msg==WM_CUT || msg==WM_PASTE))
             fold(p,0,0);
@@ -343,6 +345,8 @@ void ct_editor_set(uint32_t index,uint32_t reset,const uint8_t *data,uint64_t le
         SendMessageW(p->edit,EM_SCROLLCARET,0,0);
     } else SetWindowTextW(p->edit,s);
     if (index!=SECRET) {
+        p->err_from=p->err_to=0;
+        p->err_row=0;
         if (reset) SendMessageW(p->edit,EM_EMPTYUNDOBUFFER,0,0);
         WCHAR *actual=read_text(p);
         if (actual) { highlight(p,actual); free(actual); }
@@ -372,18 +376,38 @@ uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
     return 1;
 }
 void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
-    WCHAR *s=decode(data,len);
-    int row=0,col=0;
-    if (!s) return;
-    int parsed=swscanf_s(s,L"第 %d 行，第 %d 列",&row,&col);
-    free(s);
     if (index!=SOURCE && index!=BODY) return;
     Pane *p=&panes[index];
-    if (parsed!=2 || !p->edit || row<1 || col<1) return;
+    if (!p->edit) return;
+    WCHAR *s=decode(data,len);
+    int row=0,col=0;
+    int parsed=s ? swscanf_s(s,L"第 %d 行，第 %d 列",&row,&col) : 0;
+    free(s);
+    if (p->err_from<p->err_to) {
+        CHARFORMAT2W clear={.cbSize=sizeof clear,.dwMask=CFM_UNDERLINE|CFM_UNDERLINETYPE|CFM_COLOR,
+            .dwEffects=0,.bUnderlineType=(BYTE)CFU_NONE,.crTextColor=EDITOR_FG};
+        select_range(p->edit,p->err_from,p->err_to);
+        SendMessageW(p->edit,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&clear);
+    }
+    p->err_from=p->err_to=0;
+    p->err_row=0;
+    if (p->gutter) InvalidateRect(p->gutter,NULL,FALSE);
+    if (parsed!=2 || row<1 || col<1) return;
     if (p->fold_end) fold(p,0,0);
     LONG start=(LONG)SendMessageW(p->edit,EM_LINEINDEX,row-1,0);
     if (start<0) return;
     LONG at=start+col-1;
-    select_range(p->edit,at,at+1);
+    LONG total=(LONG)SendMessageW(p->edit,WM_GETTEXTLENGTH,0,0);
+    if (at>=total) at=total>0?total-1:0;
+    LONG end=at+2<total?at+2:total;
+    CHARFORMAT2W wave={.cbSize=sizeof wave,.dwMask=CFM_UNDERLINE|CFM_UNDERLINETYPE|CFM_COLOR,
+        .dwEffects=CFE_UNDERLINE,.bUnderlineType=(BYTE)CFU_WAVE,.crTextColor=RGB(255,105,106)};
+    select_range(p->edit,at,end);
+    SendMessageW(p->edit,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&wave);
+    p->err_from=at;
+    p->err_to=end;
+    p->err_row=row;
+    select_range(p->edit,at,at);
     SendMessageW(p->edit,EM_SCROLLCARET,0,0);
+    if (p->gutter) InvalidateRect(p->gutter,NULL,FALSE);
 }

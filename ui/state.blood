@@ -8,6 +8,7 @@ pub const FEATURE_SETTINGS: u64 = 3u64
 
 pub const NO_HOTKEY_SAVE: u64 = 99u64
 pub const CLIP_WINDOW: u64 = 9u64
+pub const JSON_DIFF_WINDOW: u64 = 9u64
 pub const HTTP_LIST_RESPONSE: u64 = 0u64
 pub const HTTP_LIST_HISTORY: u64 = 1u64
 pub const HTTP_LIST_FAVORITES: u64 = 2u64
@@ -107,6 +108,13 @@ pub enum Msg {
     JsonAdoptFilter
     JsonResetFilter
     JsonCloseTypes
+    JsonDiffToggle
+    JsonDiffImportClipboard
+    JsonDiffMode { mode: u64 }
+    JsonDiffPick { index: u64 }
+    JsonDiffNext
+    JsonDiffPrev
+    JsonDiffRightChanged { value: str }
     HttpMethodChanged { value: str }
     HttpUrlChanged { value: str }
     HttpHeaderName { index: u64, value: str }
@@ -166,6 +174,14 @@ pub struct State {
     pub dark_mode: bool = true,
     pub brand_image: Option<ui.ImageId> = .None,
     pub brand_loaded: bool = false,
+    pub json_diff_open: bool = false,
+    pub json_diff_mode: u64 = 0u64,
+    pub json_diff_right: str = "",
+    pub json_diff_error: str = "",
+    pub json_diff_report: Option<cliptools.json.DiffReport> = .None,
+    pub json_diff_selected: u64 = 0u64,
+    pub json_diff_window_start: u64 = 0u64,
+    pub json_diff_clipboard: bool = false,
     pub clip_expanded: bool = false,
     pub panel_size_reset: bool = false,
     pub fonts_loaded: bool = false,

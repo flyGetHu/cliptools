@@ -22,6 +22,7 @@ pub fn load_drafts(mut s: State) needs { std.sys.Fs } {
         s.json_expr = draft.expr
         s.json_original = draft.original
         if json_filter_active(s) { json_apply_filter(mut s) }
+        else { validate_json_live(mut s) }
     }
     s.http_draft_dirty = s.http_recovering
     s.json_draft_dirty = s.json_recovering

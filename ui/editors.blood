@@ -35,7 +35,11 @@ pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { clip
         if s.reset_source { return true }
         panes.source = .Some(text.clone())
         let commands = ui.Cmds.new<Msg>()
-        update(mut s, .JsonTextChanged { value: text }, mut commands)
+        if s.json_diff_open && s.json_diff_mode == 1u64 {
+            update(mut s, .JsonDiffRightChanged { value: text }, mut commands)
+        } else {
+            update(mut s, .JsonTextChanged { value: text }, mut commands)
+        }
         return true
     }
     false
@@ -135,7 +139,23 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         } else {
             cliptools.Win.editor_hide(cliptools.BODY_EDITOR)
         }
-        if s.visible && s.feature == FEATURE_JSON {
+        if s.visible && s.feature == FEATURE_JSON && s.json_diff_open {
+            if s.json_diff_mode == 1u64 {
+                let slot = ui.key("root").child("json_diff_view").child("diff_side").child("diff_right_col").child("diff_right_editor")
+                let live = show_editor(cliptools.SOURCE_EDITOR, lw.session.scene.rect_of(slot), s.json_diff_right, mut panes.source, s.focus_field_ticks > 0u64)
+                if live {
+                    if s.focus_field_ticks > 0u64 { s.focus_field_ticks = 0u64 }
+                    if s.json_diff_error != panes.error {
+                        panes.error = s.json_diff_error.clone()
+                        cliptools.Win.editor_error(cliptools.SOURCE_EDITOR, std.bytes.of_str(panes.error))
+                    }
+                }
+            } else {
+                cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
+                panes.error = ""
+            }
+            cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR)
+        } else if s.visible && s.feature == FEATURE_JSON {
             let source = s.json_original ?? s.json_text.clone()
             let box = lw.session.scene.rect_of(root.child("editor"))
             let live = show_editor(cliptools.SOURCE_EDITOR, box, source, mut panes.source, s.focus_field_ticks > 0u64 && !s.finding)

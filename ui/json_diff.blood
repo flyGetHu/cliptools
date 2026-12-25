@@ -1,0 +1,48 @@
+/// State helpers for the JSON diff view.
+namespace cliptools.ui
+
+pub fn refresh_json_diff(mut s: State) {
+    let source = s.json_original ?? s.json_text.clone()
+    let outcome = try { Option.Some(cliptools.json.diff(source, s.json_diff_right)?) } catch { cliptools.json.Error { message } => {
+        s.json_diff_error = message.clone()
+        .None
+    }}
+    match outcome {
+        .Some(report) => {
+            let count = report.items.len()
+            s.json_diff_report = .Some(report)
+            s.json_diff_error = ""
+            if s.json_diff_selected >= count {
+                s.json_diff_selected = if count > 0u64 { count - 1u64 } else { 0u64 }
+            }
+            ensure_diff_visible(mut s)
+        }
+        .None => {
+            s.json_diff_report = .None
+            s.json_diff_selected = 0u64
+            s.json_diff_window_start = 0u64
+        }
+    }
+}
+
+pub fn ensure_diff_visible(mut s: State) {
+    let n = if s.json_diff_report is .Some(report) { report.items.len() } else { 0u64 }
+    if n == 0u64 { s.json_diff_window_start = 0u64; return }
+    if s.json_diff_selected < s.json_diff_window_start {
+        s.json_diff_window_start = s.json_diff_selected
+    } else if s.json_diff_selected >= s.json_diff_window_start + JSON_DIFF_WINDOW {
+        s.json_diff_window_start = s.json_diff_selected - JSON_DIFF_WINDOW + 1u64
+    }
+    let max_start = if n > JSON_DIFF_WINDOW { n - JSON_DIFF_WINDOW } else { 0u64 }
+    if s.json_diff_window_start > max_start { s.json_diff_window_start = max_start }
+}
+
+pub fn diff_move(mut s: State, delta: i64) {
+    let n = if s.json_diff_report is .Some(report) { report.items.len() } else { 0u64 }
+    if n == 0u64 { return }
+    let next = s.json_diff_selected.to_i64() + delta
+    s.json_diff_selected = if next < 0i64 { 0u64 }
+        else if next >= n.to_i64() { n - 1u64 }
+        else { next.to_u64() }
+    ensure_diff_visible(mut s)
+}

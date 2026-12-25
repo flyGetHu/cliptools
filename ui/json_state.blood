@@ -15,6 +15,20 @@ priv fn reset_json_filter(mut s: State) {
     s.json_message = ""
 }
 
+/// Live syntax check while editing; the error carries line/column for red squiggle + gutter.
+pub fn validate_json_live(mut s: State) {
+    let source = s.json_original ?? s.json_text.clone()
+    if source.trim().len() == 0u64 {
+        s.json_error = ""
+        return
+    }
+    let outcome = try { Option.Some(cliptools.json.parse(source)?) } catch { cliptools.json.Error { message } => {
+        s.json_error = message.clone()
+        .None
+    }}
+    if outcome is .Some(_) { s.json_error = "" }
+}
+
 pub fn json_format(mut s: State, compact: bool, quiet: bool) {
     let source = match s.json_original {
         .Some(original) => original.clone()

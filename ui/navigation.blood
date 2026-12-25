@@ -39,7 +39,16 @@ priv fn handle_escape(mut s: State) {
             s.visible = false
         }
     } else if s.feature == FEATURE_JSON {
-        if s.finding {
+        if s.json_diff_open {
+            if s.json_diff_mode == 1u64 {
+                s.json_diff_mode = 0u64
+            } else {
+                s.json_diff_open = false
+                s.json_diff_report = .None
+                s.json_diff_error = ""
+                s.focus_field_ticks = 3u64
+            }
+        } else if s.finding {
             s.finding = false
             s.focus_field_ticks = 1u64
         } else if s.json_types is .Some(_) {
@@ -98,6 +107,7 @@ priv fn handle_hotkey(mut s: State, id: u32) {
 priv fn show_feature(mut s: State, target: u64) {
     s.image_view = .None
     s.help_open = false
+    s.json_diff_open = false
     s.confirm_quit = false
     s.http_clear_confirm = false
     s.feature = target
@@ -133,6 +143,7 @@ pub fn esc_action_label(s: State) -> str {
         return "收起面板"
     }
     if s.feature == FEATURE_JSON {
+        if s.json_diff_open { return if s.json_diff_mode == 1u64 { "返回差异表" } else { "退出对比" } }
         if s.finding { return "关闭查找" }
         if s.json_types is .Some(_) { return "关闭类型结果" }
         if s.json_expr.len > 0u64 || s.json_original is .Some(_) { return "恢复原文" }

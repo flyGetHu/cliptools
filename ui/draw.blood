@@ -35,10 +35,19 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
                 v.key(ui.KeyIn.Delete, ui.Mods {}, .ClearQuery)
             }
         } else if s.feature == FEATURE_JSON {
-            if s.finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext) }
-            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .JsonFind)
-            v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
-            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
+            v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods { cmd: true, shift: true }, .JsonDiffToggle)
+            if s.json_diff_open {
+                if s.json_diff_mode == 0u64 {
+                    v.key(ui.KeyIn.Up, ui.Mods {}, .JsonDiffPrev)
+                    v.key(ui.KeyIn.Down, ui.Mods {}, .JsonDiffNext)
+                    v.key(ui.KeyIn.Enter, ui.Mods {}, .JsonDiffMode { mode: 1u64 })
+                }
+            } else {
+                if s.finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext) }
+                v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .JsonFind)
+                v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .JsonFormat { compact: false })
+                v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .JsonCopy)
+            }
         } else if s.feature == FEATURE_HTTP {
             if body_visible(s) {
                 v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .BodyFind)
@@ -309,6 +318,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                     help_row(mut v, "hr_img", "看大图 / 看全文", "→ 或点缩略图/查看全文", s.dark_mode)
                     help_row(mut v, "hr_find", "聚焦搜索 / 查找正文", "Ctrl+F", s.dark_mode)
                     help_row(mut v, "hr_exec", "JSON / HTTP 执行", "Ctrl+Enter", s.dark_mode)
+                    help_row(mut v, "hr_diff", "JSON 对比", "Ctrl+Shift+M", s.dark_mode)
                     help_row(mut v, "hr_copy", "复制结果 / 响应", "Ctrl+Shift+C", s.dark_mode)
                     help_row(mut v, "hr_hist", "HTTP 历史 / 收藏 / 删除", "Ctrl+Shift+H / F / D", s.dark_mode)
                     help_row(mut v, "hr_http_expand", "HTTP 展开请求 / 查找响应", "Ctrl+Shift+E · Ctrl+F", s.dark_mode)
