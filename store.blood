@@ -199,6 +199,10 @@ priv fn parse_entry(value: cliptools.json.Value) -> Option<ClipboardEntry> {
                 let maybe = json_str(v)
                 if maybe is .Some(s) { entry.content_hash = s }
             }
+            if field_of(value, "source") is .Some(v) {
+                let maybe = json_str(v)
+                if maybe is .Some(s) { entry.source = s }
+            }
             if field_of(value, "pinned") is .Some(v) {
                 match v {
                     .Bool { value: b } => entry.pinned = b
@@ -304,6 +308,8 @@ priv fn entry_json(entry: ClipboardEntry) -> str {
     std.text.push_i64(mut out, entry.created_at)
     out.push(",\"content_hash\":")
     out.push(cliptools.json_quote(entry.content_hash))
+    out.push(",\"source\":")
+    out.push(cliptools.json_quote(entry.source))
     out.push(",\"width\":")
     std.text.push_u64(mut out, entry.image_width.to_u64())
     out.push(",\"height\":")

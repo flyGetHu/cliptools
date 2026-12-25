@@ -41,6 +41,7 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
         let previous = store.entries[idx].clone()
         let updated = previous.clone()
         updated.created_at = now_ms
+        if next.source.len > 0u64 { updated.source = next.source.clone() }
         let _ = store.entries.remove(idx) ?? previous.clone()
         insert_sorted(mut store.entries, updated)
         try { persist(store)? } catch { StoreError { message } => {
@@ -64,6 +65,7 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
         text_length: 0u64
         image_width: next.image_width
         image_height: next.image_height
+        source: next.source
     }
     inserted.text_length = if inserted.text is .Some(t) { char_count(t) } else { 0u64 }
     insert_sorted(mut store.entries, inserted.clone())

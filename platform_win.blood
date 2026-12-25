@@ -33,6 +33,8 @@ pub extern service Win {
     fn decode_image_rgba(data: [u8], tw: u32, th: u32, mut out: [u8]) -> u64 = "ct_decode_image_rgba"
     fn image_dimensions(data: [u8]) -> u64 = "ct_image_dimensions"
     fn clip_is_concealed() -> u32 = "ct_clip_is_concealed"
+    fn shift_down() -> u32 = "ct_shift_down"
+    fn clip_source(mut out: [u8]) -> u64 = "ct_clip_source"
     fn clip_write_text(data: [u8]) -> u32 = "ct_clip_write_text"
     fn clip_write_rich(text: [u8], html: [u8], rtf: [u8]) -> u32 = "ct_clip_write_rich"
     fn clip_write_files(data: [u8]) -> u32 = "ct_clip_write_files"
@@ -74,6 +76,17 @@ pub fn clip_sequence() -> u32 needs { Win } {
 
 pub fn clip_is_concealed() -> bool needs { Win } {
     Win.clip_is_concealed() != 0u32
+}
+
+pub fn foreground_source() -> str needs { Win } {
+    let empty_buf = std.bytes.Bytes.zeroed(0u64)
+    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+    let need = Win.clip_source(mut none)
+    if need == 0u64 { return "" }
+    let raw = std.bytes.Bytes.zeroed(need)
+    let view: [u8] = raw.slice_mut(0u64, need)
+    let _ = Win.clip_source(mut view)
+    std.text.from_utf8_lossy(view)
 }
 
 priv fn clip_read_into_text() -> str needs { Win } {

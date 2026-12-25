@@ -26,7 +26,6 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
         let expanded = s.http_request_expanded
         let list_mode = s.http_list_mode != HTTP_LIST_RESPONSE && !expanded
         let compact = v.width() < COMPACT_WIDTH
-        let wide_hints = v.width() >= 720.0
         let details = expanded || (!list_mode && !has_response)
         let inline_message = !has_response && s.http_list_mode == HTTP_LIST_RESPONSE && s.http_error.len == 0u64 && !s.http_sending
         let request_h: ui.Sizing = if details { .Fill } else { .Hug }
@@ -71,14 +70,13 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     v.spacer("message_gap", .Fill, .Fixed { pt: 1.0 })
                 }
                 if has_response || s.http_list_mode != HTTP_LIST_RESPONSE {
-                    let expand_label = if expanded { "收起请求" } else { "展开请求" }
-                    action_button(mut v, "http_expand", if wide_hints { "${expand_label}  Ctrl+Shift+E" } else { expand_label }, .Secondary, false, .HttpExpandToggle, s.dark_mode)
+                    action_button(mut v, "http_expand", if expanded { "收起请求" } else { "展开请求" }, .Secondary, false, .HttpExpandToggle, s.dark_mode)
                 }
                 if s.http_list_mode != HTTP_LIST_RESPONSE {
                     action_button(mut v, "http_resp_tab", if has_response { "返回响应" } else { "返回请求" }, .Ghost, false, .HttpListMode { mode: HTTP_LIST_RESPONSE }, s.dark_mode)
                 }
-                action_button(mut v, "http_hist", if wide_hints { "历史 ${s.http_history_count}  Ctrl+Shift+H" } else { "历史 ${s.http_history_count}" }, if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
-                action_button(mut v, "http_fav", if wide_hints { "收藏 ${s.http_favorite_count}  Ctrl+Shift+F" } else { "收藏 ${s.http_favorite_count}" }, if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
+                action_button(mut v, "http_hist", "历史 ${s.http_history_count}", if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
+                action_button(mut v, "http_fav", "收藏 ${s.http_favorite_count}", if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
             })
             if s.http_insecure {
                 let danger = ui.Color.from_rgb(if s.dark_mode { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)

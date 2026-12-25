@@ -14,7 +14,7 @@ priv fn shortcut_label(shortcut: str) -> str {
     std.text.join(parts, "+")
 }
 
-pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
+pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) needs { cliptools.Win } {
     let t = panel_theme(s.dark_mode)
     let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
     let compact = v.width() < COMPACT_WIDTH
@@ -39,6 +39,8 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             v.field("clip_search", "搜索剪贴板历史", s.clip_query, spec, |move value| .ClipQueryChanged { value })
             v.on_key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1i64 })
             v.on_key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1i64 })
+            v.on_key(ui.KeyIn.Up, ui.Mods { shift: true }, .ClipMultiStep { delta: -1i64 })
+            v.on_key(ui.KeyIn.Down, ui.Mods { shift: true }, .ClipMultiStep { delta: 1i64 })
             v.on_key(ui.KeyIn.PageUp, ui.Mods {}, .ClipPage { delta: -1i64 })
             v.on_key(ui.KeyIn.PageDown, ui.Mods {}, .ClipPage { delta: 1i64 })
             v.on_key(ui.KeyIn.Home, ui.Mods {}, .MoveSelectionEdge { end: false })
@@ -70,11 +72,11 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             mac_segments(mut v, "clip_cats", labels, category_index(s.clip_category), if compact { 420.0 } else { 520.0 }, s.dark_mode, |i| .ClipCategoryPicked { index: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if !s.confirm_clear && unpinned > 0u64 {
-                action_button(mut v, "clear_btn", "清空未收藏", .Ghost, false, .AskClear, s.dark_mode)
+                action_button(mut v, "clear_btn", "清空非收藏", .Ghost, false, .AskClear, s.dark_mode)
             }
         })
         if s.confirm_clear {
-            danger_confirm(mut v, "clear_confirm", "将删除 ${unpinned} 条未收藏记录，无法撤销", "清空 ${unpinned} 条", s.dark_mode, .ConfirmClear, .CancelClear)
+            danger_confirm(mut v, "clear_confirm", "将删除 ${unpinned} 条非收藏记录，无法撤销", "清空 ${unpinned} 条", s.dark_mode, .ConfirmClear, .CancelClear)
         }
         if s.history_load_error.len > 0u64 {
             v.col("unavailable", ui.Box { w: .Fill, h: .Fill, gap: 12.0, justify: .Center, align: .Center }, { mut v =>
@@ -123,7 +125,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                     else if (d.kind is .Text || d.kind is .RichText) && needs_expand(d.text ?? "", 96u64) { "    → 看全文" }
                     else { "" }
                 } else { "" }
-                small_label(mut v, "clip_hint", if v.width() >= 740.0 { "Alt+1…9 快速粘贴    Shift+Enter 纯文本${zoom_hint}" } else { "Alt+1…9 粘贴${zoom_hint}" }, t)
+                small_label(mut v, "clip_hint", if v.width() >= 740.0 { "Alt+1…9 粘贴 · Shift+Enter 纯文本${zoom_hint}" } else { "Alt+1…9 粘贴${zoom_hint}" }, t)
             }
             v.spacer("clip_status_gap", .Fill, .Fixed { pt: 1.0 })
             if total_n == 0u64 {
@@ -135,7 +137,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
     })
 }
 
-priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: bool) {
+priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: bool) needs { cliptools.Win } {
     let total_n = s.clip_entries.len()
     let short = v.height() < 610.0 || s.clip_error.len > 0u64
     let win_start = if s.clip_window_start < total_n { s.clip_window_start } else { 0u64 }
@@ -163,7 +165,16 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                 action_button(mut v, "clip_next", "下页", .Ghost, win_end >= total_n, .ClipPage { delta: 1i64 }, s.dark_mode)
             })
         }
-        if s.clip_detail is .Some(d) {
+        if s.clip_multi.len() > 1u64 {
+            let bar_st = panel_style(mut v, t, 10.0)
+            v.row("clip_multi_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: bar_st }, { mut v =>
+                section_label(mut v, "multi_count", "已选 ${s.clip_multi.len()} 条", t)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                action_button(mut v, "multi_cancel", "取消多选", .Ghost, false, .ClipClearMulti, s.dark_mode)
+                action_button(mut v, "multi_copy", "合并复制", .Secondary, false, .CopySelected, s.dark_mode)
+                action_button(mut v, "multi_paste", if compact { "合并粘贴" } else { "合并粘贴  Enter" }, .Primary, false, .PasteSelected, s.dark_mode)
+            })
+        } else if s.clip_detail is .Some(d) {
             let id = d.id
             let bar_st = panel_style(mut v, t, 10.0)
             v.row("clip_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: bar_st }, { mut v =>
@@ -182,9 +193,9 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
     })
 }
 
-priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: cliptools.ClipboardEntry, index: u64, compact: bool, short: bool) {
+priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: cliptools.ClipboardEntry, index: u64, compact: bool, short: bool) needs { cliptools.Win } {
     let id = entry.id
-    let active = id == s.clip_selected
+    let active = if s.clip_multi.len() > 1u64 { has_id(s.clip_multi, id) } else { id == s.clip_selected }
     let bg = if active {
         ui.Color.over_srgb(t.bg, t.accent, if s.dark_mode { 0.16 } else { 0.11 })
     } else { t.surface }
@@ -202,7 +213,7 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
         pad: ui.Insets.xy(11.0, 8.0)
     })
     v.col_ix(index, ui.Box { w: .Fill, style: block_st }, { mut v =>
-        v.on_click(.EntryClicked { id })
+        v.on_click(.EntryClicked { id, multi: cliptools.Win.shift_down() != 0u32 })
         let thumb_path = thumb_path_for(entry)
         let thumb: Option<ImageThumb> = if thumb_path is .Some(path) { thumb_for(s, path) } else { .None }
         let folded_chars = if compact { 44u64 } else { 96u64 }
@@ -267,6 +278,10 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
             let age = relative_time(s.clock_ms, entry.created_at)
             let muted_st = text_style(mut v, t.muted, 11.0, ui.FACE_REGULAR)
             v.text("time", age, muted_st)
+            if !compact && entry.source.len > 0u64 {
+                let src_st = text_style(mut v, t.muted, 10.5, ui.FACE_REGULAR)
+                v.text("source", " · ${one_line(entry.source, 18u64)}", src_st)
+            }
             if active && (entry.kind is .Text || entry.kind is .RichText) && expandable {
                 action_button(mut v, "expand", if s.clip_expanded { "收起" } else { "展开" }, .Ghost, false, .ClipToggleExpand, s.dark_mode)
                 action_button(mut v, "full_text", "查看全文", .Ghost, false, .OpenTextViewer, s.dark_mode)

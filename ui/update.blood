@@ -36,8 +36,25 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             refresh_clipboard_select_first(mut s)
             s.focus_field_ticks = 3u64
         }
-        .EntryClicked { id } => {
-            handle_entry_click(mut s, id)
+        .EntryClicked { id, multi } => {
+            if multi {
+                toggle_multi(mut s, id)
+            } else {
+                s.clip_multi = []
+                handle_entry_click(mut s, id)
+            }
+            s.focus_field_ticks = 3u64
+        }
+        .ClipMultiToggle { id } => {
+            toggle_multi(mut s, id)
+            s.focus_field_ticks = 3u64
+        }
+        .ClipMultiStep { delta } => {
+            extend_multi(mut s, delta)
+            s.focus_field_ticks = 3u64
+        }
+        .ClipClearMulti => {
+            s.clip_multi = []
             s.focus_field_ticks = 3u64
         }
         .OpenImageViewer { path } => {
@@ -93,21 +110,37 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.image_view = .Some(next)
             }
         }
-        .MoveSelection { delta } => move_selection(mut s, delta)
-        .MoveSelectionEdge { end } => move_selection_edge(mut s, end)
+        .MoveSelection { delta } => {
+            s.clip_multi = []
+            move_selection(mut s, delta)
+        }
+        .MoveSelectionEdge { end } => {
+            s.clip_multi = []
+            move_selection_edge(mut s, end)
+        }
         .ClipPage { delta } => {
+            s.clip_multi = []
             clip_page(mut s, delta)
             s.focus_field_ticks = 3u64
         }
         .ClipToggleExpand => s.clip_expanded = !s.clip_expanded
         .CopySelected => {
-            if s.clip_selected != 0i64 {
+            if s.clip_multi.len() > 1u64 {
+                let merged = merge_selected_text(s)
+                if merged.len > 0u64 {
+                    s.pending_copy_text = .Some(merged)
+                    s.clip_status = "已复制 ${s.clip_multi.len()} 条记录"
+                } else { s.clip_status = "所选记录没有可复制的文本" }
+                s.clip_multi = []
+            } else if s.clip_selected != 0i64 {
                 s.pending_copy_entry = s.clip_selected
                 s.clip_status = "已复制到剪贴板"
             }
         }
         .PastePlain => {
-            if s.clip_detail is .Some(entry) {
+            if s.clip_multi.len() > 1u64 {
+                paste_multi(mut s)
+            } else if s.clip_detail is .Some(entry) {
                 if entry.text is .Some(text) && text.len > 0u64 {
                     s.paste_plain = true
                     s.pending_paste_entry = entry.id
@@ -137,7 +170,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings_message = ""
         }
         .PasteSelected => {
-            if s.clip_selected != 0i64 {
+            if s.clip_multi.len() > 1u64 {
+                paste_multi(mut s)
+            } else if s.clip_selected != 0i64 {
                 s.pending_paste_entry = s.clip_selected
                 s.clip_status = ""
             }

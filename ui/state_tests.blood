@@ -205,6 +205,21 @@ test "quick paste follows the scrolled window and does not paste a missing row" 
     assert s.clip_window_start == 0u64
 }
 
+test "multi-select merges selected clipboard entries in order" {
+    let s = cliptools.ui.State {}
+    s.store.entries.push(cliptools.ClipboardEntry { id: 1i64, text: .Some("first") })
+    s.store.entries.push(cliptools.ClipboardEntry { id: 2i64, text: .Some("second") })
+    s.store.entries.push(cliptools.ClipboardEntry { id: 3i64, text: .Some("third") })
+    s.clip_entries = s.store.entries.clone()
+    s.clip_selected = 1i64
+    cliptools.ui.toggle_multi(mut s, 1i64)
+    cliptools.ui.extend_multi(mut s, 1i64)
+    cliptools.ui.extend_multi(mut s, 1i64)
+    assert s.clip_multi.len() == 3u64
+    let merged = cliptools.ui.merge_selected_text(s)
+    assert merged == "first\nsecond\nthird"
+}
+
 test "keyboard selection stays near the top of the variable-height list window" {
     let s = cliptools.ui.State {}
     for i in 1..30u64 {

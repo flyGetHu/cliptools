@@ -1,7 +1,7 @@
 /// Root view: toolbar, keyboard shortcuts, feature switch, and settings pane.
 namespace cliptools.ui
 
-pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) needs { cliptools.Win } {
     v.key(ui.KeyIn.Hotkey { id: 1u32 }, ui.Mods {}, .HotkeyActivated { id: 1u32 })
     v.key(ui.KeyIn.Hotkey { id: 2u32 }, ui.Mods {}, .HotkeyActivated { id: 2u32 })
     v.key(ui.KeyIn.Hotkey { id: 3u32 }, ui.Mods {}, .HotkeyActivated { id: 3u32 })
@@ -93,7 +93,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_app(s: State, mut v: ui.View<Msg>) {
+priv fn draw_app(s: State, mut v: ui.View<Msg>) needs { cliptools.Win } {
     let t = panel_theme(s.dark_mode)
     let saved = s.settings.settings
     let clip_hk = shortcut_label(saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? "")
@@ -316,7 +316,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                     help_row(mut v, "hr_quick", "快速粘贴", "Alt+1…9", s.dark_mode)
                     help_row(mut v, "hr_edit", "复制 / 收藏 / 删除", "Ctrl+C · Ctrl+P · Delete", s.dark_mode)
                     help_row(mut v, "hr_img", "看大图 / 看全文", "→ 或点缩略图/查看全文", s.dark_mode)
-                    help_row(mut v, "hr_find", "聚焦搜索 / 查找正文", "Ctrl+F", s.dark_mode)
+                    help_row(mut v, "hr_find", "查找 / 聚焦搜索（当前页）", "Ctrl+F", s.dark_mode)
                     help_row(mut v, "hr_exec", "JSON / HTTP 执行", "Ctrl+Enter", s.dark_mode)
                     help_row(mut v, "hr_diff", "JSON 对比", "Ctrl+Shift+M", s.dark_mode)
                     help_row(mut v, "hr_copy", "复制结果 / 响应", "Ctrl+Shift+C", s.dark_mode)

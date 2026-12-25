@@ -13,6 +13,7 @@ pub fn poll_clipboard(mut sequence: u32) -> Option<NewEntry> needs { cliptools.W
 /// Reads the current clipboard into a history record, or None when concealed or unsupported.
 pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
     if clip_is_concealed() { return .None }
+    let source = foreground_source()
     let files = clipboard_files()
     if files.len() != 0u64 {
         let joined = std.bytes.Bytes.new()
@@ -26,6 +27,7 @@ pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
         return .Some(NewEntry {
             kind: .Files
             files
+            source
             content_hash: hash_parts(.Files, parts)
         })
     }
@@ -39,6 +41,7 @@ pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
             content_hash: hash_parts(.Image, parts)
             image_width: dims.0
             image_height: dims.1
+            source
         })
     }
     let text = clipboard_text()
@@ -66,6 +69,7 @@ pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
         text: text_opt
         html
         rtf
+        source
         content_hash: hash_parts(kind, parts)
     })
 }

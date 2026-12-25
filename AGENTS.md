@@ -11,7 +11,7 @@ Windows 效率工具箱，Blood 0.0.21 + `pkg/ui` 原生桌面窗口，单个原
 - 安装包：`installer/cliptools.iss`（Inno Setup 6，简体中文翻译 `ChineseSimplified.isl`）按当前用户安装到 `%LOCALAPPDATA%\Programs\cliptools`；`installer/build-installer.ps1` 每次默认把 `package.blood` 的补丁版本号加 1（`-NoBump` 可禁止），先构建 exe、用 Win32 资源 API 注入 `cliptools.ico` 与 JetBrains Mono 字体资源（Blood 编译器不写 PE 图标/字体资源）并校验 GUI 子系统，再编译 `build\cliptools-<version>-setup.exe`。主窗口必须保留 `ui/run.blood` 的 `sh.on_close(.QuitApp)`，安装/升级/卸载脚本通过 `WM_CLOSE` 请求运行中的实例保存草稿并退出，卸载时清理开机自启注册表值。
 - 平台：Windows 10/11；Linux 不支持；macOS 待补平台层（需实现同一组 `ct_*` 接口）。
 - 无 Node / WebView / 插件运行时；所有功能编译进同一二进制。
-- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`；开发/测试用环境变量 `CLIPTOOLS_DATA_DIR` 指定隔离目录，避免改动真实用户数据。
+- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`；开发/测试用环境变量 `CLIPTOOLS_DATA_DIR` 指定隔离目录，避免改动真实用户数据。`history.json` 每条可选 `source` 字段为前台进程名（不记录窗口标题），旧文件缺省为空字符串。
   - `settings.json`：快捷键与 `clipboardPasteGesture`；只使用当前格式，不迁移旧字段。
   - `history.json` + `blobs/`：剪贴板历史（原子写入）；不读取旧 `cliptools.db`。
   - `http_history.json`：HTTP 请求历史与收藏（未收藏最多 100 条，原子写入）。

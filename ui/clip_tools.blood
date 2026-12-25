@@ -22,6 +22,71 @@ pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
     .None
 }
 
+pub fn has_id(ids: Vec<i64>, id: i64) -> bool {
+    let i = 0u64
+    while i < ids.len() {
+        if ids[i] == id { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn toggle_multi(mut s: State, id: i64) {
+    if has_id(s.clip_multi, id) {
+        let next: Vec<i64> = []
+        for other in s.clip_multi {
+            if other != id { next.push(other) }
+        }
+        s.clip_multi = next
+    } else {
+        s.clip_multi.push(id)
+    }
+    s.clip_selected = id
+    refresh_detail(mut s)
+    s.clip_status = ""
+}
+
+pub fn extend_multi(mut s: State, delta: i64) {
+    if s.clip_multi.len() == 0u64 { s.clip_multi.push(s.clip_selected) }
+    move_selection(mut s, delta)
+    if !has_id(s.clip_multi, s.clip_selected) { s.clip_multi.push(s.clip_selected) }
+    ensure_clip_visible_top(mut s)
+}
+
+pub fn paste_multi(mut s: State) {
+    let merged = merge_selected_text(s)
+    s.clip_multi = []
+    if merged.len > 0u64 {
+        s.pending_paste_text = .Some(merged)
+        s.clip_status = ""
+    } else {
+        s.clip_status = "所选记录没有可粘贴的文本"
+    }
+}
+
+pub fn merge_selected_text(s: State) -> str {
+    let out = ""
+    let first = true
+    for entry in s.store.entries {
+        if has_id(s.clip_multi, entry.id) {
+            let part = if entry.kind is .Files {
+                let joined = ""
+                for f in entry.files {
+                    if joined.len > 0u64 { joined.push("\n") }
+                    joined.push(f)
+                }
+                joined
+            } else { entry.text ?? "" }
+            if part.len > 0u64 {
+                if !first { out.push("\n") }
+                out.push(part)
+                first = false
+            }
+        }
+    }
+    out
+}
+
 pub struct JsonVisit {
     pub draft: cliptools.JsonDraft
     pub types: Option<str>

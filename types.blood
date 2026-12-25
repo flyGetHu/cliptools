@@ -69,6 +69,7 @@ pub struct ClipboardEntry {
     pub content_hash: str = ""
     pub image_width: u32 = 0u32
     pub image_height: u32 = 0u32
+    pub source: str = ""
 }
 
 pub struct NewEntry {
@@ -81,6 +82,7 @@ pub struct NewEntry {
     pub content_hash: str = ""
     pub image_width: u32 = 0u32
     pub image_height: u32 = 0u32
+    pub source: str = ""
 }
 
 /// Reads PNG IHDR dimensions without decoding pixel data; returns (0, 0) for invalid input.

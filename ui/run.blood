@@ -214,6 +214,26 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         }
         changed = true
     }
+    let merged_text = ""
+    if s.pending_paste_text is .Some(value) { merged_text = value.clone() }
+    if merged_text.len > 0u64 {
+        s.pending_paste_text = .None
+        if cliptools.write_clipboard_text(merged_text) {
+            s.clipboard_seq = cliptools.clip_sequence()
+            s.clip_error = ""
+            log_event(.Paste)
+            let _ = cliptools.schedule_paste()
+            let _ = cliptools.restore_foreground()
+            if handle != 0u64 {
+                let _ = ui.WindowHost.set_visible(handle, 0u64)
+            }
+            s.visible = false
+        } else {
+            s.clip_status = ""
+            s.clip_error = "写入剪贴板失败"
+        }
+        changed = true
+    }
     if s.pending_paste_entry != 0i64 {
         let id = s.pending_paste_entry
         s.pending_paste_entry = 0i64

@@ -34,7 +34,7 @@ pub enum Msg {
     ClearQuery
     ClipQueryChanged { value: str }
     ClipCategoryPicked { index: u64 }
-    EntryClicked { id: i64 }
+    EntryClicked { id: i64, multi: bool }
     OpenImageViewer { path: str }
     OpenSelectedImage
     CloseImageViewer
@@ -48,6 +48,9 @@ pub enum Msg {
     MoveSelectionEdge { end: bool }
     ClipPage { delta: i64 }
     ClipToggleExpand
+    ClipMultiToggle { id: i64 }
+    ClipMultiStep { delta: i64 }
+    ClipClearMulti
     HttpListMode { mode: u64 }
     HttpHistoryMove { delta: i64 }
     HttpHistoryPage { delta: i64 }
@@ -182,6 +185,8 @@ pub struct State {
     pub json_diff_selected: u64 = 0u64,
     pub json_diff_window_start: u64 = 0u64,
     pub json_diff_clipboard: bool = false,
+    pub clip_multi: Vec<i64> = []
+    pub pending_paste_text: Option<str> = .None
     pub clip_expanded: bool = false,
     pub panel_size_reset: bool = false,
     pub fonts_loaded: bool = false,

@@ -1197,3 +1197,27 @@ void ct_tray_stop(void) {
         g_tray_hwnd = NULL;
     }
 }
+
+uint32_t ct_shift_down(void) {
+    return (GetKeyState(VK_SHIFT) & 0x8000) ? 1u : 0u;
+}
+
+// Foreground process name (no window title), used as a lightweight source hint.
+uint64_t ct_clip_source(uint8_t *out, uint64_t cap) {
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || !pid) return 0;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return 0;
+    WCHAR path[MAX_PATH];
+    DWORD len = MAX_PATH;
+    BOOL ok = QueryFullProcessImageNameW(proc, 0, path, &len);
+    CloseHandle(proc);
+    if (!ok || !len || len >= MAX_PATH) return 0;
+    WCHAR *slash = wcsrchr(path, L'\\');
+    WCHAR *name = slash ? slash + 1 : path;
+    WCHAR *dot = wcsrchr(name, L'.');
+    if (dot) *dot = 0;
+    int n = WideCharToMultiByte(CP_UTF8, 0, name, -1, (char *)out, (int)cap, NULL, NULL);
+    return n > 0 ? (uint64_t)(n - 1) : 0;
+}

@@ -33,6 +33,8 @@ priv fn handle_escape(mut s: State) {
     if s.feature == FEATURE_CLIPBOARD {
         if s.confirm_clear {
             s.confirm_clear = false
+        } else if s.clip_multi.len() > 1u64 {
+            s.clip_multi = []
         } else if s.clip_query.len > 0u64 {
             clear_query(mut s)
         } else {
@@ -139,6 +141,7 @@ pub fn esc_action_label(s: State) -> str {
     if s.image_view is .Some(_) { return "关闭大图" }
     if s.feature == FEATURE_CLIPBOARD {
         if s.confirm_clear { return "取消清空" }
+        if s.clip_multi.len() > 1u64 { return "取消多选" }
         if s.clip_query.len > 0u64 { return "清空搜索" }
         return "收起面板"
     }
