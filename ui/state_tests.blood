@@ -205,6 +205,22 @@ test "quick paste follows the scrolled window and does not paste a missing row" 
     assert s.clip_window_start == 0u64
 }
 
+test "keyboard selection stays near the top of the variable-height list window" {
+    let s = cliptools.ui.State {}
+    for i in 1..30u64 {
+        s.clip_entries.push(cliptools.ClipboardEntry { id: i.to_i64() })
+    }
+    s.clip_selected = 1i64
+    for _ in 0..15u64 {
+        cliptools.ui.move_selection(mut s, 1i64)
+    }
+    assert s.clip_selected == 16i64
+    assert s.clip_window_start == 14u64
+    cliptools.ui.move_selection_edge(mut s, true)
+    assert s.clip_selected == 29i64
+    assert s.clip_window_start == 20u64
+}
+
 test "pasting a curl command imports only and history search ignores case" {
     let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
     dispatch(mut s, .HttpUrlChanged { value: "curl -X POST 'https://example.org/items' -d 'abc'" })

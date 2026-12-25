@@ -408,6 +408,22 @@ pub fn ensure_clip_visible(mut s: State) {
     if s.clip_window_start > max_start { s.clip_window_start = max_start }
 }
 
+/// Keyboard navigation keeps the selected card near the top of the variable-height stream
+/// so it never scrolls out of view behind taller cards.
+pub fn ensure_clip_visible_top(mut s: State) {
+    let n = s.clip_entries.len()
+    if n == 0u64 { return }
+    let max_start = if n > CLIP_WINDOW { n - CLIP_WINDOW } else { 0u64 }
+    if clip_index_of(s, s.clip_selected) is .Some(idx) {
+        if idx > s.clip_window_start + 1u64 {
+            s.clip_window_start = idx - 1u64
+        } else if idx < s.clip_window_start {
+            s.clip_window_start = idx
+        }
+    }
+    if s.clip_window_start > max_start { s.clip_window_start = max_start }
+}
+
 pub fn refresh_detail(mut s: State) {
     let same = if s.clip_detail is .Some(prev) { prev.id == s.clip_selected } else { false }
     if !same { s.clip_expanded = false }
@@ -457,6 +473,7 @@ pub fn move_selection(mut s: State, delta: i64) {
     else if next > max_i { s.clip_selected = s.clip_entries[s.clip_entries.len() - 1u64].id }
     else { s.clip_selected = s.clip_entries[next.to_u64()].id }
     ensure_clip_visible(mut s)
+    ensure_clip_visible_top(mut s)
     refresh_detail(mut s)
     s.clip_status = ""
 }
@@ -469,6 +486,7 @@ pub fn move_selection_edge(mut s: State, end: bool) {
         s.clip_selected = s.clip_entries[0u64].id
     }
     ensure_clip_visible(mut s)
+    ensure_clip_visible_top(mut s)
     refresh_detail(mut s)
     s.clip_status = ""
 }
