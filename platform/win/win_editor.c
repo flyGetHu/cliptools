@@ -379,6 +379,8 @@ void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
     if (index!=SOURCE && index!=BODY) return;
     Pane *p=&panes[index];
     if (!p->edit) return;
+    CHARRANGE saved;
+    SendMessageW(p->edit,EM_EXGETSEL,0,(LPARAM)&saved);
     WCHAR *s=decode(data,len);
     int row=0,col=0;
     int parsed=s ? swscanf_s(s,L"第 %d 行，第 %d 列",&row,&col) : 0;
@@ -391,6 +393,7 @@ void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
     }
     p->err_from=p->err_to=0;
     p->err_row=0;
+    SendMessageW(p->edit,EM_EXSETSEL,0,(LPARAM)&saved);
     if (p->gutter) InvalidateRect(p->gutter,NULL,FALSE);
     if (parsed!=2 || row<1 || col<1) return;
     if (p->fold_end) fold(p,0,0);
@@ -407,7 +410,7 @@ void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
     p->err_from=at;
     p->err_to=end;
     p->err_row=row;
-    select_range(p->edit,at,at);
-    SendMessageW(p->edit,EM_SCROLLCARET,0,0);
+    // Live validation must never steal the caret while the user is typing.
+    SendMessageW(p->edit,EM_EXSETSEL,0,(LPARAM)&saved);
     if (p->gutter) InvalidateRect(p->gutter,NULL,FALSE);
 }
