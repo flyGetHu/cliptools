@@ -170,6 +170,17 @@ pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
     s.http_insecure = request.insecure
 }
 
+/// Byte offset of an embedded `curl ` / `curl.exe ` command, or .None when absent.
+pub fn curl_command_start(text: str) -> Option<u64> {
+    let i = 0u64
+    while i + 5u64 <= text.len() {
+        if text[i..i + 5u64] == "curl " { return .Some(i) }
+        if i + 9u64 <= text.len() && text[i..i + 9u64] == "curl.exe " { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
 pub fn http_import_curl(mut s: State, source: str) {
     let outcome = try { Option.Some(cliptools.http.import_curl(source)?) } catch { cliptools.http.CurlError { message } => failed_curl(mut s, message) }
     if outcome is .Some(request) {

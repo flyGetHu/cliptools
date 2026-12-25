@@ -301,12 +301,12 @@ pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color
 }
 
 pub fn error_style(mut v: ui.View<Msg>, dark: bool) -> ui.StyleId {
-    let ink = if dark { 0xFF453Au32 } else { 0xD70015u32 }
+    let ink = if dark { 0xFF696Au32 } else { 0xD70015u32 }
     v.style(ui.Style { color: .Some(ui.Color.from_rgb(ink, 1.0)), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
 }
 
 pub fn ok_style(mut v: ui.View<Msg>, dark: bool) -> ui.StyleId {
-    let ink = if dark { 0x30D158u32 } else { 0x248A3Du32 }
+    let ink = if dark { 0x30D158u32 } else { 0x1E7A34u32 }
     v.style(ui.Style { color: .Some(ui.Color.from_rgb(ink, 1.0)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
 }
 

@@ -114,7 +114,12 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         let brand_ready = sync_brand_icon(mut runner, mut state, handle)
         let fonts_ready = sync_mono_font(mut runner, mut state, handle)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
-        if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready || fonts_ready {
+        let resized = cliptools.Win.panel_take_resized() != 0u32
+        if resized {
+            runner.invalidate(ui.app.MAIN)
+            runner.wake_now()
+        }
+        if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready || fonts_ready || resized {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
         }

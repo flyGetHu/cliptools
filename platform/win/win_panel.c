@@ -18,6 +18,7 @@ static wchar_t g_dir[MAX_DIR];
 static int g_w = DEFAULT_W;
 static int g_h = DEFAULT_H;
 static int g_custom;
+static volatile LONG g_resized;
 
 extern HWND ct_panel_window(void);
 
@@ -178,6 +179,10 @@ void ct_panel_enable_resize(HWND panel) {
                  SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+uint32_t ct_panel_take_resized(void) {
+    return (uint32_t)InterlockedExchange(&g_resized, 0);
+}
+
 void ct_panel_resize_msg(HWND panel, UINT msg, WPARAM wp, LPARAM lp) {
     (void)wp;
     if (msg == WM_GETMINMAXINFO) {
@@ -190,6 +195,8 @@ void ct_panel_resize_msg(HWND panel, UINT msg, WPARAM wp, LPARAM lp) {
             mm->ptMaxTrackSize.x = (aw * 9) / 10;
             mm->ptMaxTrackSize.y = (ah * 9) / 10;
         }
+    } else if (msg == WM_SIZE) {
+        InterlockedExchange(&g_resized, 1);
     } else if (msg == WM_EXITSIZEMOVE) {
         RECT r;
         if (GetWindowRect(panel, &r)) {

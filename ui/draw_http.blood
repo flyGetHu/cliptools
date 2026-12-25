@@ -81,7 +81,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 action_button(mut v, "http_fav", if wide_hints { "收藏 ${s.http_favorite_count}  Ctrl+Shift+F" } else { "收藏 ${s.http_favorite_count}" }, if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
             })
             if s.http_insecure {
-                let danger = ui.Color.from_rgb(if s.dark_mode { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
+                let danger = ui.Color.from_rgb(if s.dark_mode { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
                 let warn_st = v.style(ui.Style {
                     bg: .Some(ui.Color.over_srgb(t.surface, danger, 0.10))
                     border_w: 1.0
@@ -396,17 +396,17 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 
 priv fn status_ink(dark: bool, bad: bool, warn: bool) -> ui.Color {
     if bad {
-        ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
+        ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
     } else if warn {
         ui.Color.from_rgb(if dark { 0xFF9F0Au32 } else { 0xB25000u32 }, 1.0)
     } else {
-        ui.Color.from_rgb(if dark { 0x30D158u32 } else { 0x248A3Du32 }, 1.0)
+        ui.Color.from_rgb(if dark { 0x30D158u32 } else { 0x1E7A34u32 }, 1.0)
     }
 }
 
 priv fn method_ink(dark: bool, method: str) -> ui.Color {
     if method == "DELETE" {
-        ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0)
+        ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
     } else if method == "POST" {
         ui.Color.from_rgb(if dark { 0xBF5AF2u32 } else { 0x8944ABu32 }, 1.0)
     } else {

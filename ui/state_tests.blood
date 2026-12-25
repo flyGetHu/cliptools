@@ -221,6 +221,18 @@ test "keyboard selection stays near the top of the variable-height list window" 
     assert s.clip_window_start == 20u64
 }
 
+test "pasting curl into a filled URL field replaces the URL and imports the command" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP, http_url: "https://baidu.com" }
+    let combined = "https://baidu.comcurl -X POST 'https://example.org/items' -d 'abc'"
+    let at = cliptools.ui.curl_command_start(combined) ?? 0u64
+    assert at > 0u64
+    dispatch(mut s, .HttpUrlChanged { value: combined })
+    assert s.http_method == "POST"
+    assert s.http_url == "https://example.org/items"
+    assert !s.http_pending_send
+    assert cliptools.ui.curl_command_start("https://example.org/items") is .None
+}
+
 test "pasting a curl command imports only and history search ignores case" {
     let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
     dispatch(mut s, .HttpUrlChanged { value: "curl -X POST 'https://example.org/items' -d 'abc'" })

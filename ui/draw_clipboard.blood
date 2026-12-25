@@ -123,7 +123,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                     else if (d.kind is .Text || d.kind is .RichText) && needs_expand(d.text ?? "", 96u64) { "    → 看全文" }
                     else { "" }
                 } else { "" }
-                small_label(mut v, "clip_hint", if v.width() >= 740.0 { "Alt+数字 快速粘贴    Shift+Enter 纯文本${zoom_hint}" } else { "Alt+1..9 粘贴${zoom_hint}" }, t)
+                small_label(mut v, "clip_hint", if v.width() >= 740.0 { "Alt+1…9 快速粘贴    Shift+Enter 纯文本${zoom_hint}" } else { "Alt+1…9 粘贴${zoom_hint}" }, t)
             }
             v.spacer("clip_status_gap", .Fill, .Fixed { pt: 1.0 })
             if total_n == 0u64 {
@@ -275,7 +275,7 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
             let summary = entry_summary(entry)
             if summary.len > 0u64 { v.text("summary", summary, muted_st) }
             if entry.pinned { icon(mut v, .Star, accent_ink(s.dark_mode)) }
-            let idx_st = text_style(mut v, if active { accent_ink(s.dark_mode) } else { t.muted }, 11.5, ui.FACE_SEMIBOLD)
+            let idx_st = text_style(mut v, if active { accent_ink(s.dark_mode) } else { t.text }, 12.5, ui.FACE_SEMIBOLD)
             v.text("index", "${index + 1u64}", idx_st)
         })
     })

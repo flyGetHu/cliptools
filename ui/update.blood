@@ -309,9 +309,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.http_error = ""
             mark_http_draft(mut s)
             let input = value.trim()
-            let command = input.starts_with("curl ") || input.starts_with("curl.exe ")
-            if command && value.len > 6u64 && (value.len > s.http_url.len + 1u64 || !s.http_url.starts_with("curl")) {
-                http_import_curl(mut s, input)
+            let added = if value.len > s.http_url.len { value.len - s.http_url.len } else { 0u64 }
+            let at = curl_command_start(input)
+            if at is .Some(offset) {
+                let pasted = added > 4u64
+                let starts = offset == 0u64 && input.len > 6u64
+                if pasted || starts {
+                    http_import_curl(mut s, input[offset..input.len()])
+                } else { s.http_url = value }
             } else { s.http_url = value }
         }
         .HttpHeaderName { index, value } => { update_header_name(mut s, index, value); mark_http_draft(mut s) }
