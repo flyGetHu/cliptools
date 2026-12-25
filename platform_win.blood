@@ -5,6 +5,7 @@ pub extern service Win {
     fn log_start(dir: [u8]) = "ct_log_start"
     fn log_event(name: [u8]) = "ct_log_event"
     fn log_stop() = "ct_log_stop"
+    fn fonts_prepare(dir: [u8]) -> u32 = "ct_fonts_prepare"
     fn panel_attach() = "ct_panel_attach"
     fn quick_slot() -> u32 = "ct_quick_slot"
     fn panel_wheel(x: f32, y: f32, w: f32, h: f32) -> i32 = "ct_panel_wheel"

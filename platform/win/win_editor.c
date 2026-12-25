@@ -303,8 +303,9 @@ uint32_t ct_editor_show(uint32_t index,float x,float y,float w,float h,uint32_t 
     if (dpi!=p->dpi) {
         p->dpi=dpi;
         HFONT old=p->font;
+        extern int ct_fonts_ready(void);
         p->font=CreateFontW(-MulDiv(15,dpi,96),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
-            0,0,CLEARTYPE_QUALITY,0,L"Consolas");
+            0,0,CLEARTYPE_QUALITY,0,ct_fonts_ready() ? L"JetBrains Mono" : L"Consolas");
         SendMessageW(p->edit,WM_SETFONT,(WPARAM)p->font,TRUE);
         if (old) DeleteObject(old);
     }

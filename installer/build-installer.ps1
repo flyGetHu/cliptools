@@ -1,6 +1,6 @@
-# Builds build\cliptools.exe, injects platform\win\cliptools.ico into the PE
-# resources, bumps the patch version in package.blood, then compiles the Inno
-# Setup installer into build\. Pass -NoBump to rebuild the current version.
+# Builds build\cliptools.exe, injects platform\win\cliptools.ico and the bundled
+# JetBrains Mono fonts into PE resources, bumps the patch version in package.blood,
+# then compiles the Inno Setup installer into build\. Pass -NoBump to keep the version.
 param(
     [switch]$SkipBuild,
     [switch]$NoBump
@@ -126,6 +126,28 @@ public class CliptoolsIconResource {
             return e.Message;
         }
     }
+
+    public static string InjectFonts(string exe, string fontDir) {
+        string[] names = { "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "JetBrainsMono-OFL.txt" };
+        int[] ids = { 101, 102, 103 };
+        IntPtr h = BeginUpdateResourceW(exe, false);
+        if (h == IntPtr.Zero) return "BeginUpdateResource failed: " + Marshal.GetLastWin32Error();
+        try {
+            for (int i = 0; i < names.Length; i++) {
+                string path = Path.Combine(fontDir, names[i]);
+                if (!File.Exists(path)) return "missing bundled resource: " + names[i];
+                byte[] data = File.ReadAllBytes(path);
+                if (!UpdateResourceW(h, ResId(10), ResId(ids[i]), 0, data, (uint)data.Length))
+                    return "UpdateResource RT_RCDATA " + names[i] + " failed: " + Marshal.GetLastWin32Error();
+            }
+            if (!EndUpdateResourceW(h, false))
+                return "EndUpdateResource failed: " + Marshal.GetLastWin32Error();
+            return "ok";
+        } catch (Exception e) {
+            EndUpdateResourceW(h, true);
+            return e.Message;
+        }
+    }
 }
 "@
 }
@@ -158,6 +180,11 @@ $buildId = "$($version.Version)-$fingerprint"
 $iconResult = [CliptoolsIconResource]::Inject($exePath, $icoPath, $buildId)
 if ($iconResult -ne 'ok') {
     throw "Icon injection failed (close cliptools.exe if it is running): $iconResult"
+}
+$fontDir = Join-Path $root 'platform\win\fonts'
+$fontResult = [CliptoolsIconResource]::InjectFonts($exePath, $fontDir)
+if ($fontResult -ne 'ok') {
+    throw "Font injection failed (close cliptools.exe if it is running): $fontResult"
 }
 
 $bytes = [System.IO.File]::ReadAllBytes($exePath)

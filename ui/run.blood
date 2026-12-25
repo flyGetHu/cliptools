@@ -41,6 +41,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     }
     cliptools.Win.log_start(std.bytes.of_str(data_dir))
     defer cliptools.Win.log_stop()
+    let _ = cliptools.Win.fonts_prepare(std.bytes.of_str(data_dir.clone()))
     let settings = cliptools.SettingsStore.open(data_dir.clone())
     let state = new_state(cliptools.Store {}, move settings)
     state.data_dir = data_dir.clone()
@@ -105,8 +106,9 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         let uploaded_thumb = sync_one_thumbnail(mut runner, mut state, handle)
         let viewer_changed = sync_image_viewer(mut runner, mut state, handle, previous_viewer)
         let brand_ready = sync_brand_icon(mut runner, mut state, handle)
+        let fonts_ready = sync_mono_font(mut runner, mut state, handle)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
-        if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready {
+        if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready || fonts_ready {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
         }
@@ -129,6 +131,19 @@ priv fn sync_brand_icon(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: Stat
         return true
     }
     false
+}
+
+priv fn sync_mono_font(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Win } {
+    if handle == 0u64 || s.fonts_loaded { return false }
+    s.fonts_loaded = true
+    let path = std.path.join(std.path.join(s.data_dir, "fonts"), "JetBrainsMono-Regular.ttf")
+    let ok = false
+    let _ = runner.with_window(ui.app.MAIN, |mut win| {
+        ok = win.font(ui.FACE_USER, path, 0u8)
+    })
+    if ok { s.mono_face = ui.FACE_USER }
+    cliptools.Win.log_event(std.bytes.of_str(if ok { "font_ui_ok" } else { "font_ui_fail" }))
+    ok
 }
 
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.

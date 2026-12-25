@@ -261,7 +261,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                     }
                                 }
                             }
-                            open_files_lines(mut v, d, t, narrow)
+                            open_files_lines(mut v, d, t, narrow, s.mono_face)
                         })
                     } else if d.kind is .Image {
                         let path_opt = d.blob_path.clone()
@@ -287,7 +287,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                     }
                                 }
                             }
-                            draw_text_lines(mut v, "img_info", "${dims}图像文件：${path}", t.text, 12.5, ui.FACE_MONO, 20u64, if narrow { 30u64 } else { 48u64 })
+                            draw_text_lines(mut v, "img_info", "${dims}图像文件：${path}", t.text, 12.5, s.mono_face, 20u64, if narrow { 30u64 } else { 48u64 })
                         })
                     } else {
                         draw_text_lines(mut v, "detail_text", d.text ?? "(空)", t.text, 12.5, ui.FACE_REGULAR, 400u64, if narrow { 30u64 } else { 48u64 })
@@ -341,12 +341,12 @@ priv fn image_preview(entry: cliptools.ClipboardEntry) -> str {
     "PNG 图片"
 }
 
-priv fn open_files_lines(mut v: ui.View<Msg>, entry: cliptools.ClipboardEntry, t: ui.Theme, narrow: bool) {
+priv fn open_files_lines(mut v: ui.View<Msg>, entry: cliptools.ClipboardEntry, t: ui.Theme, narrow: bool, mono_face: u8) {
     v.col("files_list", ui.Box { gap: 2.0, w: .Fill }, { mut v =>
         for i in 0..entry.files.len() {
             let path = entry.files[i].clone()
             v.col_ix(i, ui.Box { w: .Fill }, { mut v =>
-                draw_text_lines(mut v, "line", path, t.text, 12.5, ui.FACE_MONO, 20u64, if narrow { 30u64 } else { 48u64 })
+                draw_text_lines(mut v, "line", path, t.text, 12.5, mono_face, 20u64, if narrow { 30u64 } else { 48u64 })
             })
         }
     })

@@ -156,6 +156,8 @@ pub struct State {
     pub dark_mode: bool = true,
     pub brand_image: Option<ui.ImageId> = .None,
     pub brand_loaded: bool = false,
+    pub fonts_loaded: bool = false,
+    pub mono_face: u8 = ui.FACE_MONO,
     pub help_open: bool = false,
     pub confirm_quit: bool = false,
     pub feature: u64 = FEATURE_CLIPBOARD,

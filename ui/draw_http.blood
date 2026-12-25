@@ -352,7 +352,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 action_button(mut v, "http_resp_copy", "复制原文", .Secondary, false, .HttpCopyResponse, s.dark_mode)
             }
         })
-        let url_st = text_style(mut v, t.muted, 11.5, ui.FACE_MONO)
+        let url_st = text_style(mut v, t.muted, 11.5, s.mono_face)
         v.scroll("url_scroll", ui.Box { w: .Fill, max_h: 42.0 }, { mut v =>
             v.text("http_resp_url", r.url, url_st)
         })
@@ -362,7 +362,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 headers_text.push("${header.name}: ${header.value}\n")
             }
             v.scroll("http_resp_headers_scroll", ui.Box { w: .Fill, h: .Fixed { pt: 112.0 } }, { mut v =>
-                draw_text_lines(mut v, "http_resp_header_lines", headers_text, t.muted, 11.5, ui.FACE_MONO, 120u64, 96u64)
+                draw_text_lines(mut v, "http_resp_header_lines", headers_text, t.muted, 11.5, s.mono_face, 120u64, 96u64)
             })
         }
         if r.is_binary {

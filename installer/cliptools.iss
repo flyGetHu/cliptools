@@ -1,6 +1,6 @@
 ; Inno Setup installer script for cliptools (per-user install, no admin required).
 ; Build with installer\build-installer.ps1, which injects the application icon
-; into build\cliptools.exe before compiling this script.
+; and JetBrains Mono (SIL OFL 1.1) PE resources into build\cliptools.exe first.
 
 #define AppName "cliptools"
 #ifndef AppVersion
