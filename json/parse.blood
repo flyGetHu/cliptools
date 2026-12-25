@@ -47,10 +47,44 @@ priv fn skip_ws(mut p: Cursor) {
         let b = p.text.byte(p.pos)
         if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
             p.pos += 1u64
+        } else if b == 0xC2u8 && p.pos + 1u64 < p.text.len && p.text.byte(p.pos + 1u64) == 0xA0u8 {
+            p.pos += 2u64 // NBSP
+        } else if b == 0xE3u8 && p.pos + 2u64 < p.text.len
+            && p.text.byte(p.pos + 1u64) == 0x80u8 && p.text.byte(p.pos + 2u64) == 0x80u8 {
+            p.pos += 3u64 // U+3000 ideographic space (full-width space)
+        } else if b == 0xEFu8 && p.pos + 2u64 < p.text.len
+            && p.text.byte(p.pos + 1u64) == 0xBBu8 && p.text.byte(p.pos + 2u64) == 0xBFu8 {
+            p.pos += 3u64 // UTF-8 BOM
         } else {
             break
         }
     }
+}
+
+/// Friendly diagnostic when a Chinese IME produced a full-width JSON punctuation mark.
+priv fn fullwidth_hint(p: Cursor) -> str {
+    if p.pos + 2u64 >= p.text.len { return "" }
+    let b0 = p.text.byte(p.pos)
+    let b1 = p.text.byte(p.pos + 1u64)
+    let b2 = p.text.byte(p.pos + 2u64)
+    if b0 == 0xEFu8 && b1 == 0xBDu8 {
+        if b2 == 0x9Bu8 { return "全角左大括号『｛』" }
+        if b2 == 0x9Du8 { return "全角右大括号『｝』" }
+    }
+    if b0 == 0xEFu8 && b1 == 0xBCu8 {
+        if b2 == 0xBBu8 { return "全角左方括号『［』" }
+        if b2 == 0xBDu8 { return "全角右方括号『］』" }
+        if b2 == 0x82u8 { return "全角引号『＂』" }
+        if b2 == 0x9Au8 { return "全角冒号『：』" }
+        if b2 == 0x8Cu8 { return "全角逗号『，』" }
+        if b2 == 0x8Du8 { return "全角减号『－』" }
+    }
+    ""
+}
+
+priv fn with_hint(p: Cursor, fallback: str) -> str {
+    let hint = fullwidth_hint(p)
+    if hint.len > 0u64 { "检测到${hint}，请切换输入法为半角" } else { fallback.clone() }
 }
 
 priv fn parse_value(mut p: Cursor) -> Value fails { Error } {
@@ -66,26 +100,26 @@ priv fn parse_value(mut p: Cursor) -> Value fails { Error } {
             p.pos += 4u64
             return .Bool { value: true }
         }
-        fail Error { message: error_at(p, "应为合法的 JSON 值") }
+        fail Error { message: error_at(p, with_hint(p, "应为合法的 JSON 值")) }
     }
     if b == 102u8 {
         if match_literal(p, "false") {
             p.pos += 5u64
             return .Bool { value: false }
         }
-        fail Error { message: error_at(p, "应为合法的 JSON 值") }
+        fail Error { message: error_at(p, with_hint(p, "应为合法的 JSON 值")) }
     }
     if b == 110u8 {
         if match_literal(p, "null") {
             p.pos += 4u64
             return .Null
         }
-        fail Error { message: error_at(p, "应为合法的 JSON 值") }
+        fail Error { message: error_at(p, with_hint(p, "应为合法的 JSON 值")) }
     }
     if b == 45u8 || (b >= 48u8 && b <= 57u8) {
         return parse_number(mut p)?
     }
-    fail Error { message: error_at(p, "应为合法的 JSON 值") }
+    fail Error { message: error_at(p, with_hint(p, "应为合法的 JSON 值")) }
 }
 
 priv fn match_literal(p: Cursor, lit: str) -> bool {
@@ -165,7 +199,7 @@ priv fn parse_hex4(mut p: Cursor) -> u32 fails { Error } {
 
 pub fn parse_string(mut p: Cursor) -> str fails { Error } {
     if p.pos >= p.text.len || p.text.byte(p.pos) != 34u8 {
-        fail Error { message: error_at(p, "应为字符串") }
+        fail Error { message: error_at(p, with_hint(p, "应为字符串")) }
     }
     p.pos += 1u64
     let out = std.bytes.Bytes.new()
@@ -250,7 +284,7 @@ priv fn parse_array(mut p: Cursor) -> Value fails { Error } {
             p.depth -= 1u64
             return .Array { items }
         }
-        fail Error { message: error_at(p, "应为 `,` 或 `]`") }
+        fail Error { message: error_at(p, with_hint(p, "应为 `,` 或 `]`")) }
     }
 }
 
@@ -270,13 +304,13 @@ priv fn parse_object(mut p: Cursor) -> Value fails { Error } {
         skip_ws(mut p)
         if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
         if p.text.byte(p.pos) != 34u8 {
-            fail Error { message: error_at(p, "对象的键必须是字符串") }
+            fail Error { message: error_at(p, with_hint(p, "对象的键必须是字符串")) }
         }
         let key = parse_string(mut p)?
         skip_ws(mut p)
         if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
         if p.text.byte(p.pos) != 58u8 {
-            fail Error { message: error_at(p, "应为 `:`") }
+            fail Error { message: error_at(p, with_hint(p, "应为 `:`")) }
         }
         p.pos += 1u64
         skip_ws(mut p)
@@ -311,7 +345,7 @@ priv fn parse_object(mut p: Cursor) -> Value fails { Error } {
             p.depth -= 1u64
             return .Object { fields }
         }
-        fail Error { message: error_at(p, "应为 `,` 或 `}`") }
+        fail Error { message: error_at(p, with_hint(p, "应为 `,` 或 `}`")) }
     }
 }
 

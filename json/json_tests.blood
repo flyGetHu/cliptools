@@ -81,6 +81,24 @@ test "parser keeps order and last duplicate value" {
     assert cliptools.json.format_compact(value) == r#"{"a":3,"b":2}"#
 }
 
+test "parser skips unicode whitespace and BOM and explains full-width punctuation" {
+    let ws = cliptools.json.parse("　{\"a\":1}")?
+    assert cliptools.json.format_compact(ws) == "{\"a\":1}"
+    let bom = cliptools.json.parse("\u{FEFF}{\"a\":1}")?
+    assert cliptools.json.format_compact(bom) == "{\"a\":1}"
+    let outcome = try { Option.Some(cliptools.json.parse("｛\"a\":12｝")?) } catch { cliptools.json.Error { message } => {
+        assert message.contains("请切换输入法为半角")
+        assert message.contains("全角左大括号")
+        .None
+    }}
+    assert outcome is .None
+    let multiline = try { Option.Some(cliptools.json.parse("｛\n  \"a\":12\n｝")?) } catch { cliptools.json.Error { message } => {
+        assert message.contains("请切换输入法为半角")
+        .None
+    }}
+    assert multiline is .None
+}
+
 test "parser rejects trailing commas malformed numbers and lone surrogates" {
     let bads = ["[1,]", "{\"a\":1,}", "01", "1.", "+1", "\"\\ud800\"", "\"\\uDC00\""]
     for bad in bads {
