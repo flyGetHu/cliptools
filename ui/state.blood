@@ -52,6 +52,7 @@ pub enum Msg {
     HttpHistoryClearCancel
     HttpRevealHeader { index: u64 }
     HttpMethodMenu
+    ToggleHttpMethodMore
     HttpChooseMethod { value: str }
     HttpTab { index: u64 }
     HttpSearch { value: str }
@@ -231,6 +232,7 @@ pub struct State {
     // HTTP tool
     pub revealed_header: Option<u64> = .None,
     pub http_method_open: bool = false,
+    pub http_method_more: bool = false,
     pub http_tab: u64 = TAB_HEADERS,
     pub http_search: str = "",
     pub http_pretty: Option<str> = .None,
@@ -296,9 +298,9 @@ pub fn new_state(move store: cliptools.Store, move settings: cliptools.SettingsS
     if state.settings.load_error.len > 0u64 {
         state.settings_load_error = state.settings.load_error.clone()
     }
-    state.hotkey_inputs.push(saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? "")
-    state.hotkey_inputs.push(saved.hotkey_for(cliptools.PLUGIN_JSON) ?? "")
-    state.hotkey_inputs.push(saved.hotkey_for(cliptools.PLUGIN_HTTP) ?? "")
+    state.hotkey_inputs.push(shortcut_label(saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? ""))
+    state.hotkey_inputs.push(shortcut_label(saved.hotkey_for(cliptools.PLUGIN_JSON) ?? ""))
+    state.hotkey_inputs.push(shortcut_label(saved.hotkey_for(cliptools.PLUGIN_HTTP) ?? ""))
     state.hotkey_status.push("")
     state.hotkey_status.push("")
     state.hotkey_status.push("")

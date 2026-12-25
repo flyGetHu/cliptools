@@ -109,6 +109,11 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                         if thumb_path_for(d) is .Some(_) { "    → 看大图" } else { "" }
                     } else { "" }
                     small_label(mut v, "clip_hint", "Alt+数字 快速粘贴    Shift+Enter 纯文本${zoom_hint}", t)
+                } else {
+                    let zoom_hint = if s.clip_detail is .Some(d) {
+                        if thumb_path_for(d) is .Some(_) { " · → 大图" } else { "" }
+                    } else { "" }
+                    small_label(mut v, "clip_hint", "Alt+1..9 粘贴${zoom_hint}", t)
                 }
             }
             v.spacer("clip_status_gap", .Fill, .Fixed { pt: 1.0 })
@@ -154,6 +159,8 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                         one_line(entry.text ?? "", 30u64)
                     }
                     let kind_label = status_of_request(entry)
+                    let age = relative_time(s.clock_ms, entry.created_at)
+                    let short_meta = if age.len > 0u64 { "${kind_label} · ${age}" } else { kind_label }
                     let files_hint = if entry.kind is .Files && entry.files.len() > 0u64 { one_line(entry.files[0u64], 30u64) } else { "" }
                     let image_hint = if entry.kind is .Image { image_preview(entry) } else { "" }
                     let preview = if entry.kind is .Files { files_hint }
@@ -176,17 +183,23 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                 })
                             }
                         }
-                        let meta_st = text_style(mut v, if entry.pinned { t.accent } else { t.muted }, 11.5, ui.FACE_MEDIUM)
+                        let meta_st = text_style(mut v, if entry.pinned { accent_ink(s.dark_mode) } else { t.muted }, 11.5, ui.FACE_MEDIUM)
                         v.col("slot", ui.Box { w: .Fixed { pt: 14.0 } }, { mut v =>
                             v.text("index", "${i + 1u64}", meta_st)
                         })
                         let body_st = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
-                        let available = list_width - (if thumb_path is .Some(_) { 86.0 } else { 48.0 })
+                        let available = list_width - (if thumb_path is .Some(_) { 86.0 } else { 48.0 }) - if short { 84.0 } else { 0.0 }
                         let line = fit_preview(mut v, preview, available)
                         v.col("meta", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
-                            v.text("preview", line, body_st)
-                            if !short {
-                                let age = relative_time(s.clock_ms, entry.created_at)
+                            if short {
+                                v.row("short_line", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+                                    v.text("preview", line, body_st)
+                                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                                    let sm = text_style(mut v, t.muted, 10.5, ui.FACE_REGULAR)
+                                    v.text("meta", short_meta, sm)
+                                })
+                            } else {
+                                v.text("preview", line, body_st)
                                 let label = if age.len > 0u64 { "${kind_label}  ·  ${age}" } else { kind_label }
                                 v.text("kind", if entry.pinned { "收藏  ·  ${label}" } else { label }, meta_st)
                             }
@@ -219,14 +232,14 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                     } else if s.clip_tool is .Curl { .. } {
                         action_button(mut v, "open_http", "导入 HTTP", .Secondary, false, .OpenClipTool, s.dark_mode)
                     }
-                    icon_action(mut v, "pin_btn", .Star, if d.pinned { "取消收藏" } else { "收藏" }, if d.pinned { t.accent } else { t.muted }, .TogglePin { id: d.id }, s.dark_mode)
+                    icon_action(mut v, "pin_btn", .Star, if d.pinned { "取消收藏" } else { "收藏" }, if d.pinned { accent_ink(s.dark_mode) } else { t.muted }, .TogglePin { id: d.id }, s.dark_mode)
                 })
                 let match_text: Option<str> = .None
                 if s.clip_query.len > 0u64 && (d.kind is .Text || d.kind is .RichText) {
                     match_text = search_window(d.text ?? "", s.clip_query, 32u64, 8u64)
                 }
                 if match_text is .Some(snippet) {
-                    let match_st = text_style(mut v, t.accent, 12.0, ui.FACE_MEDIUM)
+                    let match_st = text_style(mut v, accent_ink(s.dark_mode), 12.0, ui.FACE_MEDIUM)
                     v.text("detail_match", "匹配：${snippet}", match_st)
                 }
                 v.scroll("detail_scroll_${d.id}", ui.Box { w: .Fill, h: .Fill }, { mut v =>
@@ -235,7 +248,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                             if thumb_path_for(d) is .Some(path) {
                                 if thumb_for(s, path) is .Some(image_thumb) {
                                     if image_thumb.image is .Some(image_id) {
-                                        let box = fit_image_box(image_thumb.width, image_thumb.height, if narrow { 250u32 } else { 300u32 }, 220u32)
+                                        let box = fit_image_box(image_thumb.width, image_thumb.height, if narrow { 180u32 } else { 300u32 }, if narrow { 120u32 } else { 220u32 })
                                         v.col("file_img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
                                             v.on_click(.OpenImageViewer { path: path.clone() })
                                             v.image("file_detail_image", ui.Size { w: box.0, h: box.1 }, image_id)
@@ -261,7 +274,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, list_width
                                     if image_thumb.image is .Some(image_id) {
                                         let ow = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_width } else { image_thumb.width }
                                         let oh = if d.image_width > 0u32 && d.image_height > 0u32 { d.image_height } else { image_thumb.height }
-                                        let box = fit_image_box(ow, oh, if narrow { 250u32 } else { 300u32 }, 220u32)
+                                        let box = fit_image_box(ow, oh, if narrow { 180u32 } else { 300u32 }, if narrow { 120u32 } else { 220u32 })
                                         v.col("img_preview_wrap", ui.Box { w: .Fill, align: .Center }, { mut v =>
                                             v.on_click(.OpenImageViewer { path: blob.clone() })
                                             v.image("detail_image", ui.Size { w: box.0, h: box.1 }, image_id)

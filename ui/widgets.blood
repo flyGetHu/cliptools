@@ -32,6 +32,15 @@ pub fn kit_theme(dark: bool) -> ui.tokens.Theme {
     if dark { .Dark } else { .Light }
 }
 
+/// WCAG AA-safe blue for text on tinted surfaces; t.accent stays for focus rings/carets.
+pub fn accent_ink(dark: bool) -> ui.Color {
+    ui.Color.from_rgb(if dark { 0x6BB6FFu32 } else { 0x0062CCu32 }, 1.0)
+}
+
+pub fn primary_fill(dark: bool) -> ui.Color {
+    ui.Color.from_rgb(if dark { 0x0066CCu32 } else { 0x0062CCu32 }, 1.0)
+}
+
 /// macOS-style segmented control with a sunken track and a raised selected pill.
 pub fn mac_segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u64, width: f32, dark: bool, pick: |u64| -> Msg) {
     let t = panel_theme(dark)
@@ -73,7 +82,7 @@ pub fn mac_segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u
                     squircle: true
                 })
                 v.button_box(labels[i], labels[i], ui.Sizing.Fixed { pt: item_w }, .Fill, st, pick(i))
-                v.describe(if i == choice { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                v.describe(if i == choice { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, labels[i].clone())
             }
         })
     })
@@ -104,23 +113,19 @@ pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.But
     if disabled {
         let t = panel_theme(dark)
         let st = v.style(ui.Style {
-            bg: .Some(if kind is .Ghost { ui.Color.clear() } else { t.surface })
-            border_w: if kind is .Ghost { 0.0 } else { 1.0 }
-            border: .Some(t.border)
+            bg: .Some(ui.Color.clear())
             color: .Some(t.muted)
             radius: 7.0
-            squircle: true
             pad: ui.Insets.xy(10.0, 5.0)
             font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
             focus_for: v.scope_id().child(key)
         })
         v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
     } else if kind is .Primary {
-        let t = panel_theme(dark)
         let st = v.style(ui.Style {
-            bg: .Some(t.accent)
-            hover_bg: .Some(if dark { ui.Color.from_rgb(0x3B9BFFu32, 1.0) } else { ui.Color.from_rgb(0x0066D6u32, 1.0) })
-            pressed_bg: .Some(if dark { ui.Color.from_rgb(0x0066D6u32, 1.0) } else { ui.Color.from_rgb(0x0055B3u32, 1.0) })
+            bg: .Some(primary_fill(dark))
+            hover_bg: .Some(if dark { ui.Color.from_rgb(0x1A75D8u32, 1.0) } else { ui.Color.from_rgb(0x0055B3u32, 1.0) })
+            pressed_bg: .Some(ui.Color.from_rgb(0x004799u32, 1.0))
             color: .Some(ui.Color.from_rgb(0xFFFFFFu32, 1.0))
             radius: 7.0
             squircle: true
@@ -139,10 +144,6 @@ pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg:
     let t = panel_theme(dark)
     let on = if dark { 0x30D158u32 } else { 0x34C759u32 }
     let off = if dark { 0x3A3A3Cu32 } else { 0xE5E5EAu32 }
-    let track_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if checked { on } else { off }, 1.0))
-        corners: .Capsule
-    })
     let thumb_st = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xFFFFFFu32, 1.0))
         corners: .Capsule
@@ -150,20 +151,31 @@ pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg:
         shadow_dy: 0.5
         shadow_alpha: 0.24
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center }, { mut v =>
-        v.on_click(msg.clone())
-        let ls = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
-        v.text("label", label, ls)
-        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        let pad = ui.Insets {
-            left: if checked { 22.0 } else { 2.0 }
-            top: 2.0
-            right: if checked { 2.0 } else { 22.0 }
-            bottom: 2.0
-        }
-        v.col("track", ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 26.0 }, style: track_st }, { mut v =>
-            v.col("rail", ui.Box { w: .Fill, h: .Fill, pad }, { mut v =>
-                v.col("thumb", ui.Box { w: .Fill, h: .Fill, style: thumb_st }, { mut _v => () })
+    v.stack(key, ui.Box { h: .Fixed { pt: 44.0 }, w: .Fill }, { mut v =>
+        let owner = v.scope_id().child("action")
+        let action_st = v.style(ui.Style {
+            pad: ui.Insets { left: 4.0, top: 10.0, right: 100.0, bottom: 10.0 }
+            bg: .Some(ui.Color.clear())
+            focus_for: owner
+        })
+        v.button_box("action", label, ui.Sizing.Fill, ui.Sizing.Fill, action_st, msg.clone())
+        v.describe(if checked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if checked { "已开启" } else { "已关闭" })
+        v.row("overlay", ui.Box { h: .Fill, align: .Center }, { mut v =>
+            v.decorative()
+            v.spacer("lead", .Fill, .Fill)
+            let state_st = text_style(mut v, t.muted, 11.5, ui.FACE_MEDIUM)
+            v.text("state", if checked { "开" } else { "关" }, state_st)
+            let focus_track = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.from_rgb(if checked { on } else { off }, 1.0)), focus_for: owner })
+            let pad = ui.Insets {
+                left: if checked { 22.0 } else { 2.0 }
+                top: 2.0
+                right: if checked { 2.0 } else { 22.0 }
+                bottom: 2.0
+            }
+            v.col("track", ui.Box { w: .Fixed { pt: 46.0 }, h: .Fixed { pt: 26.0 }, style: focus_track }, { mut v =>
+                v.col("rail", ui.Box { w: .Fill, h: .Fill, pad }, { mut v =>
+                    v.col("thumb", ui.Box { w: .Fill, h: .Fill, style: thumb_st }, { mut _v => () })
+                })
             })
         })
     })

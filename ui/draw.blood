@@ -101,9 +101,19 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
         nav_tab(mut v, "tab_http", "HTTP", http_hk, s.feature == FEATURE_HTTP, .FeaturePicked { feature: FEATURE_HTTP }, s.dark_mode)
         v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
         if s.visible && !s.focus_pending && !s.had_foreground {
-            small_label(mut v, "activate_hint", "点击面板后输入", t)
+            let hint_st = v.style(ui.Style {
+                bg: .Some(ui.Color.over_srgb(t.surface, ui.Color.from_rgb(0xFF9F0Au32, 1.0), 0.16))
+                border_w: 1.0
+                border: .Some(ui.Color.from_rgb(0xFF9F0Au32, 1.0))
+                color: .Some(t.text)
+                font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+                radius: 6.0
+                squircle: true
+                pad: ui.Insets.xy(8.0, 3.0)
+            })
+            v.text("activate_hint", "焦点未就绪 · 点击面板或再按 ${clip_hk}", hint_st)
         }
-        action_button(mut v, "tab_settings", "设置", .Ghost, false, .OpenSettings, s.dark_mode)
+        nav_tab(mut v, "tab_settings", "设置", "", s.feature == FEATURE_SETTINGS, .OpenSettings, s.dark_mode)
         action_button(mut v, "help_btn", "?", .Ghost, false, .ToggleHelp, s.dark_mode)
         action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel, s.dark_mode)
     })
@@ -208,42 +218,58 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
             squircle: true
             pad: ui.Insets.all(16.0)
         })
-        v.col("help_sheet", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: sheet_st }, { mut v =>
-            v.key(ui.KeyIn.Escape, ui.Mods {}, .ToggleHelp)
-            v.row("help_head", ui.Box { w: .Fill, align: .Center }, { mut v =>
-                let head = text_style(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
-                v.text("title", "快捷键速查", head)
-                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-                action_button(mut v, "help_close", "关闭", .Ghost, false, .ToggleHelp, s.dark_mode)
-            })
-            v.scroll("help_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-                let rows = [
-                    ("全局唤起 · 剪贴板", clip_hk),
-                    ("全局唤起 · JSON", json_hk),
-                    ("全局唤起 · HTTP", http_hk),
-                    ("面板内切页", "Ctrl+1 / 2 / 3 · Ctrl+,"),
-                    ("当前 Esc 动作", esc_action_label(s)),
-                    ("选择 / 翻页", "↑↓ · PgUp/PgDn · Home/End"),
-                    ("粘贴 / 纯文本", "Enter · Shift+Enter"),
-                    ("快速粘贴", "Alt+1…9"),
-                    ("复制 / 收藏 / 删除", "Ctrl+C · Ctrl+P · Delete"),
-                    ("看大图 / 聚焦搜索", "→ · Ctrl+F"),
-                    ("JSON / HTTP 执行", "Ctrl+Enter"),
-                    ("复制结果 / 响应", "Ctrl+Shift+C"),
-                    ("HTTP 历史 / 收藏", "Ctrl+Shift+H / F")
-                ]
-                for i in 0..rows.len() {
-                    let (label, keys) = rows[i].clone()
-                    v.row_ix(i, ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }, { mut v =>
-                        let ls = text_style(mut v, t.text, 12.5, ui.FACE_REGULAR)
-                        v.text("label", label, ls)
-                        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-                        let ks = text_style(mut v, t.accent, 12.0, ui.FACE_MEDIUM)
-                        v.text("keys", keys, ks)
-                    })
-                }
+        v.col("help_center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }, { mut v =>
+            v.col("help_sheet", ui.Box { w: .Fixed { pt: 540.0 }, h: .Hug, gap: 10.0, style: sheet_st }, { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, .ToggleHelp)
+                v.row("help_head", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                    let head = text_style(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+                    v.text("title", "快捷键速查", head)
+                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                    action_button(mut v, "help_close", "关闭", .Ghost, false, .ToggleHelp, s.dark_mode)
+                })
+                v.scroll("help_scroll", ui.Box { w: .Fill, max_h: 400.0 }, { mut v =>
+                    section_label(mut v, "grp_global", "全局唤起", t)
+                    help_row(mut v, "hr_clip", "剪贴板", clip_hk, s.dark_mode)
+                    help_row(mut v, "hr_json", "JSON", json_hk, s.dark_mode)
+                    help_row(mut v, "hr_http", "HTTP", http_hk, s.dark_mode)
+                    section_label(mut v, "grp_nav", "面板导航", t)
+                    help_row(mut v, "hr_tabs", "切页 / 设置", "Ctrl+1 / 2 / 3 · Ctrl+,", s.dark_mode)
+                    help_row(mut v, "hr_tab", "遍历焦点", "Tab", s.dark_mode)
+                    help_row(mut v, "hr_esc", "当前 Esc 动作", esc_action_label(s), s.dark_mode)
+                    help_row(mut v, "hr_help", "本速查", "F1 / ?", s.dark_mode)
+                    section_label(mut v, "grp_tools", "剪贴板与工具", t)
+                    help_row(mut v, "hr_move", "选择 / 翻页", "↑↓ · PgUp/PgDn · Home/End", s.dark_mode)
+                    help_row(mut v, "hr_paste", "粘贴 / 纯文本", "Enter · Shift+Enter", s.dark_mode)
+                    help_row(mut v, "hr_quick", "快速粘贴", "Alt+1…9", s.dark_mode)
+                    help_row(mut v, "hr_edit", "复制 / 收藏 / 删除", "Ctrl+C · Ctrl+P · Delete", s.dark_mode)
+                    help_row(mut v, "hr_img", "看大图 / 聚焦搜索", "→ · Ctrl+F", s.dark_mode)
+                    help_row(mut v, "hr_exec", "JSON / HTTP 执行", "Ctrl+Enter", s.dark_mode)
+                    help_row(mut v, "hr_copy", "复制结果 / 响应", "Ctrl+Shift+C", s.dark_mode)
+                    help_row(mut v, "hr_hist", "HTTP 历史 / 收藏 / 删除", "Ctrl+Shift+H / F / D", s.dark_mode)
+                })
+                small_label(mut v, "help_note", "失焦自动收起，粘贴后焦点回到原应用；单击粘贴会直接写入前台应用。", t)
             })
         })
+    })
+}
+
+priv fn help_row(mut v: ui.View<Msg>, key: str, label: str, keys: str, dark: bool) {
+    let t = panel_theme(dark)
+    let cap_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(t.surface, t.accent, if dark { 0.12 } else { 0.08 }))
+        border_w: 1.0
+        border: .Some(ui.Color.over_srgb(t.border, t.accent, 0.35))
+        color: .Some(accent_ink(dark))
+        font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+        radius: 5.0
+        squircle: true
+        pad: ui.Insets.xy(6.0, 2.0)
+    })
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0) }, { mut v =>
+        let ls = text_style(mut v, t.text, 12.5, ui.FACE_REGULAR)
+        v.text("label", label, ls)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        v.text("keys", keys, cap_st)
     })
 }
 
@@ -264,7 +290,7 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active:
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: st }, { mut v =>
         v.on_click(msg.clone())
-        let ink = if active { t.accent } else { t.text }
+        let ink = if active { accent_ink(dark) } else { t.text }
         if key == "tab_settings" { icon(mut v, .Settings, ink) }
         let title = text_style(mut v, ink, 13.0, ui.FACE_MEDIUM)
         v.text("name", name, title)

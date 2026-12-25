@@ -106,11 +106,14 @@ priv fn plugin_id_for_which(which: u64) -> str {
     else { cliptools.PLUGIN_CLIPBOARD }
 }
 
-priv fn save_hotkey(mut s: State, plugin_id: str, value: str) -> str needs { std.sys.Fs } {
+priv fn save_hotkey(mut s: State, plugin_id: str, raw: str) -> str needs { std.sys.Fs } {
+    let value = shortcut_label(raw)
     let valid = try { cliptools.check_conflict(s.settings.settings, plugin_id, value)?; true } catch { cliptools.ShortcutError { message } => return message }
     let _ = valid
     let saved = try { s.settings.set_hotkey(plugin_id, value)?; true } catch { cliptools.SettingsError { message } => return message }
     let _ = saved
+    let which = if plugin_id == cliptools.PLUGIN_JSON { 1u64 } else if plugin_id == cliptools.PLUGIN_HTTP { 2u64 } else { 0u64 }
+    if which < s.hotkey_inputs.len() { s.hotkey_inputs[which] = value }
     ""
 }
 

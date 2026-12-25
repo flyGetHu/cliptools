@@ -42,14 +42,23 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
             })
             if s.http_method_open {
                 v.row("method_menu", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
-                    let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+                    let methods = ["GET", "POST", "PUT", "DELETE"]
                     for method in methods {
                         method_button(mut v, method, method, .HttpChooseMethod { value: method.clone() }, false, s.dark_mode)
                     }
-                    let spec = field_spec(mut v, t, .Fill)
-                    request_field(mut v, s, "custom", "自定义", s.http_method, spec, |move value| .HttpMethodChanged { value })
-                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .HttpMethodMenu)
+                    action_button(mut v, "method_more", if s.http_method_more { "收起" } else { "更多 ▾" }, .Ghost, false, .ToggleHttpMethodMore, s.dark_mode)
                 })
+                if s.http_method_more {
+                    v.row("method_more_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
+                        let extra = ["PATCH", "HEAD", "OPTIONS"]
+                        for method in extra {
+                            method_button(mut v, method, method, .HttpChooseMethod { value: method.clone() }, false, s.dark_mode)
+                        }
+                        let spec = field_spec(mut v, t, .Fill)
+                        request_field(mut v, s, "custom", "自定义方法", s.http_method, spec, |move value| .HttpMethodChanged { value })
+                        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .HttpMethodMenu)
+                    })
+                }
             }
             v.row("http_tools_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
                 action_button(mut v, "http_import_curl", if compact { "导入 cURL" } else { "从剪贴板导入 cURL" }, .Secondary, false, .HttpImportCurlClipboard, s.dark_mode)
@@ -178,11 +187,11 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             })
             v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 6.0, style: row_st }, { mut v =>
                 v.on_click(.HttpHistoryLoad { id: entry.id })
-                let method_st = text_style(mut v, t.accent, 11.5, ui.FACE_SEMIBOLD)
+                let method_st = text_style(mut v, accent_ink(s.dark_mode), 11.5, ui.FACE_SEMIBOLD)
                 v.col("meta", ui.Box { w: .Fixed { pt: 54.0 }, gap: 1.0 }, { mut v =>
                     v.text("method", entry.request.method, method_st)
                     if entry.favorite {
-                        let pin_st = text_style(mut v, t.accent, 11.0, ui.FACE_MEDIUM)
+                        let pin_st = text_style(mut v, accent_ink(s.dark_mode), 11.0, ui.FACE_MEDIUM)
                         v.text("fav", "收藏", pin_st)
                     }
                 })
@@ -382,7 +391,7 @@ priv fn method_ink(dark: bool, method: str) -> ui.Color {
     } else if method == "POST" {
         ui.Color.from_rgb(if dark { 0xBF5AF2u32 } else { 0x8944ABu32 }, 1.0)
     } else {
-        panel_theme(dark).accent
+        accent_ink(dark)
     }
 }
 

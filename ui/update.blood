@@ -253,6 +253,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else { s.revealed_header = .Some(index) }
         }
         .HttpMethodMenu => s.http_method_open = !s.http_method_open
+        .ToggleHttpMethodMore => s.http_method_more = !s.http_method_more
         .HttpChooseMethod { value } => {
             s.http_method_open = false
             s.http_method = value
