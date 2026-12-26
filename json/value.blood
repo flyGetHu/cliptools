@@ -26,13 +26,6 @@ pub fn error(message: str) -> Error {
     Error { message: message.clone() }
 }
 
-pub fn Value.is_null(value: Value) -> bool {
-    match value {
-        .Null => true
-        _ => false
-    }
-}
-
 pub fn Value.object_get(value: Value, key: str) -> Option<Value> {
     match value {
         .Object { fields } => {
@@ -49,14 +42,7 @@ pub fn Value.object_get(value: Value, key: str) -> Option<Value> {
     }
 }
 
-pub fn Value.is_array(value: Value) -> bool {
-    match value {
-        .Array { .. } => true
-        _ => false
-    }
-}
-
-/// Formats a value with 4-space indentation, matching serde_json's pretty output.
+/// Formats a value with four spaces per level.
 pub fn format_pretty(value: Value) -> str {
     let out = ""
     write_pretty(value, 0u64, mut out)

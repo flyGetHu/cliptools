@@ -339,16 +339,13 @@ pub struct State {
 
 pub fn new_state(move store: cliptools.Store, move settings: cliptools.SettingsStore) -> State {
     let state = State { store, settings }
-    let saved = state.settings.get()
     if state.settings.load_error.len > 0u64 {
         state.settings_load_error = state.settings.load_error.clone()
     }
-    state.hotkey_inputs.push(shortcut_label(saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? ""))
-    state.hotkey_inputs.push(shortcut_label(saved.hotkey_for(cliptools.PLUGIN_JSON) ?? ""))
-    state.hotkey_inputs.push(shortcut_label(saved.hotkey_for(cliptools.PLUGIN_HTTP) ?? ""))
-    state.hotkey_status.push("")
-    state.hotkey_status.push("")
-    state.hotkey_status.push("")
+    for target in cliptools.HOTKEY_TARGETS {
+        state.hotkey_inputs.push(shortcut_label(state.settings.settings.hotkey_for(target)))
+        state.hotkey_status.push("")
+    }
     refresh_clipboard(mut state)
     state
 }

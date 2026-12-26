@@ -95,7 +95,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 if saved.paused {
                     empty_note(mut v, "记录已暂停", "恢复后只记录新复制的内容", t)
                 } else {
-                    let clip_hk = shortcut_label(saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) ?? "")
+                    let clip_hk = shortcut_label(saved.clipboard_hotkey)
                     empty_note(mut v, "复制后，内容会出现在这里", "试着复制文字、文件或截图，再按 ${clip_hk} 打开剪贴板", t)
                 }
             }

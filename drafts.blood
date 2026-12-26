@@ -1,5 +1,4 @@
-/// Draft persistence for the JSON and HTTP tools. Only the current file formats are read and
-/// written; older layouts are never migrated.
+/// JSON and HTTP draft persistence.
 namespace cliptools
 
 @derive(Show)

@@ -37,14 +37,6 @@ pub enum HistoryCategory {
     Star
 }
 
-pub fn HistoryCategory.from_name(name: str) -> HistoryCategory {
-    if name == "text" { .Text }
-    else if name == "image" { .Image }
-    else if name == "file" { .File }
-    else if name == "star" { .Star }
-    else { .All }
-}
-
 @derive(Copy, Eq, Show)
 pub enum PasteGesture {
     DoubleClick
@@ -275,7 +267,7 @@ pub fn html_to_text(html: str) -> str {
     result.into_str_lossy().trim()
 }
 
-/// xxHash64 with seed 0, matching the Rust store's content fingerprint.
+/// Clipboard deduplication uses xxHash64 with seed 0.
 @budget(max_heap_allocs: 0)
 pub fn xxhash64(data: [u8]) -> u64 {
     let p1: u64 = 11400714785074694791u64

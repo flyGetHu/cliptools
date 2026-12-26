@@ -102,8 +102,12 @@ priv fn handle_escape(mut s: State) {
 }
 
 priv fn handle_hotkey(mut s: State, id: u32) {
-    let target = if id == 1u32 { FEATURE_CLIPBOARD } else if id == 2u32 { FEATURE_JSON } else if id == 3u32 { FEATURE_HTTP } else { 99u64 }
-    if target == 99u64 { return }
+    if id == 0u32 || id.to_u64() > cliptools.HOTKEY_TARGETS.len() { return }
+    let target = match cliptools.HOTKEY_TARGETS[id.to_u64() - 1u64] {
+        .Clipboard => FEATURE_CLIPBOARD
+        .Json => FEATURE_JSON
+        .Http => FEATURE_HTTP
+    }
     if s.visible && s.feature == target {
         s.visible = false
         s.confirm_clear = false

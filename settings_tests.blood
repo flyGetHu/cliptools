@@ -1,34 +1,58 @@
 namespace cliptools.settings_tests
 
 test "current settings format is read and unknown fields are ignored" {
-    let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+shift+v\",\"external.plugin\":\"alt+z\"},\"clipboardPasteGesture\":\"singleClick\",\"future\":1}")?
+    let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+shift+v\",\"unknown.tool\":\"alt+z\"},\"clipboardPasteGesture\":\"singleClick\",\"future\":1}")?
     assert settings.paste_gesture is .SingleClick
-    assert settings.hotkey_for(cliptools.PLUGIN_CLIPBOARD) == .Some("ctrl+shift+v")
-    assert settings.hotkey_for(cliptools.PLUGIN_JSON) == .Some("ctrl+alt+j")
-    assert settings.hotkey_for(cliptools.PLUGIN_HTTP) == .Some("ctrl+alt+h")
-    assert settings.hotkey_for("external.plugin") is .None
+    assert settings.clipboard_hotkey == "ctrl+shift+v"
+    assert settings.json_hotkey == "ctrl+alt+j"
+    assert settings.http_hotkey == "ctrl+alt+h"
+    assert !cliptools.serialize_settings(settings).contains("unknown.tool")
     let defaults = cliptools.parse_settings("{}")?
     assert defaults.paste_gesture is .DoubleClick
-    assert defaults.hotkey_for(cliptools.PLUGIN_CLIPBOARD) == .Some("alt+space")
+    assert defaults.clipboard_hotkey == "alt+space"
 }
 
 test "invalid individual fields fall back without dropping valid hotkeys" {
     let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+alt+z\",\"com.cliptools.json\":12},\"clipboardPasteGesture\":\"triple\"}")?
-    assert settings.hotkey_for(cliptools.PLUGIN_CLIPBOARD) == .Some("ctrl+alt+z")
-    assert settings.hotkey_for(cliptools.PLUGIN_JSON) == .Some("ctrl+alt+j")
+    assert settings.clipboard_hotkey == "ctrl+alt+z"
+    assert settings.json_hotkey == "ctrl+alt+j"
     assert settings.paste_gesture is .DoubleClick
 }
 
-test "settings round trip through disk" {
+test "updating each built-in shortcut preserves the existing settings file format" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-settings")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
+        let path = std.path.join(dir, "settings.json")
+        let input = r#"{
+            "pluginHotkeys": {
+                "com.cliptools.clipboard": "ctrl+alt+v",
+                "com.cliptools.json": "ctrl+alt+k",
+                "com.cliptools.http": "ctrl+alt+r"
+            },
+            "clipboardPaused": true,
+            "retentionDays": 30,
+            "clipboardPasteGesture": "singleClick"
+        }"#
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(input))?
         let store = cliptools.SettingsStore.open(dir)
-        let updated = try { store.set_hotkey(cliptools.PLUGIN_CLIPBOARD, "ctrl+alt+v")?; true } catch { cliptools.SettingsError { .. } => false }
-        assert updated
-        let reopened = cliptools.SettingsStore.open(dir)
-        assert reopened.get().hotkey_for(cliptools.PLUGIN_CLIPBOARD) == .Some("ctrl+alt+v")
+        assert store.settings.hotkey_for(.Clipboard) == "ctrl+alt+v"
+        assert store.settings.hotkey_for(.Json) == "ctrl+alt+k"
+        assert store.settings.hotkey_for(.Http) == "ctrl+alt+r"
+        store.set_hotkey(.Json, "alt+f8")?
+        let changed = cliptools.SettingsStore.open(dir).get()
+        assert changed.clipboard_hotkey == "ctrl+alt+v"
+        assert changed.json_hotkey == "alt+f8"
+        assert changed.http_hotkey == "ctrl+alt+r"
+        store.set_hotkey(.Clipboard, "alt+f7")?
+        store.set_hotkey(.Http, "alt+f9")?
+        let reopened = cliptools.SettingsStore.open(dir).get()
+        assert reopened.clipboard_hotkey == "alt+f7"
+        assert reopened.json_hotkey == "alt+f8"
+        assert reopened.http_hotkey == "alt+f9"
+        assert reopened.paused && reopened.retention_days == 30i64
+        assert reopened.paste_gesture is .SingleClick
     }
 }
 
@@ -40,12 +64,12 @@ test "paste gesture survives restart and hotkey updates" {
         let store = cliptools.SettingsStore.open(dir)
         let ok = try { store.set_paste_gesture(.SingleClick)?; true } catch { cliptools.SettingsError { .. } => false }
         assert ok
-        let ok2 = try { store.set_hotkey(cliptools.PLUGIN_CLIPBOARD, "ctrl+shift+v")?; true } catch { cliptools.SettingsError { .. } => false }
+        let ok2 = try { store.set_hotkey(.Clipboard, "ctrl+shift+v")?; true } catch { cliptools.SettingsError { .. } => false }
         assert ok2
         let reopened = cliptools.SettingsStore.open(dir)
         let saved = reopened.get()
         assert saved.paste_gesture is .SingleClick
-        assert saved.hotkey_for(cliptools.PLUGIN_CLIPBOARD) == .Some("ctrl+shift+v")
+        assert saved.clipboard_hotkey == "ctrl+shift+v"
     }
 }
 
