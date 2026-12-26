@@ -2,6 +2,5 @@
 .impeccable/
 build/
 *.exe
-*.msi
 *.pdb
 .DS_Store

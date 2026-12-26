@@ -16,7 +16,7 @@ blood build cliptools.main -o ./build/cliptools.exe
 - 需要 Blood 0.0.21（含 Clang / Windows SDK 链接环境，已在 Windows 11 实测）。
 - 构建产物是 Windows GUI 子系统程序，启动时不会弹出终端/控制台窗口（`win_clipboard.c` 的 `.drectve` 指定 `/subsystem:windows` + `mainCRTStartup`）。
 - 依赖固定在 `package.lock`；首次构建如本机没有缓存会按 `.Blood` 源拉取官方包。
-- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_history.json`、`http_draft.json`、`json_draft.json`；只读写当前格式，不迁移旧数据。
+- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_history.json`、`http_draft.json`、`json_draft.json`。首次使用时历史和草稿为空。程序只读取当前格式的数据文件。
 - 开发/测试时可设置环境变量 `CLIPTOOLS_DATA_DIR` 指向独立目录，避免改动真实数据。
 
 ### 本地故障日志
@@ -121,16 +121,16 @@ JSON 和 HTTP 独立提示并自动重试。文件解除占用后无需再次输
 
 - 可选单击或双击粘贴。三个全局快捷键支持直接输入或按键录制，点击保存生效。
 - 开机自启开关：开启时写入当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\cliptools`，命令为 `"<程序完整路径>" --autostart`；登录 Windows 后以 `--autostart` 启动时只在托盘后台运行，不弹出面板。开关状态以注册表为准，会识别任务管理器/系统设置里的禁用状态，重新开启会清除禁用标记；正常启动时会刷新已有启动命令，设置隔离目录后跳过刷新。卸载时一并清理启动项。
-- 设置文件只使用当前格式（`pluginHotkeys`、`clipboardPasteGesture`、`clipboardPaused`、`retentionDays`），未知字段忽略，不读取或迁移旧字段；单个字段值无效时保留其他可用设置，整份文件不是有效 JSON 时使用默认值并在设置页提示。
+- `settings.json` 的 `pluginHotkeys` 保存三个内置工具的快捷键。为保留已有设置，文件中的键名仍为 `com.cliptools.clipboard`、`com.cliptools.json` 和 `com.cliptools.http`。
+- `clipboardPasteGesture`、`clipboardPaused` 和 `retentionDays` 分别保存粘贴方式、暂停状态和保留天数。未知字段会被忽略。单个字段类型有误时保留其他可用设置。文件无法解析时使用默认值，并在设置页提示。
 
 ## 当前边界
 
 - **平台**：系统适配层只有 Windows 实现（`platform/win/*.c` 与 `package.blood` 中的 `windows: Link`）；macOS 需要补一套 `ct_*` 平台实现，当前在 macOS 上无法构建。
-- **UI**：单窗口原生界面，唤醒时按鼠标所在屏幕的工作区和缩放比例调整面板大小（最小 560×480，默认 840×680 且按屏幕工作区自适应收敛，可拖拽调整并记忆），三个功能编译在同一二进制内，无 WebView / Node / 插件运行时。
+- **界面**使用单个原生窗口。面板默认大小为 840×680，最小为 560×480，可拖动边缘调整并记住大小。唤醒时按鼠标所在屏幕的工作区和缩放比例调整。
 - **编辑器**：JSON 和 HTTP 原始请求体支持查找，不支持批量替换。
-- **HTTP**：响应复制只复制正文（不含响应头）；历史/收藏/草稿文件损坏或格式不符时按空数据启动，不做修复迁移。
+- **HTTP** 复制响应时只复制正文，不包含响应头。
 - **剪贴板**：不支持列表右键菜单。批量清空和按日期清理无法撤销。
-- **数据迁移**：不读取或迁移任何旧版数据；所有功能都使用当前文件格式，首次运行使用空历史/草稿。
 
 ## 代码结构
 

@@ -21,17 +21,17 @@ pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, u
         let which = s.pending_hotkey_save
         let value = shortcut_label(s.pending_hotkey_value)
         s.pending_hotkey_save = NO_HOTKEY_SAVE
-        if which < 3u64 && which < s.hotkey_inputs.len() {
-            let plugin_id = plugin_id_for_which(which)
-            let old_value = s.settings.settings.hotkey_for(plugin_id) ?? ""
-            let err = save_hotkey(mut s, plugin_id, value)
+        if which < cliptools.HOTKEY_TARGETS.len() && which < s.hotkey_inputs.len() {
+            let target = cliptools.HOTKEY_TARGETS[which]
+            let old_value = s.settings.settings.hotkey_for(target)
+            let err = save_hotkey(mut s, target, value)
             if err.len == 0u64 {
                 s.hotkey_status[which] = ""
                 if handle != 0u64 {
                     let _ = apply_hotkeys(mut s, handle)
                     let apply_err = if s.hotkey_status[which].len > 0u64 { s.hotkey_status[which].clone() } else { "" }
                     if apply_err.len > 0u64 {
-                        let _ = try { Option.Some(s.settings.set_hotkey(plugin_id, old_value.clone())?) } catch { cliptools.SettingsError { .. } => .None }
+                        let _ = try { Option.Some(s.settings.set_hotkey(target, old_value)?) } catch { cliptools.SettingsError { .. } => .None }
                         let _ = apply_hotkeys(mut s, handle)
                         s.hotkey_inputs[which] = shortcut_label(old_value)
                         s.hotkey_status[which] = "${apply_err}（已恢复原快捷键）"
@@ -100,16 +100,10 @@ pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, u
     changed
 }
 
-priv fn plugin_id_for_which(which: u64) -> str {
-    if which == 1u64 { cliptools.PLUGIN_JSON }
-    else if which == 2u64 { cliptools.PLUGIN_HTTP }
-    else { cliptools.PLUGIN_CLIPBOARD }
-}
-
-priv fn save_hotkey(mut s: State, plugin_id: str, value: str) -> str needs { std.sys.Fs } {
+priv fn save_hotkey(mut s: State, target: cliptools.HotkeyTarget, value: str) -> str needs { std.sys.Fs } {
     try {
-        cliptools.check_conflict(s.settings.settings, plugin_id, value)?
-        s.settings.set_hotkey(plugin_id, value)?
+        cliptools.check_conflict(s.settings.settings, target, value)?
+        s.settings.set_hotkey(target, value)?
         ""
     } catch {
         cliptools.ShortcutError { message } => message
@@ -122,10 +116,8 @@ priv fn save_gesture(mut s: State, gesture: cliptools.PasteGesture) -> str needs
 }
 
 priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost } {
-    let settings = s.settings.get()
-    let ids = [cliptools.PLUGIN_CLIPBOARD, cliptools.PLUGIN_JSON, cliptools.PLUGIN_HTTP]
-    for i in 0..3u64 {
-        let shortcut = settings.hotkey_for(ids[i]) ?? ""
+    for i in 0..cliptools.HOTKEY_TARGETS.len() {
+        let shortcut = s.settings.settings.hotkey_for(cliptools.HOTKEY_TARGETS[i])
         let parsed = try { Option.Some(cliptools.parse_shortcut(shortcut)?) } catch { cliptools.ShortcutError { .. } => .None }
         if parsed is .Some(key) {
             let mods = ui.engine.mac_mod_bits(key.ui_mods())

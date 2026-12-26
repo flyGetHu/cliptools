@@ -1,9 +1,28 @@
 /// Persistent user settings: per-feature global hotkeys and the clipboard paste gesture.
 namespace cliptools
 
-pub const PLUGIN_CLIPBOARD: str = "com.cliptools.clipboard"
-pub const PLUGIN_JSON: str = "com.cliptools.json"
-pub const PLUGIN_HTTP: str = "com.cliptools.http"
+// These keys are part of the on-disk settings format.
+priv const CLIPBOARD_KEY: str = "com.cliptools.clipboard"
+priv const JSON_KEY: str = "com.cliptools.json"
+priv const HTTP_KEY: str = "com.cliptools.http"
+
+@derive(Copy, Eq, Show)
+pub enum HotkeyTarget {
+    Clipboard
+    Json
+    Http
+}
+
+// Settings rows and Win32 hotkey IDs (one-based) share this order.
+pub const HOTKEY_TARGETS: [HotkeyTarget; 3] = [HotkeyTarget.Clipboard, HotkeyTarget.Json, HotkeyTarget.Http]
+
+pub fn HotkeyTarget.label(target: HotkeyTarget) -> str {
+    match target {
+        .Clipboard => "剪贴板历史"
+        .Json => "JSON 格式化"
+        .Http => "HTTP 调试"
+    }
+}
 
 @derive(Show)
 pub struct SettingsError {
@@ -19,19 +38,12 @@ pub struct Settings {
     pub paste_gesture: PasteGesture = PasteGesture.DoubleClick
 }
 
-pub fn Settings.hotkey_for(s: Settings, plugin_id: str) -> Option<str> {
-    if plugin_id == PLUGIN_CLIPBOARD { .Some(s.clipboard_hotkey.clone()) }
-    else if plugin_id == PLUGIN_JSON { .Some(s.json_hotkey.clone()) }
-    else if plugin_id == PLUGIN_HTTP { .Some(s.http_hotkey.clone()) }
-    else { .None }
-}
-
-pub fn Settings.set_hotkey_value(mut s: Settings, plugin_id: str, value: str) -> bool {
-    if plugin_id == PLUGIN_CLIPBOARD { s.clipboard_hotkey = value.clone() }
-    else if plugin_id == PLUGIN_JSON { s.json_hotkey = value.clone() }
-    else if plugin_id == PLUGIN_HTTP { s.http_hotkey = value.clone() }
-    else { return false }
-    true
+pub fn Settings.hotkey_for(s: Settings, target: HotkeyTarget) -> str {
+    match target {
+        .Clipboard => s.clipboard_hotkey.clone()
+        .Json => s.json_hotkey.clone()
+        .Http => s.http_hotkey.clone()
+    }
 }
 
 pub fn parse_settings(text: str) -> Settings fails { SettingsError } {
@@ -39,27 +51,18 @@ pub fn parse_settings(text: str) -> Settings fails { SettingsError } {
         fail SettingsError { message: "设置文件不是有效 JSON：${message}" }
     }
     let settings = Settings {}
-    let saved_clipboard: Option<str> = .None
-    let saved_json: Option<str> = .None
-    let saved_http: Option<str> = .None
     match value {
         .Object { fields } => {
             for field in fields {
                 if field.key == "pluginHotkeys" {
-                    match field.value {
-                        .Object { fields: hotkeys } => {
-                            for item in hotkeys {
-                                match item.value {
-                                    .Str { value: v } => {
-                                        if item.key == PLUGIN_CLIPBOARD { saved_clipboard = .Some(v.clone()) }
-                                        else if item.key == PLUGIN_JSON { saved_json = .Some(v.clone()) }
-                                        else if item.key == PLUGIN_HTTP { saved_http = .Some(v.clone()) }
-                                    }
-                                    _ => ()
-                                }
+                    if field.value is .Object { fields: hotkeys } {
+                        for item in hotkeys {
+                            if item.value is .Str { value: v } {
+                                if item.key == CLIPBOARD_KEY { settings.clipboard_hotkey = v.clone() }
+                                else if item.key == JSON_KEY { settings.json_hotkey = v.clone() }
+                                else if item.key == HTTP_KEY { settings.http_hotkey = v.clone() }
                             }
                         }
-                        _ => ()
                     }
                 } else if field.key == "clipboardPaused" {
                     if field.value is .Bool { value: paused } { settings.paused = paused }
@@ -81,24 +84,21 @@ pub fn parse_settings(text: str) -> Settings fails { SettingsError } {
         }
         _ => fail SettingsError { message: "设置文件顶层必须是 JSON 对象" }
     }
-    if saved_clipboard is .Some(v) { settings.clipboard_hotkey = v }
-    if saved_json is .Some(v) { settings.json_hotkey = v }
-    if saved_http is .Some(v) { settings.http_hotkey = v }
     settings
 }
 
 pub fn serialize_settings(s: Settings) -> str {
     let out = "{\n  \"pluginHotkeys\": {\n"
     out.push("    \"")
-    out.push(PLUGIN_CLIPBOARD)
+    out.push(CLIPBOARD_KEY)
     out.push("\": ")
     out.push(cliptools.json_quote(s.clipboard_hotkey))
     out.push(",\n    \"")
-    out.push(PLUGIN_HTTP)
+    out.push(HTTP_KEY)
     out.push("\": ")
     out.push(cliptools.json_quote(s.http_hotkey))
     out.push(",\n    \"")
-    out.push(PLUGIN_JSON)
+    out.push(JSON_KEY)
     out.push("\": ")
     out.push(cliptools.json_quote(s.json_hotkey))
     out.push("\n  },\n  \"clipboardPasteGesture\": ")
@@ -148,10 +148,12 @@ priv fn write_settings(path: str, settings: Settings) needs { std.sys.Fs } fails
     let _ = outcome
 }
 
-pub fn SettingsStore.set_hotkey(mut store: SettingsStore, plugin_id: str, shortcut: str) needs { std.sys.Fs } fails { SettingsError } {
+pub fn SettingsStore.set_hotkey(mut store: SettingsStore, target: HotkeyTarget, shortcut: str) needs { std.sys.Fs } fails { SettingsError } {
     let next = store.settings.clone()
-    if !next.set_hotkey_value(plugin_id, shortcut) {
-        fail SettingsError { message: "未知插件" }
+    match target {
+        .Clipboard => next.clipboard_hotkey = shortcut.clone()
+        .Json => next.json_hotkey = shortcut.clone()
+        .Http => next.http_hotkey = shortcut.clone()
     }
     write_settings(store.path, next)?
     store.settings = next

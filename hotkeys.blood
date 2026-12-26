@@ -125,8 +125,8 @@ pub fn validate(shortcut: str) -> Shortcut fails { ShortcutError } {
     parse_shortcut(shortcut)?
 }
 
-/// Fails when `shortcut` is invalid or already assigned to another plugin.
-pub fn check_conflict(settings: Settings, plugin_id: str, shortcut: str) fails { ShortcutError } {
+/// Reject invalid, reserved, or already assigned shortcuts.
+pub fn check_conflict(settings: Settings, target: HotkeyTarget, shortcut: str) fails { ShortcutError } {
     let parsed = validate(shortcut)?
     // Panel-internal accelerators and UI navigation keys stay reserved so global
     // hotkeys cannot swallow them or show contradictory hints.
@@ -142,17 +142,13 @@ pub fn check_conflict(settings: Settings, plugin_id: str, shortcut: str) fails {
             fail_shortcut("该组合已由面板内功能保留，请换一个组合")?
         }
     }
-    let ids = [PLUGIN_CLIPBOARD, PLUGIN_JSON, PLUGIN_HTTP]
-    for id in ids {
-        if id == plugin_id { continue }
-        if settings.hotkey_for(id) is .Some(existing) {
-            let other = try { Option.Some(parse_shortcut(existing)?) } catch { ShortcutError { .. } => .None }
-            if other is .Some(other_key) {
-                if other_key == parsed {
-                    let label = if id == PLUGIN_CLIPBOARD { "剪贴板历史" } else if id == PLUGIN_JSON { "JSON 格式化" } else { "HTTP 调试" }
-                    fail_shortcut("快捷键已分配给「${label}」，请换一个组合")?
-                }
-            }
+    for other in HOTKEY_TARGETS {
+        if other == target { continue }
+        let existing = settings.hotkey_for(other)
+        let key = try { Option.Some(parse_shortcut(existing)?) } catch { ShortcutError { .. } => .None }
+        if key is .Some(other_key) && other_key == parsed {
+            let label = other.label()
+            fail_shortcut("快捷键已分配给「${label}」，请换一个组合")?
         }
     }
 }
