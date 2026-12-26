@@ -1,6 +1,6 @@
 # cliptools — 项目协作
 
-这是个人开发工作用的原生工具箱。高频路径是唤起、找到内容、处理或回贴、回到原应用。剪贴板和 JSON 共用浮动面板，API 调试在独立窗口持续工作，MCP 供本机准备请求。优先保住键盘操作、原有草稿和返回位置。评估新工具时先判断能否复用当前选中内容，避免每个动作都占一个常驻入口。
+这是个人开发工作用的原生工具箱。高频路径是唤起、找到内容、处理或回贴、回到原应用。剪贴板、JSON 和密钥共用浮动面板，API 调试在独立窗口持续工作。密钥管理与 API 用例准备使用不同的 MCP 服务。优先保住键盘操作、原有草稿和返回位置。评估新工具时先判断能否复用当前选中内容，避免每个动作都占一个常驻入口。
 
 本文件补充全局协作规则。主工作树保留在主线，开发先查 `git worktree list` 和 `git status -sb`，复用本任务独立 worktree。只评审时记录发现，不顺带改行为。提交、推送、安装、发版和对外发送按已有授权分别处理。
 
@@ -22,11 +22,18 @@
 | API 与草稿 | `json/`、`http/`、`drafts.blood`、`ui/draft_effects.blood`、`ui/work*.blood`、`mcp/` | 导入、预览和看响应均不发请求。保留显式发送、请求取消、写锁、版本冲突检查、原子写入和失败恢复。MCP 与窗口用同一数据目录和程序 |
 | 窗口与打包 | `ui/run.blood`、`platform/`、`installer/` | 同一数据目录各复用一个主实例和一个 API 窗口。失焦收起面板，API 窗口独立。保留 `sh.on_close(.QuitApp)`，Windows 保留 GUI 子系统、`mainCRTStartup`、升级关闭与退出保存 |
 
+## 用户 Skill 的维护与同步
+
+- [密钥库](skills/cliptools-vault/SKILL.md)和[接口用例](skills/cliptools-http/SKILL.md)随项目维护。修改 `--vault-mcp`、`run`、`env` 或 `--mcp` 契约时核对对应 Skill、示例和桌面文案。仓库内的 `cliptools-cross-platform` 只供开发，不发布到全局。
+- 改过这两份 Skill 的正文或 `agents/openai.yaml` 后，先用合成数据或现有用例验证受影响路径。随后在当前任务工作树执行 `python3 scripts/sync_skills.py` 和 `python3 scripts/sync_skills.py --check`，完成本机 Codex 全局同步再交付。用户明确只要草案或限定隔离目录时遵从该范围。Windows 可用 `py -3`。
+- 只从项目源文件同步。全局副本有独立修改时先比对并保留，避免覆盖。项目 Skill 的更新不包含注册 MCP、授予令牌、导入密钥或发送请求。同步工具改动用 `python3 tests/skills/test_sync.py` 在临时目录回归。
+
 ## 数据边界
 
 - 开发与测试用独立 `CLIPTOOLS_DATA_DIR`、合成样本和本机回环服务。该变量只隔离应用文件，系统剪贴板、全局快捷键、登录项和系统权限仍有真实影响。不要从日常实例取样。真实回贴需明确目标和覆盖范围。
 - 两端都要跳过 `Clipboard Viewer Ignore`、`ExcludeClipboardContentFromMonitorProcessing`、`org.nspasteboard.ConcealedType`、`dyn.com.todesk.owner` 和 `CanIncludeInClipboardHistory=0`。暂停期间不补录。回贴前核对目标和剪贴板版本，失效时停止。
-- 项目库、环境、HTTP 历史与草稿沿用钥匙串或 DPAPI 保护。读取或解密失败保留原文件。剪贴板历史、JSON 草稿和导出文件可能为明文。源码包不带个人数据，日志、截图和测试证据不含真实正文、地址、窗口标题或凭据。
+- 个人密钥库参见[项目接入手册](docs/playbook/vault.md)。只同步 KDBX 主文件。目录映射和授权留在本机，密钥 MCP 的读取权限不授予 API 用例服务。
+- API 项目库、环境、HTTP 历史与草稿沿用钥匙串或 DPAPI 保护。读取或解密失败保留原文件。剪贴板历史、JSON 草稿和导出文件可能为明文。源码包不带个人数据，日志、截图和测试证据不含真实正文、地址、窗口标题或凭据。
 
 ## 验收与交接
 

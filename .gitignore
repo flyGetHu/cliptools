@@ -4,3 +4,9 @@ build/
 *.exe
 *.pdb
 .DS_Store
+# Local vaults and private backups
+*.kdbx
+*.kdbx.*
+.env
+.env.*
+!.env.example

@@ -1,0 +1,251 @@
+namespace cliptools.ui
+
+priv fn vault_button(mut v: ui.View<Msg>, key: str, text: str, kind: ui.kit.ButtonKind, op: VaultOp, dark: bool) {
+    action_button(mut v, key, text, kind, false, .Vault { action: .Run { op } }, dark)
+}
+priv fn vault_page(mut v: ui.View<Msg>, key: str, text: str, page: VaultPage, dark: bool) {
+    action_button(mut v, key, text, .Secondary, false, .Vault { action: .Page { page } }, dark)
+}
+priv fn vault_field(mut v: ui.View<Msg>, key: str, title: str, field: VaultField, hint: str, value: str, t: ui.Theme) {
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
+        let st = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+        v.text_box("label", title, .Fixed { pt: 84.0 }, .Hug, st)
+        let spec = field_spec(mut v, t, .Fill)
+        v.field("input", hint, value, spec, |move next| .Vault { action: .Change { key: field, value: next } })
+    })
+}
+
+priv fn vault_locked(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) {
+    let width = std.num.min(v.width() - 46.0, 526.0f32)
+    let card = panel_style(mut v, t, 22.0)
+    v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, { mut v =>
+        v.col("card", ui.Box { w: .Fixed { pt: width }, style: card, gap: 14.0 }, { mut v =>
+            let st = text_style(mut v, t.text, 21.0, ui.FACE_SEMIBOLD)
+            v.text("title", "个人密钥库", st)
+            small_label(mut v, "note", "主密码解锁同一份 KDBX 文件。项目引用随库保存，授权只留在本机。", t)
+            let recent = !a.account.is_empty()
+            if recent {
+                draw_text_lines(mut v, "file", a.path, t.muted, 12.0, ui.FACE_REGULAR, 3u64, 58u64)
+            }
+            v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                if recent { vault_button(mut v, "unlock", "解锁", .Primary, .Unlock, dark) }
+                vault_button(mut v, "choose", "打开已有库", .Secondary, .Choose, dark)
+                vault_button(mut v, "create", "新建密钥库", if recent { .Ghost } else { .Primary }, .Create, dark)
+            })
+            if a.saved {
+                vault_button(mut v, "forget", "取消本机自动解锁", .Secondary, .Forget, dark)
+            } else {
+                mac_switch(mut v, "remember", "在本机记住主密码，启动时自动解锁", a.remember, .Vault { action: .Remember }, dark)
+            }
+            small_label(mut v, "offline", "关闭自动解锁时，只需在每次启动后手动解锁一次。", t)
+        })
+    })
+}
+
+priv fn vault_index(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) {
+    let imported = a.page == .Import
+    if !imported {
+        v.row("filter", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            let spec = field_spec(mut v, t, .Fill)
+            v.field("search", "搜索名称、用途、项目或变量名", a.query, spec, |move value| .Vault { action: .Change { key: .Query, value } })
+            vault_button(mut v, "refresh", "刷新", .Ghost, .List, dark)
+            action_button(mut v, "new", "新增密钥", .Primary, false, .Vault { action: .New }, dark)
+        })
+    }
+    if a.rows.is_empty() {
+        let title = if imported { "没有可导入的静态变量" } else if a.query.is_empty() { "还没有密钥" } else { "没有匹配的密钥" }
+        let hint = if imported { "不执行 Shell 语句，重复变量和动态表达式会被跳过" }
+            else if a.query.is_empty() { "新增第一条凭据，或从 .env 和 secrets.zsh 选择要导入的变量" }
+            else { "试试项目名或环境变量名" }
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center }, { mut v =>
+            section_label(mut v, "title", title, t)
+            small_label(mut v, "hint", hint, t)
+        })
+    } else {
+        let compact = v.width() < 680.0
+        let card = panel_style(mut v, t, 6.0)
+        v.scroll("entries", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: card }, { mut v =>
+            for i in 0u64..a.rows.len() {
+                let row = a.rows[i]
+                let st = v.style(ui.Style {
+                    radius: 7.0, hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.10))
+                    pad: ui.Insets.xy(10.0, 8.0)
+                })
+                v.row_ix(i, ui.Box { w: .Fill, gap: 12.0, align: .Center, style: st }, { mut v =>
+                    v.on_click(.Vault { action: .Pick { index: i } })
+                    let title = text_style(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
+                    v.col("summary", ui.Box { w: .Fill, gap: 4.0 }, { mut v =>
+                        v.text("name", fit_line(row.name, if compact { 31u64 } else { 48u64 }), title)
+                        let places = if !row.places.is_empty() { row.places.clone() } else if imported { "仅导入所选变量" } else { "尚未绑定项目" }
+                        small_label(mut v, "refs", fit_line(places, if compact { 34u64 } else { 57u64 }), t)
+                    })
+                    if !imported {
+                        let kind = text_style(mut v, accent_ink(dark), 12.0, ui.FACE_MEDIUM)
+                        v.text_box("kind", fit_line(row.kind, 12u64), .Fixed { pt: 95.0 }, .Hug, kind)
+                        let count = row.bindings.len()
+                        small_label(mut v, "links", if row.archived { "已归档" } else if row.personal { "仅本人" } else { "${count} 处引用" }, t)
+                    }
+                    icon(mut v, .ChevronRight, t.muted)
+                    v.describe(ui.SELECTABLE, row.name.clone())
+                })
+            }
+        })
+    }
+    if !imported && (a.total > 32u64 || a.offset > 0u64) {
+        v.row("pages", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, { mut v =>
+            action_button(mut v, "prev", "上一页", .Ghost, a.offset == 0u64, .Vault { action: .Turn { forward: false } }, dark)
+            small_label(mut v, "number", "第 ${a.offset + 1u64} 页", t)
+            action_button(mut v, "next", "下一页", .Ghost, (a.offset + 1u64) * 32u64 >= a.total, .Vault { action: .Turn { forward: true } }, dark)
+        })
+    }
+}
+
+priv fn vault_detail(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) {
+    let item = a.draft
+    section_label(mut v, "title", fit_line(item.name, 52u64), t)
+    let user = if item.user.is_empty() { "无账号" } else { fit_line(item.user, 22u64) }
+    small_label(mut v, "info", "${fit_line(item.kind, 16u64)}   ·   ${user}   ·   更新于 ${item.updated}", t)
+    if !item.notes.is_empty() { draw_text_lines(mut v, "notes", item.notes, t.muted, 13.0, ui.FACE_REGULAR, 6u64, 48u64) }
+    if !item.archived {
+        let fields = std.text.join(item.fields, "、")
+        vault_field(mut v, "field", "当前字段", .Field, "Password、UserName 或 Field.字段名", a.field, t)
+        small_label(mut v, "fields", fit_line("已有字段   ${fields}", 58u64), t)
+        v.row("value", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            let st = text_style(mut v, t.text, 14.0, ui.FACE_MEDIUM)
+            v.text_box("dots", if a.shown.is_empty() { "•••• •••• ••••" } else { "10 秒后隐藏" }, .Fill, .Hug, st)
+            vault_button(mut v, "reveal", if a.shown.is_empty() { "查看" } else { "隐藏" }, .Secondary, .Reveal, dark)
+            vault_button(mut v, "copy", "复制", .Secondary, .Copy, dark)
+            vault_button(mut v, "replace", "写入新值", .Ghost, .Replace, dark)
+        })
+        if !a.shown.is_empty() { draw_text_lines(mut v, "revealed", a.shown, t.text, 13.0, ui.FACE_REGULAR, 20u64, 45u64) }
+    }
+    v.row("tools", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+        vault_page(mut v, "edit", "编辑资料", .Edit, dark)
+        if !item.archived { vault_page(mut v, "bind", "管理引用", .Bindings, dark) }
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if item.archived { vault_button(mut v, "restore", "恢复使用", .Secondary, .Restore, dark) }
+        else if item.bindings.is_empty() { vault_button(mut v, "archive", "归档", .Ghost, .Archive, dark) }
+    })
+    if item.personal { small_label(mut v, "personal", "仅本人可用，MCP 与项目启动均无法取值。", t) }
+    if !item.last.is_empty() { small_label(mut v, "usage", "本机最近操作   ${item.last}", t) }
+    vault_links(mut v, item, t)
+}
+
+priv fn vault_links(mut v: ui.View<Msg>, item: VaultRow, t: ui.Theme) {
+    section_label(mut v, "uses", "项目引用  ·  ${item.bindings.len()}", t)
+    for i in 0u64..item.bindings.len() {
+        let binding = item.bindings[i]
+        let style = v.style(ui.Style { radius: 5.0, hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.10)), pad: ui.Insets.xy(6.0, 5.0) })
+        v.row_ix(i, ui.Box { w: .Fill, align: .Center, style }, { mut v =>
+            v.on_click(.Vault { action: .SelectBinding { index: i } })
+            let text = "${binding.project} / ${binding.environment}     ${binding.variable}    ←    ${binding.field}"
+            draw_text_lines(mut v, "label", text, t.text, 13.0, ui.FACE_REGULAR, 6u64, 48u64)
+            icon(mut v, .ChevronRight, t.muted)
+            v.describe(ui.SELECTABLE, text)
+        })
+    }
+}
+
+
+priv fn vault_form(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) {
+    if a.page == .Detail { vault_detail(mut v, a, dark, t); return }
+    if a.page == .Edit {
+        let item = a.draft
+        vault_field(mut v, "name", "名称", .Title, "例如  模型开发账号", item.name, t)
+        vault_field(mut v, "kind", "类型", .Kind, "API Key、数据库、邮箱…", item.kind, t)
+        vault_field(mut v, "user", "账号", .User, "选填", item.user, t)
+        vault_field(mut v, "purpose", "用途", .Notes, "请勿在这里填写密钥值", item.notes, t)
+        mac_switch(mut v, "private", "仅本人使用", item.personal, .Vault { action: .Personal }, dark)
+        let fresh = item.id.is_empty()
+        if fresh && !a.variable.is_empty() {
+            vault_button(mut v, "save", "导入选定的变量", .Primary, .Import, dark)
+        } else {
+            vault_button(mut v, "save", if fresh { "下一步，输入密钥" } else { "保存更改" }, .Primary, .Save, dark)
+        }
+    } else if a.page == .Agent {
+        section_label(mut v, "title", if a.authorized { "已授权密钥 MCP" } else { "连接本机 Agent" }, t)
+        small_label(mut v, "description", "一次授权即可查询、读取明文、写入和维护引用。仅本人条目除外。", t)
+        small_label(mut v, "scope", "授权仅用于本机当前库。密钥值可能进入客户端记录和模型上下文。", t)
+        small_label(mut v, "how", "Codex 用个人 config.toml，其他客户端用 MCP JSON。请勿粘贴到聊天。", t)
+        if a.authorized {
+            vault_button(mut v, "revoke", "撤销授权", .Danger, .Revoke, dark)
+            small_label(mut v, "reset", "更换客户端时先撤销，再生成新配置。旧客户端将失效。", t)
+        } else {
+            v.row("auth", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                vault_button(mut v, "codex", "授权并复制 Codex 配置", .Primary, .AuthorizeCodex, dark)
+                vault_button(mut v, "grant", "授权并复制 MCP JSON", .Secondary, .Authorize, dark)
+            })
+        }
+        draw_text_lines(mut v, "path", a.path, t.muted, 12.0, ui.FACE_REGULAR, 4u64, 56u64)
+        if a.saved { vault_button(mut v, "forget", "取消本机自动解锁", .Ghost, .Forget, dark) }
+    } else {
+        let binding = a.page == .Bindings
+        section_label(mut v, "title", if binding { fit_line(a.draft.name, 54u64) } else { "关联本机启动目录" }, t)
+        vault_field(mut v, "project", "项目", .Project, "例如  ai-assistant", a.project, t)
+        vault_field(mut v, "environment", "环境", .Environment, "例如  dev", a.environment, t)
+        if binding {
+            vault_field(mut v, "variable", "变量名", .Variable, "例如  DB_PASSWORD", a.variable, t)
+            vault_field(mut v, "field", "字段", .Field, "Password 或 UserName", a.field, t)
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                vault_button(mut v, "bind", "添加引用", .Primary, .Bind, dark)
+                vault_button(mut v, "remove", "解除指定引用", .Ghost, .Unbind, dark)
+                vault_page(mut v, "projects", "项目目录", .Projects, dark)
+            })
+            small_label(mut v, "help", "添加引用后，去「项目目录」关联本机路径。点击已有引用可填入上方。", t)
+            vault_links(mut v, a.draft, t)
+        } else {
+            v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+                vault_button(mut v, "map", "选择并关联目录", .Primary, .Map, dark)
+                vault_button(mut v, "unmap", "解除目录关联", .Ghost, .Unmap, dark)
+                vault_button(mut v, "command", "复制启动命令", .Secondary, .CopyRun, dark)
+            })
+            small_label(mut v, "run", "在项目根目录粘贴启动命令，再接上原命令，例如  npm run dev", t)
+            small_label(mut v, "env", "必须读取文件时，用  cliptools env --output .env.local  生成明文副本", t)
+            small_label(mut v, "trust", "只关联你信任的项目和程序。子进程可以读取注入的密钥。", t)
+            for i in 0u64..a.mappings.len() {
+                draw_text_lines(mut v, "mapping_${i}", a.mappings[i], t.text, 13.0, ui.FACE_REGULAR, 4u64, 52u64)
+            }
+        }
+    }
+}
+priv fn draw_vault(a: VaultState, dark: bool, mut v: ui.View<Msg>) {
+    let t = panel_theme(dark)
+    v.col("vault", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.xy(16.0, 12.0) }, { mut v =>
+        if !a.error.is_empty() {
+            let err = error_style(mut v, dark)
+            v.text("error", a.error, err)
+        } else if !a.message.is_empty() {
+            let ink = text_style(mut v, accent_ink(dark), 12.5, ui.FACE_MEDIUM)
+            v.text("message", a.message, ink)
+        }
+        if !a.open { vault_locked(mut v, a, dark, t); return }
+        let title = match a.page {
+            .List => "密钥库  ·  ${a.total}"
+            .Detail => "密钥详情"
+            .Bindings => "项目引用"
+            .Edit => if a.draft.id.is_empty() { "新增密钥" } else { "编辑资料" }
+            .Agent => "Agent 访问"
+            .Projects => "项目目录"
+            .Import => "选择要导入的变量"
+        }
+        v.row("bar", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
+            let style = text_style(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+            v.text("title", title, style)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            if a.page == .List {
+                vault_page(mut v, "projects", "项目目录", .Projects, dark)
+                vault_button(mut v, "import", "导入", .Ghost, .Preview, dark)
+                vault_page(mut v, "mcp", if a.authorized { "MCP 已授权" } else { "接入 MCP" }, .Agent, dark)
+            } else { vault_page(mut v, "back", "返回列表", .List, dark) }
+            vault_button(mut v, "lock", "锁定", .Ghost, .Lock, dark)
+        })
+        if a.page == .List || a.page == .Import {
+            vault_index(mut v, a, dark, t)
+        } else {
+            let card = panel_style(mut v, t, 16.0)
+            v.scroll("form_${title}", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: card }, { mut v =>
+                vault_form(mut v, a, dark, t)
+            })
+        }
+    })
+}

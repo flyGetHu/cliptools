@@ -2,6 +2,11 @@
 namespace cliptools
 
 pub extern service Platform {
+    fn vault_cli() -> i32 = "ct_vault_cli"
+    fn vault_call(request: [u8], mut out: [u8]) -> u64 = "ct_vault_call"
+    fn vault_close() = "ct_vault_close"
+    fn vault_input(kind: u32, mut out: [u8]) -> u64 = "ct_vault_input"
+    fn vault_credential(mode: u32, account: [u8], value: [u8], mut out: [u8]) -> u64 = "ct_vault_credential"
     fn is_macos() -> u32 = "ct_is_macos"
     fn hotkey_code(name: [u8], fallback: u32) -> u32 = "ct_hotkey_code"
     fn clip_capture_blocked() -> u32 = "ct_clip_capture_blocked"
@@ -51,6 +56,7 @@ pub extern service Platform {
     fn clip_begin_capture() -> u32 = "ct_clip_begin_capture"
     fn clip_end_capture() = "ct_clip_end_capture"
     fn clip_sequence() -> u32 = "ct_clip_sequence"
+    fn clear_vault_copy(expected: u32) = "ct_clear_vault_copy"
     fn clip_read_text(mut out: [u8]) -> u64 = "ct_clip_read_text"
     fn clip_read_format(which: i32, mut out: [u8]) -> u64 = "ct_clip_read_format"
     fn clip_read_files(mut out: [u8]) -> u64 = "ct_clip_read_files"

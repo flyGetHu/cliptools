@@ -9,7 +9,7 @@ Package {
             c_sources: [
                 "platform/mac/mac_system.m", "platform/mac/mac_panel.m", "platform/mac/mac_paste.m",
                 "platform/mac/mac_clipboard.m", "platform/mac/mac_image.m", "platform/mac/mac_editor.m",
-                "platform/mac/mac_workspace.m", "platform/mac/mac_library.m", "platform/mac/mac_transfer.m",
+                "platform/mac/mac_workspace.m", "platform/mac/mac_library.m", "platform/mac/mac_transfer.m", "platform/mac/mac_vault.m",
                 "platform/mac/mac_http.m", "platform/mac/mac_ws.m", "platform/mac/mac_grpc.m"
             ]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
@@ -17,7 +17,7 @@ Package {
             libs: ["curl"]
         }
         windows: Link {
-            c_sources: ["platform/win/win_clipboard.c", "platform/win/win_http.c", "platform/win/win_library.c", "platform/win/win_ws.c", "platform/win/win_grpc.c", "platform/win/win_response.c", "platform/win/win_upload.c", "platform/win/win_editor.c", "platform/win/win_diagnostics.c", "platform/win/win_fonts.c", "platform/win/win_panel.c", "platform/win/win_workspace.c"]
+            c_sources: ["platform/win/win_clipboard.c", "platform/win/win_http.c", "platform/win/win_library.c", "platform/win/win_ws.c", "platform/win/win_grpc.c", "platform/win/win_vault.c", "platform/win/win_response.c", "platform/win/win_upload.c", "platform/win/win_editor.c", "platform/win/win_diagnostics.c", "platform/win/win_fonts.c", "platform/win/win_panel.c", "platform/win/win_workspace.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-Wall", "-Wextra"]
             libs: ["user32", "gdi32", "kernel32", "shell32", "ole32", "oleaut32", "uuid", "windowscodecs", "winhttp", "advapi32", "crypt32", "comdlg32", "uxtheme"]
         }

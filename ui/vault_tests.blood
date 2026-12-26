@@ -1,0 +1,61 @@
+namespace cliptools.ui
+
+test "vault keyboard switch, narrow panel actions and tray quit are independent" {
+    assert tray_feature(TRAY_QUIT) is .None
+    assert tray_feature(TRAY_VAULT) == .Some(FEATURE_VAULT)
+    assert tray_feature(TRAY_HTTP) == .Some(FEATURE_HTTP)
+    for macos in [true, false] {
+        for width in [560.0f32, 840.0f32] {
+            let s = State { macos, had_foreground: true, vault: VaultState { open: true } }
+            let scene = ui.Scene.new<Msg>(width, 480.0)
+            let shell = ui.FakeShell {}
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            scene.input_with(mut s, .Key { key: .Char { ch: 52u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+            assert s.feature == FEATURE_VAULT && s.vault.pending == .Some(.Refresh)
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            let root = ui.key("root").child("vault")
+            let add = scene.rect_of(root.child("filter").child("new")) ?? ui.Rect.zero()
+            let lock = scene.rect_of(root.child("bar").child("lock")) ?? ui.Rect.zero()
+            assert lock.w > 0.0 && lock.x + lock.w <= width
+            assert add.w > 0.0 && add.x + add.w <= width
+            click_test_button(mut scene, mut s, add)
+            assert s.vault.page == .Edit
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+            assert s.vault.page == .List && s.vault.pending == .Some(.List)
+        }
+    }
+}
+
+test "vault selection uses structured bindings and hides a revealed field on navigation" {
+    let item = VaultRow { name: "测试", bindings: [
+        VaultBinding { project: "my team", environment: "dev", variable: "DB_USER", field: "UserName" }
+    ] }
+    let a = VaultState { open: true, rows: [move item] }
+    vault_update(mut a, .Pick { index: 0u64 })
+    assert a.page == .Detail && a.field == "Password"
+    a.shown = "visible"
+    vault_update(mut a, .Back)
+    assert a.page == .Detail && a.shown.is_empty()
+    vault_update(mut a, .SelectBinding { index: 0u64 })
+    assert a.page == .Bindings && a.variable == "DB_USER"
+    assert a.project == "my team" && a.field == "UserName"
+    vault_update(mut a, .New)
+    assert a.variable.is_empty() && a.field == "Password"
+    assert a.draft.name.is_empty() && a.draft.bindings.is_empty()
+    let s = State { feature: FEATURE_VAULT, vault: move a }
+    s.vault.shown = "visible"
+    show_feature(mut s, FEATURE_JSON)
+    assert s.vault.shown.is_empty()
+}
+
+test "project launch command quotes the executable and has no authorization material" {
+    assert project_prefix(true, "/Apps/My Tool", "") == "'/Apps/My Tool' run -- "
+    assert project_prefix(false, "C:\\My Tool.exe", "") == "& 'C:\\My Tool.exe' run -- "
+    let prefix = project_prefix(true, "/apps/o'neil", "/sample data")
+    assert prefix.starts_with("CLIPTOOLS_DATA_DIR='/sample data' ")
+    assert !prefix.contains("VAULT_TOKEN") && prefix.ends_with(" run -- ")
+    let toml = vault_mcp_config(.AuthorizeCodex, "C:\\Tools\\app.exe", "", "")
+    assert toml.contains("[mcp_servers.cliptools-vault.env]") && toml.contains("--vault-mcp")
+    assert !toml.contains("CLIPTOOLS_DATA_DIR")
+}

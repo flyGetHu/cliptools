@@ -1,0 +1,4 @@
+interface:
+  display_name: "cliptools 接口用例"
+  short_description: "根据接口代码整理 HTTP 请求与断言，保存到本机项目库供手动测试"
+  default_prompt: "用 $cliptools-http 根据当前接口代码在 cliptools 中准备测试用例，只保存不发送。"

@@ -2,6 +2,7 @@
 // line and disk. The executable in the PE resource is the only trusted input.
 #include "win_grpc.h"
 #include <objbase.h>
+#include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,7 +45,7 @@ static HANDLE extract_client(const uint8_t *image, DWORD size, wchar_t *filename
 }
 
 static BOOL launch_client(const wchar_t *filename, const wchar_t *dir, HANDLE job,
-                          HANDLE input, HANDLE output, PROCESS_INFORMATION *child) {
+                          HANDLE input, HANDLE output, PROCESS_INFORMATION *child, wchar_t *args) {
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     HANDLE sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE | FILE_SHARE_READ, &sa, OPEN_EXISTING, 0, NULL);
     if (sink == INVALID_HANDLE_VALUE) return FALSE;
@@ -64,7 +65,7 @@ static BOOL launch_client(const wchar_t *filename, const wchar_t *dir, HANDLE jo
                                       allowed, sizeof(allowed), NULL, NULL) &&
             UpdateProcThreadAttribute(info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                                       &job, sizeof(job), NULL, NULL)) {
-            started = CreateProcessW(filename, NULL, NULL, NULL, TRUE,
+            started = CreateProcessW(filename, args, NULL, NULL, TRUE,
                                      CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                                      NULL, dir, &info.StartupInfo, child);
         }
@@ -147,7 +148,7 @@ const char *ct_grpc_run(const HttpJob *request, volatile LONG *cancelled, uint8_
         !CreatePipe(&child_in, &input, &sa, 0) || !CreatePipe(&output_pipe, &child_out, &sa, 0) ||
         !SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0) ||
         !SetHandleInformation(output_pipe, HANDLE_FLAG_INHERIT, 0) ||
-        !launch_client(filename, dir, job, child_in, child_out, &child)) goto done;
+        !launch_client(filename, dir, job, child_in, child_out, &child, NULL)) goto done;
     release(&child_in);
     release(&child_out);
     watch.process = child.hProcess;
@@ -189,4 +190,113 @@ done:
         *length = 0;
     }
     return error;
+}
+
+typedef struct {
+    wchar_t dir[MAX_PATH], filename[MAX_PATH];
+    HANDLE image, job, input, output;
+    PROCESS_INFORMATION process;
+} VaultProcess;
+static VaultProcess vault;
+
+void ct_vault_close(void) {
+    release(&vault.input);
+    release(&vault.output);
+    if (vault.process.hProcess) WaitForSingleObject(vault.process.hProcess, 1200);
+    release(&vault.job);
+    if (vault.process.hProcess) WaitForSingleObject(vault.process.hProcess, 1200);
+    release(&vault.process.hProcess);
+    release(&vault.process.hThread);
+    if (vault.image) {
+        release(&vault.image);
+        DeleteFileW(vault.filename);
+    }
+    if (vault.dir[0]) RemoveDirectoryW(vault.dir);
+    vault = (VaultProcess){0};
+}
+
+static BOOL vault_image(void) {
+    HRSRC info = FindResourceW(NULL, MAKEINTRESOURCEW(GRPC_RESOURCE_ID), RT_RCDATA);
+    HGLOBAL resource = info ? LoadResource(NULL, info) : NULL;
+    const uint8_t *image = resource ? LockResource(resource) : NULL;
+    DWORD size = info ? SizeofResource(NULL, info) : 0;
+    GUID guid;
+    wchar_t tmp[MAX_PATH], name[40], dir[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!image || !size || !n || n >= MAX_PATH || FAILED(CoCreateGuid(&guid)) ||
+        !StringFromGUID2(&guid, name, 40) || swprintf_s(dir, MAX_PATH, L"%lscliptools-%ls", tmp, name) < 0 ||
+        swprintf_s(vault.filename, MAX_PATH, L"%ls\\helper.exe", dir) < 0 || !CreateDirectoryW(dir, NULL)) return FALSE;
+    wcscpy_s(vault.dir, MAX_PATH, dir);
+    vault.image = extract_client(image, size, vault.filename);
+    if (!vault.image) DeleteFileW(vault.filename);
+    return vault.image != NULL;
+}
+
+int32_t ct_vault_cli(void) {
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    BOOL supported = argv && argc >= 2 && (!wcscmp(argv[1], L"--vault-mcp") ||
+                     !wcscmp(argv[1], L"run") || !wcscmp(argv[1], L"env"));
+    LocalFree(argv);
+    if (!supported) return -1;
+    DWORD status = 1;
+    if (vault_image()) {
+        // Keep original quoting, cwd and the CLI's standard streams.
+        STARTUPINFOW startup = {0};
+        startup.cb = sizeof(startup);
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        wchar_t *args = _wcsdup(GetCommandLineW());
+        if (args && CreateProcessW(vault.filename, args, NULL, NULL, TRUE, 0,
+                                   NULL, NULL, &startup, &vault.process)) {
+            WaitForSingleObject(vault.process.hProcess, INFINITE);
+            GetExitCodeProcess(vault.process.hProcess, &status);
+        }
+        free(args);
+    }
+    ct_vault_close();
+    return (int32_t)(status & 255u);
+}
+
+static BOOL vault_open(void) {
+    HANDLE input = NULL, output = NULL;
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    wchar_t args[] = L"cliptools --vault-host";
+    vault.job = CreateJobObjectW(NULL, NULL);
+    BOOL ok = vault.job && vault_image() &&
+        SetInformationJobObject(vault.job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
+        CreatePipe(&input, &vault.input, &sa, 0) && CreatePipe(&vault.output, &output, &sa, 0) &&
+        SetHandleInformation(vault.input, HANDLE_FLAG_INHERIT, 0) &&
+        SetHandleInformation(vault.output, HANDLE_FLAG_INHERIT, 0) &&
+        launch_client(vault.filename, vault.dir, vault.job, input, output, &vault.process, args);
+    release(&input);
+    release(&output);
+    return ok;
+}
+
+static BOOL vault_read(void *bytes, DWORD size) {
+    ULONGLONG start = GetTickCount64();
+    while (size) {
+        DWORD n = 0, got;
+        if (GetTickCount64() - start > 12000 || !PeekNamedPipe(vault.output, NULL, 0, NULL, &n, NULL)) return FALSE;
+        if (!n) { Sleep(2); continue; }
+        if (!ReadFile(vault.output, bytes, n < size ? n : size, &got, NULL) || !got) return FALSE;
+        bytes = (uint8_t *)bytes + got;
+        size -= got;
+    }
+    return TRUE;
+}
+
+uint64_t ct_vault_call(const uint8_t *request, uint64_t length, uint8_t *out, uint64_t capacity) {
+    if (!request || !length || length >= 2 * 1024 * 1024 || memchr(request, '\n', length) || !out) return 0;
+    DWORD n;
+    if ((vault.process.hProcess || vault_open()) && send_all(vault.input, request, (DWORD)length) &&
+        send_all(vault.input, "\n", 1) && vault_read(&n, sizeof(n)) && n && n <= capacity && vault_read(out, n)) return n;
+    ct_vault_close();
+    return 0;
 }

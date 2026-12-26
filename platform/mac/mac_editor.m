@@ -402,7 +402,7 @@ static BOOL editorCommand(NSEvent *event) {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     if (mods & NSEventModifierFlagShift) return key.length == 1 && [@"chmefd" containsString:key];
     return event.keyCode == kVK_Return || event.keyCode == kVK_ANSI_KeypadEnter ||
-           (key.length == 1 && [@"123,nwpfs" containsString:key]);
+           (key.length == 1 && [@"1234,nwpfs" containsString:key]);
 }
 
 // Forwarding Cmd+W temporarily moves focus to the canvas. Remember the

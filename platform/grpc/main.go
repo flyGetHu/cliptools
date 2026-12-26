@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cliptools/grpc/vault"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -102,6 +103,9 @@ func (r response) encode(url string, elapsed time.Duration, err error) []byte {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(vault.Main(os.Args[1:]))
+	}
 	req, err := readRequest(os.Stdin)
 	if err != nil {
 		os.Exit(1)

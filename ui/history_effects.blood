@@ -158,7 +158,7 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platf
         s.capture_blocked = blocked
         changed = true
     }
-    if blocked || s.settings.settings.paused {
+    if blocked || s.settings.settings.paused || (s.visible && s.feature == FEATURE_VAULT) {
         s.clipboard_seq = cliptools.clip_sequence()
     } else if cliptools.poll_clipboard(mut s.clipboard_seq) is .Some(entry) {
         let follow_newest = s.clip_query.len == 0u64
