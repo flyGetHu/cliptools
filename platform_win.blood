@@ -8,17 +8,21 @@ pub extern service Win {
     fn fonts_prepare(dir: [u8]) -> u32 = "ct_fonts_prepare"
     fn panel_size_init(dir: [u8]) = "ct_panel_size_init"
     fn panel_size() -> u64 = "ct_panel_size"
+    fn panel_scale() -> f32 = "ct_panel_scale"
     fn panel_reset_size() = "ct_panel_reset_size"
     fn panel_take_resized() -> u32 = "ct_panel_take_resized"
     fn panel_attach() = "ct_panel_attach"
     fn quick_slot() -> u32 = "ct_quick_slot"
     fn panel_wheel(x: f32, y: f32, w: f32, h: f32) -> i32 = "ct_panel_wheel"
     fn record_key(enabled: u32, mut out: [u8]) -> u64 = "ct_record_key"
+    fn editor_reading(enabled: u32) = "ct_editor_reading"
     fn editor_hide(index: u32) = "ct_editor_hide"
     fn editor_show(index: u32, x: f32, y: f32, w: f32, h: f32, focus: u32) -> u32 = "ct_editor_show"
     fn editor_dirty(index: u32) -> u32 = "ct_editor_dirty"
     fn editor_read(index: u32, mut out: [u8]) -> u64 = "ct_editor_read"
     fn editor_set(index: u32, reset: u32, data: [u8]) = "ct_editor_set"
+    fn editor_diff_marks(lines: [u8]) = "ct_editor_diff_marks"
+    fn editor_reveal(index: u32, prefix: [u8]) = "ct_editor_reveal"
     fn editor_error(index: u32, data: [u8]) = "ct_editor_error"
     fn editor_find(index: u32, data: [u8]) -> u32 = "ct_editor_find"
     fn editor_theme(dark: u32) = "ct_editor_theme"
@@ -33,7 +37,6 @@ pub extern service Win {
     fn decode_image_rgba(data: [u8], tw: u32, th: u32, mut out: [u8]) -> u64 = "ct_decode_image_rgba"
     fn image_dimensions(data: [u8]) -> u64 = "ct_image_dimensions"
     fn clip_is_concealed() -> u32 = "ct_clip_is_concealed"
-    fn shift_down() -> u32 = "ct_shift_down"
     fn clip_source(mut out: [u8]) -> u64 = "ct_clip_source"
     fn clip_write_text(data: [u8]) -> u32 = "ct_clip_write_text"
     fn clip_write_rich(text: [u8], html: [u8], rtf: [u8]) -> u32 = "ct_clip_write_rich"
@@ -373,6 +376,7 @@ pub const SOURCE_EDITOR: u32 = 0u32
 pub const PREVIEW_EDITOR: u32 = 1u32
 pub const SECRET_EDITOR: u32 = 2u32
 pub const BODY_EDITOR: u32 = 3u32
+pub const DIFF_EDITOR: u32 = 4u32
 
 pub fn editor_input(index: u32) -> Option<str> needs { Win } {
     if Win.editor_dirty(index) == 0u32 { return .None }

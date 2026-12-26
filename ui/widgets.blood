@@ -7,23 +7,23 @@ pub const COMPACT_WIDTH: f32 = 680.0
 pub fn panel_theme(dark: bool) -> ui.Theme {
     if dark {
         let t = ui.Theme.dark()
-        t.bg = ui.Color.from_rgb(0x1C1C1Eu32, 1.0)
-        t.surface = ui.Color.from_rgb(0x2C2C2Eu32, 1.0)
-        t.border = ui.Color.from_rgb(0x3A3A3Cu32, 1.0)
-        t.text = ui.Color.from_rgb(0xF5F5F7u32, 1.0)
-        t.muted = ui.Color.from_rgb(0xA1A1A6u32, 1.0)
-        t.subtle = ui.Color.from_rgb(0x6E6E73u32, 1.0)
-        t.accent = ui.Color.from_rgb(0x0A84FFu32, 1.0)
+        t.bg = ui.Color.from_rgb(0x151820u32, 1.0)
+        t.surface = ui.Color.from_rgb(0x1D2029u32, 1.0)
+        t.border = ui.Color.from_rgb(0x363C4Bu32, 1.0)
+        t.text = ui.Color.from_rgb(0xF2F5FAu32, 1.0)
+        t.muted = ui.Color.from_rgb(0xACB6C8u32, 1.0)
+        t.subtle = ui.Color.from_rgb(0x96A3BAu32, 1.0)
+        t.accent = ui.Color.from_rgb(0x549DFFu32, 1.0)
         t
     } else {
         let t = ui.Theme.light()
-        t.bg = ui.Color.from_rgb(0xF5F5F7u32, 1.0)
+        t.bg = ui.Color.from_rgb(0xF2F5FAu32, 1.0)
         t.surface = ui.Color.from_rgb(0xFFFFFFu32, 1.0)
-        t.border = ui.Color.from_rgb(0xD8D8DEu32, 1.0)
-        t.text = ui.Color.from_rgb(0x1D1D1Fu32, 1.0)
-        t.muted = ui.Color.from_rgb(0x6E6E73u32, 1.0)
-        t.subtle = ui.Color.from_rgb(0x6E6E73u32, 1.0)
-        t.accent = ui.Color.from_rgb(0x007AFFu32, 1.0)
+        t.border = ui.Color.from_rgb(0xD9DFE9u32, 1.0)
+        t.text = ui.Color.from_rgb(0x192334u32, 1.0)
+        t.muted = ui.Color.from_rgb(0x596579u32, 1.0)
+        t.subtle = ui.Color.from_rgb(0x596579u32, 1.0)
+        t.accent = ui.Color.from_rgb(0x1968D7u32, 1.0)
         t
     }
 }
@@ -34,11 +34,11 @@ pub fn kit_theme(dark: bool) -> ui.tokens.Theme {
 
 /// WCAG AA-safe blue for text on tinted surfaces; t.accent stays for focus rings/carets.
 pub fn accent_ink(dark: bool) -> ui.Color {
-    ui.Color.from_rgb(if dark { 0x6BB6FFu32 } else { 0x0062CCu32 }, 1.0)
+    ui.Color.from_rgb(if dark { 0x8CC2FFu32 } else { 0x0D55B5u32 }, 1.0)
 }
 
 pub fn primary_fill(dark: bool) -> ui.Color {
-    ui.Color.from_rgb(if dark { 0x0066CCu32 } else { 0x0062CCu32 }, 1.0)
+    ui.Color.from_rgb(if dark { 0x1B64C8u32 } else { 0x0D55B5u32 }, 1.0)
 }
 
 /// macOS-style segmented control with a sunken track and a raised selected pill.
@@ -46,13 +46,13 @@ pub fn mac_segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u
     let t = panel_theme(dark)
     if labels.len() == 0u64 || width <= 4.0 { return }
     let track_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if dark { 0x242426u32 } else { 0xE8E8EDu32 }, 1.0))
+        bg: .Some(ui.Color.from_rgb(if dark { 0x20242Fu32 } else { 0xE5EAF2u32 }, 1.0))
         radius: 9.0
         squircle: true
         pad: ui.Insets.xy(2.0, 2.0)
     })
     let selected_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if dark { 0x48484Au32 } else { 0xFFFFFFu32 }, 1.0))
+        bg: .Some(ui.Color.from_rgb(if dark { 0x38445Bu32 } else { 0xFFFFFFu32 }, 1.0))
         radius: 7.0
         squircle: true
         shadow_blur: if dark { 0.0 } else { 2.0 }
@@ -77,7 +77,7 @@ pub fn mac_segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u
                     bg: .Some(ui.Color.clear())
                     hover_bg: .Some(ui.Color.clear())
                     pressed_bg: .Some(ui.Color.clear())
-                    color: .Some(if i == choice { t.text } else { t.muted })
+                    color: .Some(if i == choice { accent_ink(dark) } else { t.muted })
                     radius: 7.0
                     squircle: true
                 })
@@ -110,19 +110,7 @@ pub fn empty_note(mut v: ui.View<Msg>, title: str, hint: str, t: ui.Theme) {
 
 pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, disabled: bool, msg: Msg, dark: bool) {
     let kt = kit_theme(dark)
-    if disabled {
-        let t = panel_theme(dark)
-        let st = v.style(ui.Style {
-            bg: .Some(ui.Color.clear())
-            color: .Some(t.muted)
-            radius: 7.0
-            pad: ui.Insets.xy(10.0, 5.0)
-            font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Center)
-            focus_for: v.scope_id().child(key)
-        })
-        v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
-        v.describe(ui.SELECTABLE, label.clone())
-    } else if kind is .Primary {
+    if kind is .Primary && !disabled {
         let st = v.style(ui.Style {
             bg: .Some(primary_fill(dark))
             hover_bg: .Some(if dark { ui.Color.from_rgb(0x1A75D8u32, 1.0) } else { ui.Color.from_rgb(0x0055B3u32, 1.0) })
@@ -138,15 +126,15 @@ pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.But
         v.describe(ui.SELECTABLE, label.clone())
     } else {
         ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, kt, msg.clone())
-        v.describe(ui.SELECTABLE, label.clone())
+        v.describe(if disabled { ui.DISABLED } else { ui.SELECTABLE }, label.clone())
     }
 }
 
-/// macOS-style toggle with system green track and a capsule thumb.
+/// Native-style toggle with a colored track and a capsule thumb.
 pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg: Msg, dark: bool) {
     let t = panel_theme(dark)
-    let on = if dark { 0x30D158u32 } else { 0x34C759u32 }
-    let off = if dark { 0x3A3A3Cu32 } else { 0xE5E5EAu32 }
+    let on = if dark { 0x398BEBu32 } else { 0x1769D7u32 }
+    let off = if dark { 0x526078u32 } else { 0x98A5B9u32 }
     let thumb_st = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xFFFFFFu32, 1.0))
         corners: .Capsule
@@ -163,7 +151,7 @@ pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg:
         })
         v.button_box("action", label, ui.Sizing.Fill, ui.Sizing.Fill, action_st, msg.clone())
         v.describe(if checked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if checked { "已开启" } else { "已关闭" })
-        v.row("overlay", ui.Box { h: .Fill, align: .Center }, { mut v =>
+        v.row("overlay", ui.Box { h: .Fill, gap: 9.0, align: .Center }, { mut v =>
             v.decorative()
             v.spacer("lead", .Fill, .Fill)
             let state_st = text_style(mut v, t.muted, 11.5, ui.FACE_MEDIUM)
@@ -248,45 +236,31 @@ pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color
     // boundary; the native text engine otherwise wraps mid-word at field width.
     let chunk_chars: u64 = if max_chars < 24u64 { 24u64 } else { max_chars }
     let rendered: Vec<str> = []
-    let overflow = false
     for raw_line in text.lines() {
-        if rendered.len() > max_lines {
-            overflow = true
-            break
-        }
+        if rendered.len() > max_lines { break }
         if raw_line.len == 0u64 {
             rendered.push(" ")
-            if rendered.len() > max_lines { overflow = true; break }
             continue
         }
         let chunk = ""
         let count = 0u64
-        let stopped = false
         for c in std.text.chars(raw_line) {
             if count >= chunk_chars {
-                let (head, tail) = split_wrapped(chunk.clone())
+                let (head, tail) = split_wrapped(chunk)
                 rendered.push(head)
+                if rendered.len() > max_lines { break }
                 chunk = tail
-                count = 0u64
-                if rendered.len() > max_lines {
-                    overflow = true
-                    stopped = true
-                    break
-                }
+                count = std.text.char_count(chunk)
             }
             chunk.push_scalar(c)
             count += 1u64
         }
-        if stopped { break }
-        if chunk.len > 0u64 {
-            rendered.push(chunk)
-            if rendered.len() > max_lines { overflow = true }
-        }
+        if rendered.len() <= max_lines && chunk.len > 0u64 { rendered.push(chunk) }
     }
     if rendered.len() == 0u64 {
         rendered.push(" ")
     }
-    let count = if rendered.len() > max_lines { max_lines } else { rendered.len() }
+    let count = std.num.min(rendered.len(), max_lines)
     v.col(key, ui.Box { gap: 2.0, w: .Fill }, { mut v =>
         for i in 0..count {
             let line = rendered[i].clone()
@@ -294,7 +268,7 @@ pub fn draw_text_lines(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color
                 v.text("line", line, st)
             })
         }
-        if overflow || rendered.len() > max_lines {
+        if rendered.len() > max_lines {
             v.text("more", "…（内容较长，仅显示前 ${max_lines} 行）", st)
         }
     })

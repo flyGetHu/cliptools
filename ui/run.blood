@@ -1,6 +1,8 @@
 /// Application entry loop: owns services, side effects, timers, and the Runner.
 namespace cliptools.ui
 
+priv const POLL_MS: u64 = 180u64
+
 priv fn panel_size() -> ui.app.Size needs { cliptools.Win } {
     let packed = cliptools.Win.panel_size()
     let w = (packed >> 32u64).to_u32()
@@ -8,11 +10,12 @@ priv fn panel_size() -> ui.app.Size needs { cliptools.Win } {
     ui.app.Size { w: w.to_f32(), h: h.to_f32() }
 }
 
-pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) needs { cliptools.Win } {
-    let size = panel_size()
+pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    // After creation Win32 owns the frame. Reapplying its outer size here as
+    // client dimensions would grow the window by another border on each drag.
     let spec = ui.app.WindowSpec {
         kind: ui.app.WindowKind.FloatingPanel {
-            size
+            size: s.initial_size
             min: .Some(ui.app.Size { w: 560.0, h: 480.0 })
             focus: ui.PanelFocus.Activating
             // The first reveal waits for native placement on the cursor monitor.
@@ -24,7 +27,12 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) needs { cliptools
     sh.window_with(ui.app.MAIN, "cliptools", spec)
     // Window-manager close (Alt+F4, installer/upgrade, taskbar close) exits the tray app cleanly.
     sh.on_close(.QuitApp)
-    sh.every("tick", std.time.millis(180i64), .Tick)
+    // Only retry focus while the receiving field is being mounted. Normal polling
+    // must not send a UI message that invalidates the whole panel on every timeout.
+    if s.visible && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS &&
+        (s.feature != FEATURE_JSON || (s.finding && !s.json_diff_open)) {
+        sh.every("focus", std.time.millis(16i64), .Noop)
+    }
 }
 
 priv fn data_directory() -> str needs { std.sys.Env } {
@@ -41,25 +49,19 @@ priv fn data_directory() -> str needs { std.sys.Env } {
 
 pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win } {
     let data_dir = data_directory()
-    if !cliptools.single_instance(data_dir.clone()) {
+    if !cliptools.single_instance(data_dir) {
         return 0u8
     }
     cliptools.Win.log_start(std.bytes.of_str(data_dir))
     defer cliptools.Win.log_stop()
-    cliptools.Win.panel_size_init(std.bytes.of_str(data_dir.clone()))
-    let _ = cliptools.Win.fonts_prepare(std.bytes.of_str(data_dir.clone()))
-    let settings = cliptools.SettingsStore.open(data_dir.clone())
+    cliptools.Win.panel_size_init(std.bytes.of_str(data_dir))
+    let _ = cliptools.Win.fonts_prepare(std.bytes.of_str(data_dir))
+    let settings = cliptools.SettingsStore.open(data_dir)
     let state = new_state(cliptools.Store {}, move settings)
     state.data_dir = data_dir.clone()
+    state.initial_size = panel_size()
     open_history(mut state)
-    let opened_http = try { Option.Some(cliptools.http.HttpStore.open(data_dir.clone())?) } catch { cliptools.http.HttpStoreError { .. } => .None }
-    state.http_store = match opened_http {
-        .Some(found) => found
-        .None => cliptools.http.HttpStore {
-            data_dir: data_dir.clone()
-            path: std.path.join(data_dir.clone(), "http_history.json")
-        }
-    }
+    open_http_history(mut state)
     load_drafts(mut state)
     refresh_http_list(mut state)
     state.clipboard_seq = cliptools.clip_sequence()
@@ -84,8 +86,11 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     let last_feature: Option<u64> = .None
     let was_visible = false
     while !state.quit {
+        runner.set_idle_wait_ms(if state.http_sending { 16u64 } else { POLL_MS })
         let previous_viewer = state.image_view.clone()
         let keep = runner.next(mut state, shell, draw, update)
+        let prior_tick = state.tick_count
+        state.tick_count = runner.now_ns() / (POLL_MS * 1000000u64)
         let edited = panes.read_input(mut state)
         if !keep {
             log_event(.RunnerStop)
@@ -97,10 +102,30 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
             if handle == 0u64 {
                 cliptools.Win.panel_attach()
                 cliptools.set_window_icon(h)
+                // Mount the initial field focus before Win32 can deliver the
+                // first keystroke. A timer can lose input on the reveal frame.
+                if state.visible {
+                    let _ = runner.send(mut state, ui.app.MAIN, .FocusPrimary, update)
+                }
             }
             handle = h
         }
+        let prior_time = state.clock_ms
         let changed = side_effects(mut state, handle)
+        if state.visible {
+            if !was_visible || prior_tick / 6u64 != state.tick_count / 6u64 {
+                let dark = cliptools.system_dark()
+                if dark != state.dark_mode {
+                    state.dark_mode = dark
+                    cliptools.editor_theme(dark)
+                    changed = true
+                }
+            }
+            if (state.feature == FEATURE_CLIPBOARD && prior_time / 60000i64 != state.clock_ms / 60000i64) ||
+                (state.http_sending && state.feature == FEATURE_HTTP && prior_time / 1000i64 != state.clock_ms / 1000i64) {
+                changed = true
+            }
+        }
         if state.visible && (!was_visible || last_feature != .Some(state.feature)) {
             log_feature(state.feature)
             last_feature = .Some(state.feature)
@@ -115,10 +140,6 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         let fonts_ready = sync_mono_font(mut runner, mut state, handle)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
         let resized = cliptools.Win.panel_take_resized() != 0u32
-        if resized {
-            runner.invalidate(ui.app.MAIN)
-            runner.wake_now()
-        }
         if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready || fonts_ready || resized {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
@@ -168,24 +189,19 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         changed = true
     }
 
-    if s.tick_count % 6u64 == 0u64 {
-        let dark = cliptools.system_dark()
-        if dark != s.dark_mode {
-            s.dark_mode = dark
-            cliptools.editor_theme(dark)
-            changed = true
-        }
-    }
-
     // Pending clipboard text write (JSON/HTTP copy).
     if s.pending_copy_text is .Some(text) {
         let error = "复制失败，请稍后重试"
         if cliptools.write_clipboard_text(text) {
             s.clipboard_seq = cliptools.clip_sequence()
+            if s.feature == FEATURE_CLIPBOARD { s.clip_error = "" }
             if s.feature == FEATURE_JSON && s.json_error == error { s.json_error = "" }
             if s.feature == FEATURE_HTTP && s.http_error == error { s.http_error = "" }
         } else {
-            if s.feature == FEATURE_JSON {
+            if s.feature == FEATURE_CLIPBOARD {
+                s.clip_status = ""
+                s.clip_error = error
+            } else if s.feature == FEATURE_JSON {
                 s.json_message = ""
                 s.json_error = error
             } else {
@@ -286,11 +302,9 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     if s.json_diff_clipboard && s.json_diff_open {
         s.json_diff_clipboard = false
         let text = cliptools.clipboard_text()
-        if text.len > 0u64 {
-            s.json_diff_right = text
-            refresh_json_diff(mut s)
-            changed = true
-        }
+        if text.len > 0u64 { s.json_diff_right = text }
+        refresh_json_diff(mut s)
+        changed = true
     }
 
     // HTTP history / favorites intents.
@@ -312,6 +326,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.http_pending_favorite = 0i64
         let result = try { Option.Some(s.http_store.toggle_favorite(id)?) } catch { cliptools.http.HttpStoreError { .. } => .None }
         if result is .Some(inner) {
+            s.persist_error = ""
             if inner is .Some(entry) {
                 s.http_message = if entry.favorite { "已收藏请求" } else { "已取消收藏" }
             } else {
@@ -328,6 +343,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.http_pending_delete = 0i64
         let removed = try { Option.Some(s.http_store.delete(id)?) } catch { cliptools.http.HttpStoreError { .. } => .None }
         if removed is .Some(done) {
+            s.persist_error = ""
             s.http_message = if done { "已删除历史请求" } else { "历史请求不存在" }
         } else {
             s.persist_error = "HTTP 历史保存失败"
@@ -339,6 +355,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.http_pending_clear = false
         let cleared = try { Option.Some(s.http_store.clear_unfavorited()?) } catch { cliptools.http.HttpStoreError { .. } => .None }
         if cleared is .Some(_) {
+            s.persist_error = ""
             s.http_message = "已清空未收藏的请求"
         } else {
             s.persist_error = "HTTP 历史保存失败"
@@ -352,7 +369,6 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.http_pending_send = false
         if !s.http_sending {
             let request = http_request_from_state(s)
-            let request_for_history = request.clone()
             let built = try { Option.Some(cliptools.http.build_request(request)?) } catch { cliptools.http.HttpError { message } => failed_http_start(mut s, message) }
             if built is .Some(req) {
                 if cliptools.http.start_request(req) {
@@ -363,11 +379,13 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
                     s.http_send_start_ms = s.clock_ms
                     let now = cliptools.epoch_ms()
                     let saved_at = cliptools.format_local_time(now)
-                    let recorded = try { Option.Some(s.http_store.record(request_for_history, now.to_i64(), saved_at)?) } catch { cliptools.http.HttpStoreError { .. } => .None }
-                    if recorded is .Some(_) {
+                    if s.http_store.path.is_empty() { open_http_history(mut s) }
+                    if !s.http_store.path.is_empty() {
+                        s.persist_error = try {
+                            let _ = s.http_store.record(request, now.to_i64(), saved_at)?
+                            ""
+                        } catch { cliptools.http.HttpStoreError { message } => message }
                         refresh_http_list(mut s)
-                    } else {
-                        s.persist_error = "HTTP 历史保存失败"
                     }
                 } else {
                     s.http_error = "已有请求正在发送，请先取消"

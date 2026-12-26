@@ -1,15 +1,54 @@
 /// State helpers for the JSON diff view.
 namespace cliptools.ui
 
-pub fn refresh_json_diff(mut s: State) {
+pub fn close_json_diff(mut s: State) {
+    s.json_diff_open = false
+    s.json_diff_left = ""
+    s.json_diff_removed = []
+    s.json_diff_error = ""
+    s.json_diff_report = .None
+    s.json_diff_clipboard = false
+    s.json_diff_reveal = false
+}
+
+pub fn open_json_diff(mut s: State) {
     let source = s.json_original ?? s.json_text.clone()
-    let outcome = try { Option.Some(cliptools.json.diff(source, s.json_diff_right)?) } catch { cliptools.json.Error { message } => {
+    s.json_diff_left = try { cliptools.json.format(source, false)? } catch {
+        cliptools.json.Error { .. } => source.clone()
+    }
+    s.json_diff_open = true
+    s.json_diff_mode = DIFF_TABLE
+    s.json_diff_selected = 0u64
+    s.json_diff_window_start = 0u64
+    s.json_diff_clipboard = true
+}
+
+pub fn refresh_json_diff(mut s: State) {
+    s.json_diff_removed = []
+    if s.json_diff_right.trim().len == 0u64 {
+        s.json_diff_report = .None
+        s.json_diff_error = ""
+        s.json_diff_selected = 0u64
+        s.json_diff_window_start = 0u64
+        return
+    }
+    let outcome = try { Option.Some(cliptools.json.diff(s.json_diff_left, s.json_diff_right)?) } catch { cliptools.json.Error { message } => {
         s.json_diff_error = message.clone()
         .None
     }}
     match outcome {
         .Some(report) => {
             let count = report.items.len()
+            if report.removed > 0u64 {
+                let last = 0u64
+                for item in report.items {
+                    if item.kind is .Removed { last = std.num.max(last, item.line) }
+                }
+                s.json_diff_removed = std.bytes.Bytes.zeroed(last).into_vec()
+                for item in report.items {
+                    if item.kind is .Removed { s.json_diff_removed[item.line - 1u64] = 1u8 }
+                }
+            }
             s.json_diff_report = .Some(report)
             s.json_diff_error = ""
             if s.json_diff_selected >= count {
@@ -27,22 +66,18 @@ pub fn refresh_json_diff(mut s: State) {
 
 pub fn ensure_diff_visible(mut s: State) {
     let n = if s.json_diff_report is .Some(report) { report.items.len() } else { 0u64 }
-    if n == 0u64 { s.json_diff_window_start = 0u64; return }
-    if s.json_diff_selected < s.json_diff_window_start {
-        s.json_diff_window_start = s.json_diff_selected
-    } else if s.json_diff_selected >= s.json_diff_window_start + JSON_DIFF_WINDOW {
-        s.json_diff_window_start = s.json_diff_selected - JSON_DIFF_WINDOW + 1u64
-    }
-    let max_start = if n > JSON_DIFF_WINDOW { n - JSON_DIFF_WINDOW } else { 0u64 }
-    if s.json_diff_window_start > max_start { s.json_diff_window_start = max_start }
+    let last = n - std.num.min(n, s.json_diff_rows)
+    s.json_diff_window_start = std.num.min(last, window_start(s.json_diff_window_start, s.json_diff_selected, s.json_diff_rows))
 }
 
 pub fn diff_move(mut s: State, delta: i64) {
     let n = if s.json_diff_report is .Some(report) { report.items.len() } else { 0u64 }
     if n == 0u64 { return }
-    let next = s.json_diff_selected.to_i64() + delta
-    s.json_diff_selected = if next < 0i64 { 0u64 }
-        else if next >= n.to_i64() { n - 1u64 }
-        else { next.to_u64() }
+    let rows = s.json_diff_rows.to_i64()
+    if delta == rows || delta == -rows {
+        let first = s.json_diff_window_start.to_i64() + delta
+        s.json_diff_window_start = std.num.max(0i64, first).to_u64()
+    }
+    s.json_diff_selected = std.num.clamp(s.json_diff_selected.to_i64() + delta, 0i64, n.to_i64() - 1i64).to_u64()
     ensure_diff_visible(mut s)
 }

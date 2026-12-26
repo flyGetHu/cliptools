@@ -75,6 +75,7 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
             }
         }
     })
+    v.decorative()
 }
 
 pub fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Icon, title: str, color: ui.Color, msg: Msg, dark: bool) {

@@ -19,72 +19,68 @@ pub struct Store {
     pub next_id: i64 = 1i64
 }
 
-pub fn char_count(text: str) -> u64 {
-    let n = 0u64
-    for c in std.text.chars(text) {
-        let _ = c
-        n += 1u64
+/// Search in the original UTF-8 and return a byte boundary. With simple Unicode
+/// lowercase only İ and K can add an ASCII match. Other scripts use the full
+/// mapping, which can change byte widths but preserves scalar counts.
+pub fn match_position(text: str, lower_query: str) -> Option<u64> {
+    if lower_query.len == 0u64 { return .Some(0u64) }
+    if !std.text.is_ascii(text) && needs_unicode_case(text, lower_query) {
+        let lower = std.text.lower(text)
+        let pos = lower.find(lower_query) ?? return .None
+        let at = 0u64
+        for _ in 0u64..std.text.char_count(lower[0u64..pos]) {
+            at += std.text.decode_char(text, at).len
+        }
+        return .Some(at)
     }
-    n
+    .Some(std.text.find_fold_from(text, lower_query, 0u64) ?? return .None)
 }
 
-priv fn slice_chars(text: str, start: u64, max: u64) -> (str, bool) {
-    let out = ""
-    let idx = 0u64
-    let taken = 0u64
-    let more = false
-    for c in std.text.chars(text) {
-        if idx >= start {
-            if taken < max {
-                out.push_scalar(c)
-                taken += 1u64
-            } else {
-                more = true
-                break
-            }
-        }
-        idx += 1u64
+priv fn needs_unicode_case(text: str, query: str) -> bool {
+    if query.contains("i") && text.contains("İ") { return true }
+    if query.contains("k") && text.contains("K") { return true }
+    for ch in std.text.chars(query) {
+        // Basic Han characters have no case.
+        if ch > 127u32 && (ch < 0x4E00u32 || ch > 0x9FFFu32) { return true }
     }
-    (out, more)
+    false
 }
 
-/// Builds the list preview: up to 500 characters, centered near the first match.
-pub fn search_preview(text: str, query: str) -> str {
-    let match_char = 0u64
-    if query.len > 0u64 {
-        let lower_text = std.text.lower(text)
-        let lower_query = std.text.lower(query)
-        let pos = lower_text.find(lower_query) ?? lower_text.len
-        if pos < lower_text.len {
-            let before = lower_text[0u64..pos].clone()
-            match_char = char_count(before)
-        }
+/// Copy just the visible context without walking the whole prefix again.
+pub fn excerpt(text: str, at: u64, before: u64, limit: u64) -> str {
+    if text.len <= limit { return text.clone() }
+    let lo = text.floor_char_boundary(at)
+    for _ in 0u64..before {
+        if lo == 0u64 { break }
+        lo = text.floor_char_boundary(lo - 1u64)
     }
-    let start = if match_char > 60u64 { match_char - 60u64 } else { 0u64 }
-    let pair = slice_chars(text, start, PREVIEW_CHARS)
-    let snippet = pair.0
-    let longer = pair.1
-    let body = if longer { "${snippet}…" } else { snippet }
-    if start > 0u64 { "…${body}" } else { body }
-}
-
-priv fn preview_entry(entry: ClipboardEntry, query: str) -> ClipboardEntry {
-    let result = entry.clone()
-    let full_text = entry.text
-    if full_text is .Some(text) {
-        let preview = search_preview(text, query)
-        result.text = .Some(preview)
-        if text.len > 0u64 {
-            result.text_length = char_count(text)
-        } else {
-            result.text_length = 0u64
-        }
+    let hi = lo
+    if std.text.is_ascii(text) {
+        hi += std.num.min(limit, text.len - lo)
     } else {
-        result.text = .None
-        result.text_length = 0u64
+        for _ in 0u64..limit {
+            if hi == text.len { break }
+            hi += std.text.decode_char(text, hi).len
+        }
     }
-    result.html = .None
-    result.rtf = .None
+    let out = if lo > 0u64 { "…" } else { "" }
+    out.push(text[lo..hi])
+    if hi < text.len { out.push("…") }
+    out
+}
+
+priv fn preview_entry(entry: ClipboardEntry, at: u64) -> ClipboardEntry {
+    // Never copy HTML, RTF or an entire long document just to render a list row.
+    let result = ClipboardEntry {
+        id: entry.id, kind: entry.kind, text_length: entry.text_length
+        blob_path: entry.blob_path.clone(), files: entry.files.clone()
+        pinned: entry.pinned, created_at: entry.created_at
+        content_hash: entry.content_hash.clone(), source: entry.source.clone()
+        image_width: entry.image_width, image_height: entry.image_height
+    }
+    if entry.text is .Some(text) {
+        result.text = .Some(excerpt(text, at, 60u64, PREVIEW_CHARS))
+    }
     result
 }
 
@@ -119,129 +115,65 @@ priv fn Store.load(mut store: Store, text: str) fails { StoreError } {
     let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
         fail StoreError { message: message.clone() }
     }
-    let rows = field_of(value, "entries") ?? fail StoreError { message: "缺少 entries" }
-    match rows {
-        .Array { items } => {
-            for item in items {
-                let entry = parse_entry(item) ?? fail StoreError { message: "历史条目无效" }
-                if entry.id <= 0i64 || entry.content_hash.len == 0u64 {
-                    fail StoreError { message: "历史条目缺少标识" }
+    if value is .Object { fields } {
+        for field in fields {
+            if field.key != "entries" { continue }
+            if field.value is .Array { items } {
+                for item in items {
+                    let entry = parse_entry(item) ?? fail StoreError { message: "历史条目无效" }
+                    if entry.id <= 0i64 || entry.content_hash.len == 0u64 {
+                        fail StoreError { message: "历史条目缺少标识" }
+                    }
+                    store.entries.push(entry)
                 }
-                store.entries.push(entry)
+                sort_entries(mut store.entries)
+                return
             }
+            fail StoreError { message: "entries 必须是数组" }
         }
-        _ => fail StoreError { message: "entries 必须是数组" }
     }
-    sort_entries(mut store.entries)
+    fail StoreError { message: "缺少 entries" }
 }
 
-priv fn field_of(value: cliptools.json.Value, key: str) -> Option<cliptools.json.Value> {
-    match value {
-        .Object { fields } => {
-            for field in fields {
-                if field.key == key { return .Some(field.value.clone()) }
-            }
-            .None
-        }
-        _ => .None
-    }
-}
-
-priv fn json_str(value: cliptools.json.Value) -> Option<str> {
-    match value {
-        .Str { value: s } => .Some(s.clone())
-        .Null => .None
-        .Bool { .. } => .None
-        .Number { .. } => .None
-        .Array { .. } => .None
-        .Object { .. } => .None
-    }
-}
-
-
-
+// Read each field once. In particular, do not clone the entire entries array
+// and its HTML/RTF payloads while decoding the history file.
 priv fn parse_entry(value: cliptools.json.Value) -> Option<ClipboardEntry> {
-    match value {
-        .Object { .. } => {
-            let entry = ClipboardEntry {}
-            if field_of(value, "id") is .Some(v) {
-                match v {
-                    .Number { value: raw } => entry.id = std.text.parse_i64(raw) ?? 0i64
+    let entry = ClipboardEntry {}
+    if value is .Object { fields } {
+        for field in fields {
+            match field.value {
+                .Number { value: raw } => match field.key {
+                    "id" => entry.id = std.text.parse_i64(raw) ?? 0i64
+                    "kind" => entry.kind = EntryKind.from_code(std.text.parse_i64(raw) ?? 0i64) ?? .Text
+                    "created_at" => entry.created_at = std.text.parse_i64(raw) ?? 0i64
+                    "width" => entry.image_width = (std.text.parse_u64(raw) ?? 0u64).to_u32()
+                    "height" => entry.image_height = (std.text.parse_u64(raw) ?? 0u64).to_u32()
                     _ => ()
                 }
-            }
-            if field_of(value, "kind") is .Some(v) {
-                match v {
-                    .Number { value: raw } => {
-                        let code = std.text.parse_i64(raw) ?? 0i64
-                        entry.kind = EntryKind.from_code(code) ?? .Text
+                .Str { value: text } => match field.key {
+                    "text" => {
+                        entry.text = .Some(text.clone())
+                        entry.text_length = std.text.char_count(text)
                     }
+                    "html" => entry.html = .Some(text.clone())
+                    "rtf" => entry.rtf = .Some(text.clone())
+                    "blob_path" => entry.blob_path = .Some(text.clone())
+                    "content_hash" => entry.content_hash = text.clone()
+                    "source" => entry.source = text.clone()
                     _ => ()
                 }
-            }
-            if field_of(value, "text") is .Some(v) {
-                let maybe = json_str(v)
-                if maybe is .Some(s) { entry.text = .Some(s) }
-            }
-            if field_of(value, "html") is .Some(v) {
-                let maybe = json_str(v)
-                if maybe is .Some(s) { entry.html = .Some(s) }
-            }
-            if field_of(value, "rtf") is .Some(v) {
-                let maybe = json_str(v)
-                if maybe is .Some(s) { entry.rtf = .Some(s) }
-            }
-            if field_of(value, "blob_path") is .Some(v) {
-                let maybe = json_str(v)
-                if maybe is .Some(s) { entry.blob_path = .Some(s) }
-            }
-            if field_of(value, "content_hash") is .Some(v) {
-                let maybe = json_str(v)
-                if maybe is .Some(s) { entry.content_hash = s }
-            }
-            if field_of(value, "source") is .Some(v) {
-                let maybe = json_str(v)
-                if maybe is .Some(s) { entry.source = s }
-            }
-            if field_of(value, "pinned") is .Some(v) {
-                match v {
-                    .Bool { value: b } => entry.pinned = b
-                    _ => ()
-                }
-            }
-            if field_of(value, "created_at") is .Some(v) {
-                match v {
-                    .Number { value: raw } => entry.created_at = std.text.parse_i64(raw) ?? 0i64
-                    _ => ()
-                }
-            }
-            if field_of(value, "files") is .Some(v) {
-                match v {
-                    .Array { items } => {
-                        for item in items {
-                            if json_str(item) is .Some(s) { entry.files.push(s) }
-                        }
+                .Bool { value: b } => if field.key == "pinned" { entry.pinned = b }
+                .Array { items } => if field.key == "files" {
+                    for item in items {
+                        if item is .Str { value: path } { entry.files.push(path.clone()) }
                     }
-                    _ => ()
                 }
+                _ => ()
             }
-            if field_of(value, "width") is .Some(v) {
-                match v {
-                    .Number { value: raw } => entry.image_width = (std.text.parse_u64(raw) ?? 0u64).to_u32()
-                    _ => ()
-                }
-            }
-            if field_of(value, "height") is .Some(v) {
-                match v {
-                    .Number { value: raw } => entry.image_height = (std.text.parse_u64(raw) ?? 0u64).to_u32()
-                    _ => ()
-                }
-            }
-            entry.text_length = if entry.text is .Some(t) { char_count(t) } else { 0u64 }
-            .Some(entry)
         }
-        _ => .None
+        return .Some(entry)
     }
+    .None
 }
 
 priv fn is_newer(a: ClipboardEntry, b: ClipboardEntry) -> bool {
@@ -282,52 +214,53 @@ pub fn Store.close(store: Store) {
     let _ = store
 }
 
-priv fn entry_json(entry: ClipboardEntry) -> str {
-    let out = "{\"id\":"
-    std.text.push_i64(mut out, entry.id)
-    out.push(",\"kind\":")
-    std.text.push_i64(mut out, entry.kind.to_code())
-    out.push(",\"text\":")
-    if entry.text is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
-    out.push(",\"html\":")
-    if entry.html is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
-    out.push(",\"rtf\":")
-    if entry.rtf is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
-    out.push(",\"blob_path\":")
-    if entry.blob_path is .Some(t) { out.push(cliptools.json_quote(t)) } else { out.push("null") }
-    out.push(",\"files\":[")
+priv fn write_entry(mut out: std.bytes.Bytes, entry: ClipboardEntry) {
+    let options = std.json.PutStrOptions {}
+    out.push_str("{\"id\":")
+    out.push_i64(entry.id)
+    out.push_str(",\"kind\":")
+    out.push_i64(entry.kind.to_code())
+    out.push_str(",\"text\":")
+    if entry.text is .Some(t) { std.json.push_str_with(mut out, t, options) } else { out.push_str("null") }
+    out.push_str(",\"html\":")
+    if entry.html is .Some(t) { std.json.push_str_with(mut out, t, options) } else { out.push_str("null") }
+    out.push_str(",\"rtf\":")
+    if entry.rtf is .Some(t) { std.json.push_str_with(mut out, t, options) } else { out.push_str("null") }
+    out.push_str(",\"blob_path\":")
+    if entry.blob_path is .Some(t) { std.json.push_str_with(mut out, t, options) } else { out.push_str("null") }
+    out.push_str(",\"files\":[")
     let fi = 0u64
     for file in entry.files {
-        if fi > 0u64 { out.push(",") }
-        out.push(cliptools.json_quote(file))
+        if fi > 0u64 { out.push_str(",") }
+        std.json.push_str_with(mut out, file, options)
         fi += 1u64
     }
-    out.push("],\"pinned\":")
-    out.push(if entry.pinned { "true" } else { "false" })
-    out.push(",\"created_at\":")
-    std.text.push_i64(mut out, entry.created_at)
-    out.push(",\"content_hash\":")
-    out.push(cliptools.json_quote(entry.content_hash))
-    out.push(",\"source\":")
-    out.push(cliptools.json_quote(entry.source))
-    out.push(",\"width\":")
-    std.text.push_u64(mut out, entry.image_width.to_u64())
-    out.push(",\"height\":")
-    std.text.push_u64(mut out, entry.image_height.to_u64())
-    out.push("}")
-    out
+    out.push_str("],\"pinned\":")
+    out.push_str(if entry.pinned { "true" } else { "false" })
+    out.push_str(",\"created_at\":")
+    out.push_i64(entry.created_at)
+    out.push_str(",\"content_hash\":")
+    std.json.push_str_with(mut out, entry.content_hash, options)
+    out.push_str(",\"source\":")
+    std.json.push_str_with(mut out, entry.source, options)
+    out.push_str(",\"width\":")
+    out.push_u64(entry.image_width.to_u64())
+    out.push_str(",\"height\":")
+    out.push_u64(entry.image_height.to_u64())
+    out.push_str("}")
 }
 
 priv fn persist(store: Store) needs { std.sys.Fs } fails { StoreError } {
-    let out = "{\"version\":1,\"entries\":["
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"version\":1,\"entries\":[")
     let i = 0u64
     while i < store.entries.len() {
-        if i > 0u64 { out.push(",") }
-        out.push(entry_json(store.entries[i].clone()))
+        if i > 0u64 { out.push_str(",") }
+        write_entry(mut out, store.entries[i])
         i += 1u64
     }
-    out.push("]}\n")
-    try { std.sys.Fs.write_atomic(store.path, std.bytes.of_str(out))? } catch { std.sys.IoError { .. } =>
+    out.push_str("]}\n")
+    try { std.sys.Fs.write_atomic(store.path, out.into_vec())? } catch { std.sys.IoError { .. } =>
         fail StoreError { message: "写入历史文件失败" }
     }
 }
@@ -372,8 +305,7 @@ pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, cat
     let safe_limit = if limit < 1i64 { 1i64 } else if limit > MAX_LIST_LIMIT { MAX_LIST_LIMIT } else { limit }
     let safe_offset = if offset < 0i64 { 0i64 } else { offset }
     for entry in store.entries {
-        let matches_query = q.len == 0u64 || entry_matches_query(entry, lower_q)
-        if !matches_query { continue }
+        let at = entry_match(entry, lower_q) ?? continue
         if entry.pinned { favorite_count += 1i64 }
         if !entry_matches_category(entry, category) { continue }
         total += 1i64
@@ -382,22 +314,22 @@ pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, cat
             continue
         }
         if taken < safe_limit {
-            entries.push(preview_entry(entry.clone(), q))
+            entries.push(preview_entry(entry, at))
             taken += 1i64
         }
     }
     HistoryPage { entries, total, favorite_count }
 }
 
-priv fn entry_matches_query(entry: ClipboardEntry, lower_q: str) -> bool {
-    if lower_q.len == 0u64 { return true }
+priv fn entry_match(entry: ClipboardEntry, lower_q: str) -> Option<u64> {
+    if lower_q.len == 0u64 { return .Some(0u64) }
     if entry.text is .Some(text) {
-        if std.text.lower(text).contains(lower_q) { return true }
+        if match_position(text, lower_q) is .Some(at) { return .Some(at) }
     }
     for file in entry.files {
-        if std.text.lower(file).contains(lower_q) { return true }
+        if match_position(file, lower_q) is .Some(_) { return .Some(0u64) }
     }
-    false
+    .None
 }
 
 priv fn entry_matches_category(entry: ClipboardEntry, category: HistoryCategory) -> bool {

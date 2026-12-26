@@ -23,7 +23,7 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
             fail StoreError { message: "无法检查图片文件" }
         }
         created_blob = !exists
-        try { std.sys.Fs.write_atomic(blob_path.clone(), png.clone())? } catch { std.sys.IoError { .. } =>
+        try { std.sys.Fs.write_atomic(blob_path, png.clone())? } catch { std.sys.IoError { .. } =>
             fail StoreError { message: "写入图片文件失败" }
         }
         new_blob_path = .Some(blob_path)
@@ -38,11 +38,10 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
         i += 1u64
     }
     if existing is .Some(idx) {
-        let previous = store.entries[idx].clone()
+        let previous = store.entries.remove(idx) ?? fail StoreError { message: "未找到要更新的记录" }
         let updated = previous.clone()
         updated.created_at = now_ms
         if next.source.len > 0u64 { updated.source = next.source.clone() }
-        let _ = store.entries.remove(idx) ?? previous.clone()
         insert_sorted(mut store.entries, updated)
         try { persist(store)? } catch { StoreError { message } => {
             remove_record(mut store, updated.id)
@@ -67,8 +66,8 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
         image_height: next.image_height
         source: next.source
     }
-    inserted.text_length = if inserted.text is .Some(t) { char_count(t) } else { 0u64 }
-    insert_sorted(mut store.entries, inserted.clone())
+    inserted.text_length = if inserted.text is .Some(t) { std.text.char_count(t) } else { 0u64 }
+    insert_sorted(mut store.entries, inserted)
     try { store.enforce_limit(HISTORY_LIMIT)? } catch { StoreError { message } => {
         remove_record(mut store, inserted.id)
         if created_blob { store.discard_removed(inserted) }
@@ -80,27 +79,23 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
 
 /// Mark an existing entry as recently used without re-reading or duplicating the clipboard.
 pub fn Store.touch(mut store: Store, id: i64, now_ms: i64) -> bool needs { std.sys.Fs } fails { StoreError } {
-    let i = 0u64
-    while i < store.entries.len() {
-        if store.entries[i].id == id {
-            let previous = store.entries[i].clone()
-            let updated = previous.clone()
-            let stamp = if store.entries.len() > 0u64 && store.entries[0u64].created_at >= now_ms {
-                store.entries[0u64].created_at + 1i64
-            } else {
-                now_ms
-            }
-            updated.created_at = stamp
-            let _ = store.entries.remove(i) ?? previous.clone()
-            insert_sorted(mut store.entries, updated.clone())
-            try { persist(store)? } catch { StoreError { message } => {
-                remove_record(mut store, updated.id)
-                insert_sorted(mut store.entries, previous)
-                fail StoreError { message }
-            } }
-            return true
+    for i in 0u64..store.entries.len() {
+        if store.entries[i].id != id { continue }
+        let old_stamp = store.entries[i].created_at
+        let latest = store.entries[0].created_at
+        store.entries[i].created_at = if latest >= now_ms { latest + 1i64 } else { now_ms }
+        // Move the entry, including large HTML/RTF payloads, without copying it.
+        let j = i
+        while j > 0u64 {
+            store.entries.swap(j, j - 1u64)
+            j -= 1u64
         }
-        i += 1u64
+        try { persist(store)? } catch { StoreError { message } => {
+            for k in 0u64..i { store.entries.swap(k, k + 1u64) }
+            store.entries[i].created_at = old_stamp
+            fail StoreError { message }
+        } }
+        return true
     }
     false
 }

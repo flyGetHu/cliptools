@@ -43,11 +43,18 @@ static void style_document(Pane *p,const WCHAR *s,LONG from,LONG to) {
         p->fold_end=to;
     } else {
         format_range(p,0,-1,EDITOR_FG,FALSE);
-        // RichEdit relays out the paragraph on each format change. Bound work
-        // for large payloads so paste, caret movement and undo remain interactive.
+        // One live TOM range can color tokens without moving the selection
+        // or scrolling the entire paragraph for each token in compact JSON.
+        ITextRange *range=NULL;
+        ITextFont *font=NULL;
+        if (!p->reading && wcslen(s)<=16384 && SUCCEEDED(ITextDocument_Range(doc,0,0,&range)) && range)
+            ITextRange_GetFont(range,&font);
+        // TOM treats font changes as edits. The preview stays read-only outside
+        // this synchronous, redraw-suspended pass on the window thread.
+        BOOL preview=font && p==&panes[PREVIEW];
+        if (preview) SendMessageW(h,EM_SETREADONLY,FALSE,0);
         int tokens=0;
-        int limit=wcslen(s)<=16384 ? 512:0;
-        for (LONG i=0; s[i] && tokens<limit;) {
+        for (LONG i=0; font && s[i] && tokens<512;) {
             LONG start=i;
             COLORREF color;
             if (s[i]=='"') {
@@ -67,9 +74,12 @@ static void style_document(Pane *p,const WCHAR *s,LONG from,LONG to) {
                 while (iswalpha(s[i])) ++i;
                 color=editor_word_ink;
             } else { ++i; continue; }
-            format_range(p,start,i,color,FALSE);
+            if (FAILED(ITextRange_SetRange(range,start,i)) || FAILED(ITextFont_SetForeColor(font,color))) break;
             ++tokens;
         }
+        if (preview) SendMessageW(h,EM_SETREADONLY,TRUE,0);
+        if (font) ITextFont_Release(font);
+        if (range) ITextRange_Release(range);
     }
     SendMessageW(h,EM_EXSETSEL,0,(LPARAM)&saved);
     // Clear the insertion format when there is no text.
@@ -151,12 +161,12 @@ static LRESULT CALLBACK gutter_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             WCHAR label[32];
             swprintf(label,32,L"%ld",line+1);
             RECT box={0,pt.y,r.right-step,pt.y+step};
-            int is_err=(int)(line+1)==p->err_row && p->err_row>0;
+            BOOL removed = p == &panes[PREVIEW] && (uint64_t)line < removed_count && removed_lines[line];
+            BOOL is_err = removed || ((int)(line+1)==p->err_row && p->err_row>0);
             if (is_err) {
-                HBRUSH red=CreateSolidBrush(RGB(255,105,106));
+                SetDCBrushColor(dc,RGB(255,105,106));
                 RECT bar={0,pt.y,3,pt.y+step};
-                FillRect(dc,&bar,red);
-                DeleteObject(red);
+                FillRect(dc,&bar,GetStockObject(DC_BRUSH));
             }
             SetTextColor(dc,is_err ? RGB(255,105,106) : editor_gutter_ink);
             DrawTextW(dc,label,-1,&box,DT_RIGHT|DT_SINGLELINE);

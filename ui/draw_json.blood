@@ -10,20 +10,20 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
     let filtering = json_filter_active(s)
     let types = s.json_types is .Some(_)
     let failed = filtering && s.json_original is .None
-    let source = s.json_original ?? s.json_text.clone()
-    let empty = source.len == 0u64
+    let length = if s.json_original is .Some(source) { source.len } else { s.json_text.len }
+    let empty = length == 0u64
     let compact = v.width() < COMPACT_WIDTH
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
-    v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: root_st }, { mut v =>
+    v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, pad: ui.Insets.xy(14.0, 10.0) }, { mut v =>
         if s.json_visit is .Some(_) { draw_visit(mut v, s, t) }
         v.row("actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            action_button(mut v, "json_fmt", if compact { "格式化" } else { "格式化  Ctrl+Enter" }, .Primary, empty, .JsonFormat { compact: false }, s.dark_mode)
+            action_button(mut v, "json_fmt", "格式化", .Primary, empty, .JsonFormat { compact: false }, s.dark_mode)
             action_button(mut v, "json_min", "压缩", .Secondary, empty, .JsonFormat { compact: true }, s.dark_mode)
             action_button(mut v, "json_escape", "转义", .Ghost, empty, .JsonEscape, s.dark_mode)
             action_button(mut v, "json_unescape", "反转义", .Ghost, empty, .JsonUnescape, s.dark_mode)
-            action_button(mut v, "json_ts", "TypeScript 类型", .Ghost, empty, .JsonTypescript, s.dark_mode)
+            action_button(mut v, "json_ts", if compact { "类型" } else { "TypeScript 类型" }, .Ghost, empty, .JsonTypescript, s.dark_mode)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard, s.dark_mode)
+            action_button(mut v, "compare", "对比", .Secondary, empty, .JsonDiffToggle, s.dark_mode)
+            action_button(mut v, "json_import", if compact { "导入" } else { "从剪贴板导入" }, .Secondary, false, .JsonImportClipboard, s.dark_mode)
         })
         let spec = field_spec(mut v, t, .Fill)
         v.row("json_filter_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
@@ -59,12 +59,12 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             if types || (filtering && !failed) {
                 section_label(mut v, "title", if types { "TypeScript 类型" } else { "过滤结果" }, t)
             } else if empty {
-                small_label(mut v, "hint", "在上方输入或粘贴 JSON，按 Ctrl+Enter 格式化", t)
+                small_label(mut v, "hint", "在上方输入或粘贴 JSON", t)
             } else if s.json_message.len == 0u64 {
-                if source.len > 16384u64 {
-                    small_label(mut v, "hint", "大文本简化高亮   ·   Ctrl+F 查找", t)
+                if length > 16384u64 {
+                    small_label(mut v, "hint", "大文本已简化高亮", t)
                 } else {
-                    small_label(mut v, "hint", "Ctrl+F 查找   ·   点击行号折叠", t)
+                    small_label(mut v, "hint", "点击行号旁的减号折叠内容", t)
                 }
             }
             if s.json_message.len > 0u64 && s.json_error.len == 0u64 {
@@ -89,48 +89,49 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
 priv fn draw_json_diff(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     let compact = v.width() < COMPACT_WIDTH
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
-    v.col("json_diff_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: root_st }, { mut v =>
+    v.col("json_diff_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, pad: ui.Insets.xy(14.0, 10.0) }, { mut v =>
         v.row("diff_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            action_button(mut v, "diff_back", if compact { "返回" } else { "返回  Esc" }, .Secondary, false, .JsonDiffToggle, s.dark_mode)
-            action_button(mut v, "diff_clipboard", if compact { "导入剪贴板" } else { "从剪贴板导入" }, .Ghost, false, .JsonDiffImportClipboard, s.dark_mode)
+            action_button(mut v, "diff_back", "退出对比", .Secondary, false, .JsonDiffToggle, s.dark_mode)
+            mac_segments(mut v, "diff_modes", ["差异表", "并排编辑"], s.json_diff_mode, if compact { 176.0 } else { 216.0 }, s.dark_mode, |i| .JsonDiffMode { mode: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            if s.json_diff_report is .Some(report) {
-                let summary = "+${report.added}  -${report.removed}  ~${report.modified}  ⇄${report.type_changed}"
-                let st = text_style(mut v, t.text, 12.5, ui.FACE_SEMIBOLD)
-                v.text("diff_summary", summary, st)
-            }
-            if !compact {
-                mac_segments(mut v, "diff_modes", ["路径表", "并排编辑"], s.json_diff_mode, 200.0, s.dark_mode, |i| .JsonDiffMode { mode: i })
-            }
+            action_button(mut v, "diff_clipboard", "导入剪贴板", .Ghost, false, .JsonDiffImportClipboard, s.dark_mode)
         })
         if s.json_diff_error.len > 0u64 {
             let err_st = error_style(mut v, s.dark_mode)
             v.text("diff_error", s.json_diff_error, err_st)
         }
-        if s.json_diff_mode == 0u64 {
+        if s.json_diff_mode == DIFF_TABLE {
             draw_diff_table(s, mut v, t, compact)
         } else {
             draw_diff_side(s, mut v, t, compact)
         }
-        v.row("diff_foot", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-            small_label(mut v, "hint", if compact { "↑↓ 差异   Enter 编辑   Esc 返回" } else { "↑↓ 选择差异    Enter 并排编辑    Ctrl+Shift+M 切换对比    Esc 返回" }, t)
-            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            if s.json_diff_mode == 0u64 {
-                action_button(mut v, "edit_new", "编辑新 JSON", .Secondary, false, .JsonDiffMode { mode: 1u64 }, s.dark_mode)
-            } else {
-                action_button(mut v, "show_table", "查看差异表", .Secondary, false, .JsonDiffMode { mode: 0u64 }, s.dark_mode)
-            }
-        })
+        if s.json_diff_report is .Some(report) {
+            v.row("diff_foot", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 8.0, align: .Center }, { mut v =>
+                let summary = "新增 ${report.added}   删除 ${report.removed}   修改 ${report.modified}   类型变化 ${report.type_changed}"
+                small_label(mut v, "summary", summary, t)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                if s.json_diff_mode == DIFF_TABLE && !report.same {
+                    let total = report.items.len()
+                    small_label(mut v, "position", "${s.json_diff_selected + 1u64} / ${total}", t)
+                    if total > s.json_diff_rows {
+                        let rows = s.json_diff_rows.to_i64()
+                        action_button(mut v, "prev", "上页", .Ghost, s.json_diff_window_start == 0u64, .JsonDiffMove { delta: -rows }, s.dark_mode)
+                        action_button(mut v, "next", "下页", .Ghost, s.json_diff_window_start + s.json_diff_rows >= total, .JsonDiffMove { delta: rows }, s.dark_mode)
+                    }
+                }
+            })
+        }
     })
 }
+
+priv const DIFF_ROW_HEIGHT: f32 = 49.0
 
 priv fn diff_ink(kind: cliptools.json.DiffKind, dark: bool) -> ui.Color {
     match kind {
         .Added => ui.Color.from_rgb(if dark { 0x30D158u32 } else { 0x1E7A34u32 }, 1.0)
         .Removed => ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
         .Modified => accent_ink(dark)
-        .TypeChanged => ui.Color.from_rgb(if dark { 0xBF5AF2u32 } else { 0x8944ABu32 }, 1.0)
+        .TypeChanged => ui.Color.from_rgb(if dark { 0xD7A1FFu32 } else { 0x8944ABu32 }, 1.0)
     }
 }
 
@@ -146,117 +147,66 @@ priv fn draw_diff_table(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: boo
                 return
             }
             let total = report.items.len()
-            let start = if s.json_diff_window_start < total { s.json_diff_window_start } else { 0u64 }
-            let left = total - start
-            let count = if left > JSON_DIFF_WINDOW { JSON_DIFF_WINDOW } else { left }
-            v.scroll("diff_rows", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }, { mut v =>
-                let i = 0u64
-                while i < count {
-                    let item = report.items[start + i].clone()
-                    let active = start + i == s.json_diff_selected
-                    let row_st = v.style(ui.Style {
-                        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if s.dark_mode { 0.20 } else { 0.14 }) } else { t.bg })
-                        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
-                        border_w: if active { 1.0 } else { 0.0 }
-                        border: .Some(if active { accent_ink(s.dark_mode) } else { t.border })
-                        radius: 7.0
-                        pad: ui.Insets.xy(8.0, 6.0)
-                    })
-                    v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center, style: row_st }, { mut v =>
-                        v.on_click(.JsonDiffPick { index: start + i })
-                        let badge = cliptools.json.kind_label(item.kind)
-                        let badge_st = text_style(mut v, diff_ink(item.kind, s.dark_mode), 13.0, ui.FACE_SEMIBOLD)
-                        v.col("badge", ui.Box { w: .Fixed { pt: 18.0 } }, { mut v =>
-                            v.text("mark", badge, badge_st)
-                        })
-                        let path_st = text_style(mut v, t.text, 12.5, s.mono_face)
-                        v.col("body", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
-                            v.text("path", one_line(item.path, if compact { 42u64 } else { 88u64 }), path_st)
-                            let change = if item.before.len > 0u64 && item.after.len > 0u64 {
-                                "${one_line(item.before, 28u64)}  →  ${one_line(item.after, 28u64)}"
-                            } else if item.after.len > 0u64 {
-                                one_line(item.after, 60u64)
-                            } else {
-                                one_line(item.before, 60u64)
-                            }
-                            let val_st = text_style(mut v, t.muted, 11.5, ui.FACE_REGULAR)
-                            v.text("values", change, val_st)
-                        })
-                        let ln_st = text_style(mut v, t.muted, 11.0, ui.FACE_REGULAR)
-                        v.text("line", "L${item.line}", ln_st)
-                    })
-                    i += 1u64
+            let start = s.json_diff_window_start
+            let end = std.num.min(total, start + s.json_diff_rows)
+            v.col("diff_rows", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                for i in start..end {
+                    draw_diff_row(mut v, report.items[i], i, i == s.json_diff_selected, s, t, compact)
                 }
             })
-            if total > JSON_DIFF_WINDOW {
-                v.row("diff_pager", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-                    small_label(mut v, "range", "${start + 1u64}-${start + count} / ${total}", t)
-                    v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-                })
-            }
-        } else if s.json_diff_error.len == 0u64 {
-            small_label(mut v, "empty", "在上方导入剪贴板，或进入「并排编辑」粘贴新 JSON", t)
+            v.on_input(|move e| {
+                if e.kind is .Wheel { dy, .. } && dy != 0.0 {
+                    return .Send(.JsonDiffMove { delta: if dy > 0.0 { 1i64 } else { -1i64 } })
+                }
+                .Pass
+            })
+        } else {
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, align: .Center }, { mut v =>
+                small_label(mut v, "hint", "在右侧编辑要对比的 JSON，也可以从剪贴板导入", t)
+                action_button(mut v, "edit_new", "编辑新 JSON", .Primary, false, .JsonDiffMode { mode: DIFF_EDIT }, s.dark_mode)
+            })
         }
+    })
+}
+
+priv fn draw_diff_row(mut v: ui.View<Msg>, item: cliptools.json.DiffItem, index: u64, active: bool, s: State, t: ui.Theme, compact: bool) {
+    let row_st = v.style(ui.Style {
+        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if s.dark_mode { 0.20 } else { 0.12 }) } else { t.surface })
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+        radius: 7.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.row_ix(index, ui.Box { w: .Fill, h: .Fixed { pt: DIFF_ROW_HEIGHT }, gap: 10.0, align: .Center, style: row_st }, { mut v =>
+        v.on_click(.JsonDiffPick { index })
+        let label = match item.kind { .Added => "新增", .Removed => "删除", .Modified => "修改", .TypeChanged => "类型" }
+        let kind_st = text_style(mut v, diff_ink(item.kind, s.dark_mode), 12.5, ui.FACE_SEMIBOLD)
+        v.text("kind", label, kind_st)
+        let path_st = text_style(mut v, t.text, 12.5, s.mono_face)
+        v.col("body", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
+            v.text_box("path", one_line(item.path, if compact { 48u64 } else { 88u64 }), .Fill, .Fixed { pt: 18.0 }, path_st)
+            let limit = if compact { 24u64 } else { 42u64 }
+            let change = if item.before.len > 0u64 && item.after.len > 0u64 {
+                "${one_line(item.before, limit)}  →  ${one_line(item.after, limit)}"
+            } else if item.after.len > 0u64 { one_line(item.after, limit * 2u64) }
+            else { one_line(item.before, limit * 2u64) }
+            let val_st = text_style(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+            v.text_box("values", change, .Fill, .Fixed { pt: 17.0 }, val_st)
+        })
+        small_label(mut v, "line", if item.kind is .Removed { "原文 ${item.line} 行" } else { "新文 ${item.line} 行" }, t)
     })
 }
 
 priv fn draw_diff_side(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: bool) {
     let card_st = panel_style(mut v, t, 10.0)
-    let source = s.json_original ?? s.json_text.clone()
-    let pretty = try { Option.Some(cliptools.json.format(source, false)?) } catch { cliptools.json.Error { .. } => .None }
-    let left_text = pretty ?? source
-    let changed_lines: Vec<u64> = []
-    if s.json_diff_report is .Some(report) {
-        for item in report.items {
-            if item.kind is .Removed {
-                changed_lines.push(item.line)
-            }
-        }
-    }
     let gap = if compact { 6.0 } else { 10.0 }
     v.row("diff_side", ui.Box { w: .Fill, h: .Fill, gap, align: .Start }, { mut v =>
         v.col("diff_left_col", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: card_st }, { mut v =>
             section_label(mut v, "left_label", "基准 JSON", t)
-            v.scroll("diff_left_scroll", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-                draw_diff_lines(mut v, "left_lines", left_text, s, t, changed_lines)
-            })
+            v.spacer("diff_left_editor", .Fill, .Fill)
         })
         v.col("diff_right_col", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: card_st }, { mut v =>
             section_label(mut v, "right_label", "新 JSON（可编辑）", t)
             v.spacer("diff_right_editor", .Fill, .Fill)
         })
     })
-}
-
-priv fn draw_diff_lines(mut v: ui.View<Msg>, key: str, text: str, s: State, t: ui.Theme, changed_lines: Vec<u64>) {
-    let st = text_style(mut v, t.text, 12.5, s.mono_face)
-    let lines = text.lines()
-    let i = 0u64
-    let marked = false
-    while i < lines.len() {
-        let no = i + 1u64
-        let j = 0u64
-        while j < changed_lines.len() {
-            if changed_lines[j] == no { marked = true }
-            j += 1u64
-        }
-        if marked {
-            let warn_bg = v.style(ui.Style {
-                bg: .Some(ui.Color.over_srgb(t.surface, ui.Color.from_rgb(0xFF696Au32, 1.0), 0.14))
-                color: .Some(t.text)
-                font: ui.Font.sized(12.5, s.mono_face)
-                pad: ui.Insets.xy(4.0, 1.0)
-                radius: 4.0
-            })
-            v.col_ix(i, ui.Box { w: .Fill }, { mut v =>
-                v.text("line_mark", "${no}  ${lines[i]}", warn_bg)
-            })
-            marked = false
-        } else {
-            v.col_ix(i, ui.Box { w: .Fill }, { mut v =>
-                v.text("line", "${no}  ${lines[i]}", st)
-            })
-        }
-        i += 1u64
-    }
 }

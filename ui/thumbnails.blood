@@ -23,32 +23,11 @@ pub fn thumb_path_for(entry: cliptools.ClipboardEntry) -> Option<str> {
 }
 
 priv fn next_thumb_request(s: State) -> Option<(str, u32, u32)> {
-    if s.clip_detail is .Some(entry) {
-        let d = entry.clone()
-        if thumb_path_for(d) is .Some(path) {
-            if path.len > 0u64 && thumb_for(s, path) is .None {
-                let ew = if d.kind is .Image { d.image_width } else { 0u32 }
-                let eh = if d.kind is .Image { d.image_height } else { 0u32 }
-                return .Some((path.clone(), ew, eh))
-            }
-        }
-    }
-    let total = s.clip_entries.len()
-    if total > 0u64 {
-        let start = if s.clip_window_start < total { s.clip_window_start } else { 0u64 }
-        let left = total - start
-        let count = if left > CLIP_WINDOW { CLIP_WINDOW } else { left }
-        let i = 0u64
-        while i < count {
-            let entry = s.clip_entries[start + i].clone()
-            if thumb_path_for(entry) is .Some(path) {
-                if path.len > 0u64 && thumb_for(s, path) is .None {
-                    let ew = if entry.kind is .Image { entry.image_width } else { 0u32 }
-                    let eh = if entry.kind is .Image { entry.image_height } else { 0u32 }
-                    return .Some((path.clone(), ew, eh))
-                }
-            }
-            i += 1u64
+    let start = s.clip_window_start
+    let end = std.num.min(start + s.clip_rows, s.clip_entries.len())
+    for i in start..end {
+        if thumb_path_for(s.clip_entries[i]) is .Some(path) && path.len > 0u64 && thumb_for(s, path) is .None {
+            return .Some((path.clone(), s.clip_entries[i].image_width, s.clip_entries[i].image_height))
         }
     }
     .None
@@ -59,7 +38,7 @@ pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: St
     let request = next_thumb_request(s) ?? return false
     let (path, ew, eh) = request
     let bytes_opt = try { Option.Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
-    let uploaded_ok = false
+    let result = ImageThumb { path: path.clone() }
     if bytes_opt is .Some(image_bytes) {
         let w = ew
         let h = eh
@@ -69,7 +48,7 @@ pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: St
             h = dims.1
         }
         if w > 0u32 && h > 0u32 {
-            let box = fit_image_box(w, h, 360u32, 240u32)
+            let box = fit_image_box(w, h, 180u32, 100u32)
             let tw = box.0.to_u32()
             let th = box.1.to_u32()
             if tw < 1u32 { tw = 1u32 }
@@ -80,23 +59,25 @@ pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: St
                     uploaded = win.upload_image(img.rgba, tw.to_u64(), th.to_u64())
                 })
                 if ok && !uploaded.is_none() {
-                    if s.image_thumbs.len() >= 32u64 {
-                        let old = s.image_thumbs.remove(0u64) ?? ImageThumb {}
-                        if old.image is .Some(old_id) {
-                            let _ = runner.with_window(ui.app.MAIN, |mut win| { win.release_image(old_id) })
-                        }
-                    }
-                    s.image_thumbs.push(ImageThumb { path: path.clone(), image: .Some(uploaded), width: w, height: h })
-                    uploaded_ok = true
+                    result.image = .Some(uploaded)
+                    result.width = w
+                    result.height = h
                 }
             }
         }
     }
-    if !uploaded_ok {
-        s.image_thumbs.push(ImageThumb { path: path, image: .None, width: 0u32, height: 0u32 })
+    // Missing files must obey the same cache bound as successful decodes.
+    if s.image_thumbs.len() >= 32u64 {
+        let old = s.image_thumbs.remove(0u64) ?? ImageThumb {}
+        if old.image is .Some(old_id) {
+            let _ = runner.with_window(ui.app.MAIN, |mut win| { win.release_image(old_id) })
+        }
     }
-    uploaded_ok
+    s.image_thumbs.push(result)
+    true
 }
+
+priv const IMAGE_EDGE: u32 = 4096u32
 
 /// Uploads a high-resolution texture for the full-image viewer and releases the old one.
 pub fn sync_image_viewer(
@@ -119,6 +100,12 @@ pub fn sync_image_viewer(
                 }
             }
         }
+        if s.image_view is .Some(view) && view.scale != cliptools.Win.panel_scale() {
+            let current = view.clone()
+            current.scale = cliptools.Win.panel_scale()
+            s.image_view = .Some(current)
+            changed = true
+        }
         let pending: Option<ImageViewer> = match s.image_view {
             .Some(view) => if view.attempted { .None } else { .Some(view.clone()) }
             .None => .None
@@ -131,7 +118,7 @@ pub fn sync_image_viewer(
             if bytes_opt is .Some(bytes) {
                 let dims = cliptools.image_dimensions(bytes)
                 if dims.0 > 0u32 && dims.1 > 0u32 {
-                    let box = fit_image_box(dims.0, dims.1, 4096u32, 4096u32)
+                    let box = fit_image_box(dims.0, dims.1, IMAGE_EDGE, IMAGE_EDGE)
                     let tw = box.0.to_u32()
                     let th = box.1.to_u32()
                     let tw = if tw < 1u32 { 1u32 } else { tw }
@@ -145,8 +132,6 @@ pub fn sync_image_viewer(
                             next.image = .Some(uploaded)
                             next.width = dims.0
                             next.height = dims.1
-                            next.upload_w = tw
-                            next.upload_h = th
                         } else {
                             next.error = "无法显示原图"
                         }

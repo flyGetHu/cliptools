@@ -5,12 +5,19 @@ pub struct Cursor {
     pub text: str = ""
     pub pos: u64 = 0u64
     pub depth: u64 = 0u64
+    pub offset: Option<u64> = .None
 }
 
 pub fn parse(text: str) -> Value fails { Error } {
     let p = Cursor { text: text.clone() }
+    parse_document(mut p, "")?
+}
+
+priv fn parse_document(mut p: Cursor, path: str) -> Value fails { Error } {
     skip_ws(mut p)
-    let value = parse_value(mut p)?
+    let start = p.pos
+    let rest = if path.is_empty() { "" } else { follow_path(mut p, path, "$", start) }
+    let value = parse_value(mut p, rest)?
     skip_ws(mut p)
     if p.pos < p.text.len {
         fail Error { message: error_at(p, "值后面还有多余内容") }
@@ -87,13 +94,13 @@ priv fn with_hint(p: Cursor, fallback: str) -> str {
     if hint.len > 0u64 { "检测到${hint}，请切换输入法为半角" } else { fallback.clone() }
 }
 
-priv fn parse_value(mut p: Cursor) -> Value fails { Error } {
+priv fn parse_value(mut p: Cursor, path: str) -> Value fails { Error } {
     if p.pos >= p.text.len {
         fail Error { message: error_at(p, "值未结束（意外的输入结尾）") }
     }
     let b = p.text.byte(p.pos)
-    if b == 123u8 { return parse_object(mut p)? }
-    if b == 91u8 { return parse_array(mut p)? }
+    if b == 123u8 { return parse_object(mut p, path)? }
+    if b == 91u8 { return parse_array(mut p, path)? }
     if b == 34u8 { return .Str { value: parse_string(mut p)? } }
     if b == 116u8 {
         if match_literal(p, "true") {
@@ -203,13 +210,19 @@ pub fn parse_string(mut p: Cursor) -> str fails { Error } {
     }
     p.pos += 1u64
     let out = std.bytes.Bytes.new()
+    let start = p.pos
     while p.pos < p.text.len {
         let b = p.text.byte(p.pos)
         if b == 34u8 {
+            let end = p.pos
             p.pos += 1u64
+            if out.is_empty() { return p.text[start..end].clone() }
+            out.push_str(p.text[start..end])
             return out.into_str_lossy()
         }
         if b == 92u8 {
+            // Quotes and backslashes are byte boundaries even in multibyte text.
+            out.push_str(p.text[start..p.pos])
             p.pos += 1u64
             if p.pos >= p.text.len { fail Error { message: error_at(p, "字符串未结束") } }
             let esc = p.text.byte(p.pos)
@@ -242,17 +255,17 @@ pub fn parse_string(mut p: Cursor) -> str fails { Error } {
             } else {
                 fail Error { message: error_at(p, "无效的转义序列") }
             }
+            start = p.pos
         } else if b < 32u8 {
             fail Error { message: error_at(p, "字符串中包含未转义的控制字符") }
         } else {
-            out.push_byte(b)
             p.pos += 1u64
         }
     }
     fail Error { message: error_at(p, "字符串未结束") }
 }
 
-priv fn parse_array(mut p: Cursor) -> Value fails { Error } {
+priv fn parse_array(mut p: Cursor, path: str) -> Value fails { Error } {
     p.pos += 1u64
     p.depth += 1u64
     if p.depth > 128u64 { fail Error { message: error_at(p, "嵌套层级过深") } }
@@ -266,7 +279,9 @@ priv fn parse_array(mut p: Cursor) -> Value fails { Error } {
     if p.pos >= p.text.len { fail Error { message: error_at(p, "数组未结束") } }
     loop {
         skip_ws(mut p)
-        let value = parse_value(mut p)?
+        let start = p.pos
+        let child = if path.is_empty() { "" } else { follow_path(mut p, path, "[${items.len()}]", start) }
+        let value = parse_value(mut p, child)?
         items.push(value)
         skip_ws(mut p)
         if p.pos >= p.text.len { fail Error { message: error_at(p, "数组未结束") } }
@@ -288,12 +303,13 @@ priv fn parse_array(mut p: Cursor) -> Value fails { Error } {
     }
 }
 
-priv fn parse_object(mut p: Cursor) -> Value fails { Error } {
+priv fn parse_object(mut p: Cursor, path: str) -> Value fails { Error } {
     p.pos += 1u64
     p.depth += 1u64
     if p.depth > 128u64 { fail Error { message: error_at(p, "嵌套层级过深") } }
     skip_ws(mut p)
     let fields: Vec<Field> = []
+    let positions = Map.new<str, u64>()
     if p.pos < p.text.len && p.text.byte(p.pos) == 125u8 {
         p.pos += 1u64
         p.depth -= 1u64
@@ -306,6 +322,7 @@ priv fn parse_object(mut p: Cursor) -> Value fails { Error } {
         if p.text.byte(p.pos) != 34u8 {
             fail Error { message: error_at(p, with_hint(p, "对象的键必须是字符串")) }
         }
+        let start = p.pos
         let key = parse_string(mut p)?
         skip_ws(mut p)
         if p.pos >= p.text.len { fail Error { message: error_at(p, "对象未结束") } }
@@ -314,19 +331,13 @@ priv fn parse_object(mut p: Cursor) -> Value fails { Error } {
         }
         p.pos += 1u64
         skip_ws(mut p)
-        let value = parse_value(mut p)?
+        let child = if path.is_empty() { "" } else { follow_path(mut p, path, field_path("", key), start) }
+        let value = parse_value(mut p, child)?
         // Duplicate keys replace the earlier value without changing field order.
-        let found = false
-        let fi: u64 = 0u64
-        while fi < fields.len() {
-            if fields[fi].key == key {
-                fields[fi].value = value.clone()
-                found = true
-                break
-            }
-            fi += 1u64
-        }
-        if !found {
+        if positions.lookup(key) is .Some(index) {
+            fields[index].value = value
+        } else {
+            positions.insert(key.clone(), fields.len())
             fields.push(Field { key, value })
         }
         skip_ws(mut p)

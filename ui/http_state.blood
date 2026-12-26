@@ -18,68 +18,53 @@ pub fn response_preview(response: cliptools.http.HttpResponse) -> Option<str> {
 
 pub fn refresh_http_list(mut s: State) {
     let favorites_only = s.http_list_mode == HTTP_LIST_FAVORITES
-    let rows: Vec<cliptools.http.HttpHistoryEntry> = []
-    let total = 0i64
+    let rows: Vec<u64> = []
     let query = std.text.lower(s.http_search.trim())
+    let index = 0u64
     for entry in s.http_store.entries {
-        if query.len > 0u64 && !std.text.lower("${entry.request.method} ${entry.request.url}").contains(query) { continue }
-        if favorites_only && !entry.favorite { continue }
-        rows.push(entry.clone())
-        total += 1i64
+        if (!favorites_only || entry.favorite) && (query.len == 0u64 ||
+            cliptools.match_position("${entry.request.method} ${entry.request.url}", query) is .Some(_)) {
+            rows.push(index)
+        }
+        index += 1u64
     }
-    s.http_list_entries = rows
-    s.http_list_total = total
-    s.http_history_count = s.http_store.entries.len().to_i64()
+    s.http_list_indices = rows
     s.http_favorite_count = s.http_store.favorite_count()
     if http_list_index_of(s, s.http_list_selected) is .None {
-        s.http_list_selected = if s.http_list_entries.len() > 0u64 { s.http_list_entries[0u64].id } else { 0i64 }
+        s.http_list_selected = if s.http_list_indices.is_empty() { 0i64 } else { s.http_store.entries[s.http_list_indices[0]].id }
     }
     ensure_http_list_visible(mut s)
 }
 
 pub fn http_list_index_of(s: State, id: i64) -> Option<u64> {
-    let i = 0u64
-    while i < s.http_list_entries.len() {
-        if s.http_list_entries[i].id == id { return .Some(i) }
-        i += 1u64
+    for i in 0u64..s.http_list_indices.len() {
+        if s.http_store.entries[s.http_list_indices[i]].id == id { return .Some(i) }
     }
     .None
 }
 
 pub fn ensure_http_list_visible(mut s: State) {
-    let n = s.http_list_entries.len()
-    if n == 0u64 {
-        s.http_list_window_start = 0u64
-        return
-    }
-    let max_start = if n > HTTP_HISTORY_WINDOW { n - HTTP_HISTORY_WINDOW } else { 0u64 }
-    if s.http_list_window_start > max_start { s.http_list_window_start = max_start }
-    if http_list_index_of(s, s.http_list_selected) is .Some(idx) {
-        if idx < s.http_list_window_start {
-            s.http_list_window_start = idx
-        } else if idx >= s.http_list_window_start + HTTP_HISTORY_WINDOW {
-            s.http_list_window_start = idx - HTTP_HISTORY_WINDOW + 1u64
-        }
-    }
-    if s.http_list_window_start > max_start { s.http_list_window_start = max_start }
+    let n = s.http_list_indices.len()
+    let last = n - std.num.min(n, s.http_rows)
+    let selected = http_list_index_of(s, s.http_list_selected) ?? 0u64
+    s.http_list_window_start = std.num.min(last, window_start(s.http_list_window_start, selected, s.http_rows))
 }
 
 pub fn move_http_selection(mut s: State, delta: i64) {
-    if s.http_list_entries.len() == 0u64 { return }
-    let cur: u64 = match http_list_index_of(s, s.http_list_selected) {
-        .Some(i) => i
-        .None => 0u64
-    }
-    let next: i64 = cur.to_i64() + delta
-    let max_i = s.http_list_entries.len().to_i64() - 1i64
-    if next < 0i64 { s.http_list_selected = s.http_list_entries[0u64].id }
-    else if next > max_i { s.http_list_selected = s.http_list_entries[s.http_list_entries.len() - 1u64].id }
-    else { s.http_list_selected = s.http_list_entries[next.to_u64()].id }
+    if s.http_list_indices.is_empty() { return }
+    let current = http_list_index_of(s, s.http_list_selected) ?? 0u64
+    let last = s.http_list_indices.len().to_i64() - 1i64
+    let next = std.num.clamp(current.to_i64() + delta, 0i64, last).to_u64()
+    s.http_list_selected = s.http_store.entries[s.http_list_indices[next]].id
     ensure_http_list_visible(mut s)
 }
 
 pub fn http_list_page(mut s: State, delta: i64) {
-    move_http_selection(mut s, delta * HTTP_HISTORY_WINDOW.to_i64())
+    let jump = delta * s.http_rows.to_i64()
+    let first = s.http_list_window_start.to_i64() + jump
+    move_http_selection(mut s, jump)
+    s.http_list_window_start = std.num.max(0i64, first).to_u64()
+    ensure_http_list_visible(mut s)
 }
 
 // ---------- HTTP tool transitions ----------
@@ -172,13 +157,10 @@ pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
 
 /// Byte offset of an embedded `curl ` / `curl.exe ` command, or .None when absent.
 pub fn curl_command_start(text: str) -> Option<u64> {
-    let i = 0u64
-    while i + 5u64 <= text.len() {
-        if text[i..i + 5u64] == "curl " { return .Some(i) }
-        if i + 9u64 <= text.len() && text[i..i + 9u64] == "curl.exe " { return .Some(i) }
-        i += 1u64
-    }
-    .None
+    let simple = std.text.find_fold_from(text, "curl ", 0u64) ?? text.len
+    let exe = std.text.find_fold_from(text, "curl.exe ", 0u64) ?? text.len
+    let first = std.num.min(simple, exe)
+    if first < text.len { .Some(first) } else { .None }
 }
 
 pub fn http_import_curl(mut s: State, source: str) {

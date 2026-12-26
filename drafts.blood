@@ -31,7 +31,7 @@ priv fn json_string(value: cliptools.json.Value) -> Option<str> {
 }
 
 pub fn save_http_draft(data_dir: str, request: cliptools.http.HttpRequest) needs { std.sys.Fs } fails { DraftError } {
-    try { std.sys.Fs.make_dir_all(data_dir.clone())? } catch { std.sys.IoError { .. } =>
+    try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail DraftError { message: "创建数据目录失败" }
     }
     let out = "{\"version\":1,\"request\":"
@@ -53,7 +53,7 @@ pub fn load_http_draft(data_dir: str) -> Option<cliptools.http.HttpRequest> need
 }
 
 pub fn save_json_draft(data_dir: str, text: str, expr: str, original: Option<str>) needs { std.sys.Fs } fails { DraftError } {
-    try { std.sys.Fs.make_dir_all(data_dir.clone())? } catch { std.sys.IoError { .. } =>
+    try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail DraftError { message: "创建数据目录失败" }
     }
     let out = "{\"version\":1,\"text\":"

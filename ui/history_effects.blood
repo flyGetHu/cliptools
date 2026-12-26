@@ -16,6 +16,17 @@ pub fn open_history(mut s: State) needs { std.sys.Fs } {
     }
 }
 
+// An unreadable history must never turn into a writable empty replacement.
+// The next send retries the read without resending any request.
+priv fn open_http_history(mut s: State) needs { std.sys.Fs } {
+    s.http_store = try { cliptools.http.HttpStore.open(s.data_dir)? } catch {
+        cliptools.http.HttpStoreError { .. } => {
+            s.persist_error = "无法读取 HTTP 历史，已保留原文件。下次发送时重试读取。"
+            cliptools.http.HttpStore {}
+        }
+    }
+}
+
 pub fn dismiss_undo(mut s: State) needs { std.sys.Fs } {
     if s.removed is .Some(item) { s.store.discard_removed(item) }
     s.removed = .None
@@ -104,6 +115,7 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win }
         let deleted = try { s.store.detach(id)? } catch { cliptools.StoreError { .. } => .None }
         refresh_clipboard(mut s)
         if deleted is .Some(item) {
+            s.clip_multi = []
             dismiss_undo(mut s)
             s.removed = .Some(item)
             s.undo_until = s.tick_count + 40u64
@@ -129,6 +141,7 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win }
         let cleared = try { Option.Some(s.store.clear_unpinned()?) } catch { cliptools.StoreError { .. } => .None }
         refresh_clipboard(mut s)
         if cleared is .Some(_) {
+            s.clip_multi = []
             dismiss_undo(mut s)
             s.clip_error = ""
             s.clip_status = "已清空未收藏记录"
@@ -148,7 +161,10 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win }
         let now_ms = cliptools.epoch_ms().to_i64()
         let outcome = try { Option.Some(s.store.record(entry, now_ms)?) } catch { cliptools.StoreError { .. } => .None }
         s.clip_error = if outcome is .Some(_) { "" } else { "剪贴板历史保存失败，请检查数据目录是否可写" }
-        refresh_clipboard_after_new(mut s, follow_newest)
+        s.clip_status = ""
+        if follow_newest && s.clip_multi.is_empty() && !s.text_view && s.image_view is .None {
+            refresh_clipboard_select_first(mut s)
+        } else { refresh_clipboard(mut s) }
         changed = true
     }
 
