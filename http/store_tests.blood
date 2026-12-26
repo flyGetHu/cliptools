@@ -78,3 +78,49 @@ test "history dedupes, keeps favorites and enforces the limit" {
         assert reopened.entries.len() == 0u64
     }
 }
+
+test "history compares structured requests even when form fields contain separators" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-http-identity")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let store = cliptools.http.HttpStore.open(std.r#test.TempDir.path(tmp).clone())?
+        let request = sample_request("https://example.org/submit")
+        request.form = [cliptools.http.Pair { name: "one", value: "two\u{2}three", enabled: true }]
+        let first = store.record(request, 1i64, "first")?
+        request.form = [cliptools.http.Pair { name: "one\u{2}two", value: "three", enabled: true }]
+        let second = store.record(request, 2i64, "second")?
+        assert first.id != second.id && store.entries.len() == 2u64
+        let _ = store.toggle_favorite(second.id)?
+        let again = store.record(request, 3i64, "again")?
+        assert again.id == second.id && again.favorite && store.entries.len() == 2u64
+    }
+}
+
+test "failed HTTP history edits cannot leak into the next successful write" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-http-rollback")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.http.HttpStore.open(dir)?
+        let first = store.record(sample_request("https://example.org/a"), 1i64, "a")?
+        let second = store.record(sample_request("https://example.org/b"), 2i64, "b")?
+        let path = store.path.clone()
+        store.path = dir.clone()
+        let deleted = try { store.delete(second.id)? } catch { cliptools.http.HttpStoreError { .. } => false }
+        assert !deleted && store.entries.len() == 2u64 && store.entries[0].id == second.id
+        let pinned = try { store.toggle_favorite(first.id)? } catch { cliptools.http.HttpStoreError { .. } => .None }
+        assert pinned is .None && store.favorite_count() == 0i64
+        let cleared = try { store.clear_unfavorited()?; true } catch { cliptools.http.HttpStoreError { .. } => false }
+        assert !cleared && store.entries.len() == 2u64
+        for url in ["https://example.org/a", "https://example.org/c"] {
+            let recorded = try { let _ = store.record(sample_request(url), 3i64, "c")?; true } catch { cliptools.http.HttpStoreError { .. } => false }
+            assert !recorded && store.next_id == 3i64 && store.entries.len() == 2u64
+            assert store.entries[0].id == second.id && store.entries[1].created_at == 1i64
+        }
+        store.path = path
+        let _ = store.toggle_favorite(second.id)?
+        let reopened = cliptools.http.HttpStore.open(dir)?
+        assert reopened.entries.len() == 2u64 && reopened.entries[0].favorite
+        assert reopened.entries[1].saved_at == "a" && !reopened.entries[1].favorite
+    }
+}

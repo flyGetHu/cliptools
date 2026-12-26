@@ -25,7 +25,7 @@ test "escaping roundtrips unicode and large numbers" {
 }
 
 test "typescript handles empty arrays mixed types and escaped keys" {
-    let output = cliptools.json.transform(r#"{"items":[1,"a",null],"empty":[],"quote\"key":true}"#, "typescript")?
+    let output = cliptools.json.transform(r#"{"items":[1,"a",null,1.5,"b",null],"empty":[],"quote\"key":true}"#, "typescript")?
     assert output.contains("Array<null | number | string>")
     assert output.contains("unknown[]")
     assert output.contains("\"quote\\\"key\": boolean")
@@ -107,4 +107,12 @@ test "parser rejects trailing commas malformed numbers and lone surrogates" {
         if outcome is .None { failed = true }
         assert failed
     }
+}
+
+test "parser retains UTF-8 runs around escapes and replaces duplicate keys after decoding" {
+    let raw = r#"{"\u0061":"旧","内容":["","中\n文\\路径","\ud83d\udcdd","\t"],"a":"新"}"#
+    let parsed = cliptools.json.parse(raw)?
+    assert cliptools.json.format_compact(parsed) == r#"{"a":"新","内容":["","中\n文\\路径","📝","\t"]}"#
+    let bad = try { Option.Some(cliptools.json.parse("\"中文\n文本\"")?) } catch { cliptools.json.Error { .. } => .None }
+    assert bad is .None
 }

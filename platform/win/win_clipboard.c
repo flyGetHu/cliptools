@@ -1198,10 +1198,6 @@ void ct_tray_stop(void) {
     }
 }
 
-uint32_t ct_shift_down(void) {
-    return (GetKeyState(VK_SHIFT) & 0x8000) ? 1u : 0u;
-}
-
 // Foreground process name (no window title), used as a lightweight source hint.
 uint64_t ct_clip_source(uint8_t *out, uint64_t cap) {
     HWND fg = GetForegroundWindow();

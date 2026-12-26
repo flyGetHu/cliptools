@@ -1,28 +1,47 @@
 // Single panel, UI thread only. Blood owns the document and the layout slots.
 #include <windows.h>
+#include <uxtheme.h>
 #include <windowsx.h>
 #include <commdlg.h>
 #include <richedit.h>
 #include <richole.h>
 #include <tom.h>
 #include <stdint.h>
+#include <string.h>
 #include <stdio.h>
 #include <wctype.h>
 #include "win_panel.h"
 
-enum { SOURCE, PREVIEW, SECRET, BODY, SLOT_COUNT };
+enum { SOURCE, PREVIEW, SECRET, BODY, DIFF, SLOT_COUNT };
 typedef struct {
     HWND edit, gutter, frame;
     RECT bounds;
     WNDPROC original;
     HFONT font;
     int dpi;
-    BOOL dirty, updating, composing;
+    BOOL dirty, updating, composing, reading;
     LONG fold_start, fold_end;
     LONG err_from, err_to;
     int err_row;
 } Pane;
 static Pane panes[SLOT_COUNT];
+static BOOL editable_document(const Pane *p) {
+    return p == &panes[SOURCE] || p == &panes[BODY] || p == &panes[DIFF];
+}
+
+// One byte per line in the read-only JSON baseline, through the last deletion.
+static uint8_t *removed_lines;
+static uint64_t removed_count;
+void ct_editor_diff_marks(const uint8_t *lines, uint64_t len) {
+    if (len == removed_count && (!len || !memcmp(lines, removed_lines, (size_t)len))) return;
+    uint8_t *next = len ? malloc((size_t)len) : NULL;
+    if (next) memcpy(next, lines, (size_t)len);
+    free(removed_lines);
+    removed_lines = next;
+    removed_count = next ? len : 0;
+    if (panes[PREVIEW].gutter) InvalidateRect(panes[PREVIEW].gutter, NULL, FALSE);
+}
+
 static HWND panel;
 static WNDPROC host_proc;
 static RECT wheel_area;
@@ -60,7 +79,9 @@ static void select_range(HWND h, LONG start, LONG end) {
 }
 #include "editor_style.h"
 
+static const WCHAR *scrollbar_theme;
 void ct_editor_theme(uint32_t dark) {
+    scrollbar_theme = dark ? L"DarkMode_Explorer" : L"Explorer";
     if (dark) {
         editor_bg = RGB(29,32,41);
         editor_fg = RGB(226,230,242);
@@ -83,8 +104,9 @@ void ct_editor_theme(uint32_t dark) {
     for (int i = 0; i < SLOT_COUNT; i++) {
         Pane *p = &panes[i];
         if (!p->edit) continue;
+        SetWindowTheme(p->edit, scrollbar_theme, NULL);
         SendMessageW(p->edit, EM_SETBKGNDCOLOR, 0, editor_bg);
-        if (p == &panes[SOURCE] || p == &panes[BODY]) {
+        if (i != SECRET) {
             WCHAR *s = read_text(p);
             if (s) { highlight(p, s); free(s); }
         }
@@ -112,7 +134,7 @@ static void indent(HWND h) {
 static BOOL down(int k) { return GetKeyState(k) & 0x8000; }
 static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
     Pane *p = (Pane *)GetWindowLongPtrW(h,GWLP_USERDATA);
-    BOOL document = p==&panes[SOURCE] || p==&panes[BODY];
+    BOOL document = editable_document(p);
     if (msg==WM_IME_STARTCOMPOSITION) {
         if (p->fold_end) fold(p,0,0);
         p->composing=TRUE;
@@ -133,15 +155,15 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
             if (p->fold_end) fold(p,0,0);
             return SendMessageW(h,key=='Y'||down(VK_SHIFT)?EM_REDO:EM_UNDO,0,0);
         }
-        if (key==VK_ESCAPE || (down(VK_CONTROL) && ((key>='1' && key<='3') || key==VK_OEM_COMMA ||
-            key==VK_RETURN || key=='F' || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'))))) {
+        if (key==VK_ESCAPE || key==VK_F1 || (down(VK_CONTROL) && ((key>='1' && key<='3') || key==VK_OEM_COMMA ||
+            key==VK_RETURN || key=='F' || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'||key=='E'))))) {
             if (key=='F' && !down(VK_SHIFT)) SetForegroundWindow(panel);
             return SendMessageW(panel,msg,key,lp);
         }
     }
     if (p==&panes[SECRET] && msg==WM_CHAR && key==1) return 0;
     if (msg==WM_CHAR && (key==VK_ESCAPE || key=='\n' || (down(VK_CONTROL) &&
-        (key==6 || (down(VK_SHIFT) && (key==3 || key==26 || key=='M' || key=='m')))))) return 0;
+        (key==6 || (down(VK_SHIFT) && (key==3 || key==5 || key==26 || key=='M' || key=='m')))))) return 0;
     if (document && !p->composing) {
         if (p->fold_end && (msg==WM_CHAR || msg==WM_KEYDOWN || msg==WM_CUT || msg==WM_PASTE))
             fold(p,0,0);
@@ -210,8 +232,12 @@ void ct_panel_attach(void) {
     ct_panel_enable_resize(panel);
     LoadLibraryW(L"Msftedit.dll");
 }
+float ct_panel_scale(void) {
+    UINT dpi = GetDpiForWindow(panel);
+    return dpi ? (float)dpi / USER_DEFAULT_SCREEN_DPI : 1.f;
+}
 static RECT pixels(float x,float y,float w,float h) {
-    float k=GetDpiForWindow(panel)/96.f;
+    float k=ct_panel_scale();
     RECT r={(LONG)(x*k+.5f),(LONG)(y*k+.5f),(LONG)((x+w)*k+.5f),(LONG)((y+h)*k+.5f)};
     return r;
 }
@@ -263,6 +289,7 @@ static BOOL create_pane(Pane *p) {
     HWND h=CreateWindowExW(0,secret?L"EDIT":MSFTEDIT_CLASS,L"",style,0,0,1,1,p->frame,NULL,NULL,NULL);
     if (!h) { DestroyWindow(p->frame); return FALSE; }
     p->edit=h;
+    SetWindowTheme(h,scrollbar_theme,NULL);
     SetWindowLongPtrW(h,GWLP_USERDATA,(LONG_PTR)p);
     p->original=(WNDPROC)SetWindowLongPtrW(h,GWLP_WNDPROC,(LONG_PTR)editor_proc);
     if (!secret) {
@@ -294,23 +321,32 @@ uint64_t ct_editor_read(uint32_t index,uint8_t *out,uint64_t cap) {
     if ((uint64_t)len<=cap) {
         if (len) WideCharToMultiByte(CP_UTF8,0,s,(int)wcslen(s),(char *)out,len,NULL,NULL);
         p->dirty=FALSE;
-        if (index==SOURCE || index==BODY) highlight(p,s);
+        if (editable_document(p)) highlight(p,s);
     }
     free(s);
     return len;
+}
+// The read-only preview is shared by clipboard prose and code responses.
+void ct_editor_reading(uint32_t enabled) {
+    Pane *p=&panes[PREVIEW];
+    p->reading=enabled!=0;
+    p->dpi=0;
+    SetRectEmpty(&p->bounds);
 }
 uint32_t ct_editor_show(uint32_t index,float x,float y,float w,float h,uint32_t focus) {
     if (index>=SLOT_COUNT) return 0;
     Pane *p=&panes[index];
     if (!p->edit && !create_pane(p)) return 0;
     RECT r=pixels(x,y,w,h);
-    int dpi=GetDpiForWindow(panel), gutter=p->gutter?MulDiv(58,dpi,96):0;
+    int dpi=GetDpiForWindow(panel), gutter=p->gutter && !p->reading ? MulDiv(58,dpi,96) : 0;
     if (dpi!=p->dpi) {
         p->dpi=dpi;
         HFONT old=p->font;
         extern int ct_fonts_ready(void);
-        p->font=CreateFontW(-MulDiv(15,dpi,96),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
-            0,0,CLEARTYPE_QUALITY,0,ct_fonts_ready() ? L"JetBrains Mono" : L"Consolas");
+        const WCHAR *face=p->reading ? L"Segoe UI" : (ct_fonts_ready() ? L"JetBrains Mono" : L"Consolas");
+        p->font=CreateFontW(-MulDiv(p->reading ? 16 : 15,dpi,96),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
+            0,0,CLEARTYPE_QUALITY,0,face);
+        if (index==PREVIEW) SendMessageW(p->edit,EM_SETTARGETDEVICE,0,p->reading ? 0 : 1);
         SendMessageW(p->edit,WM_SETFONT,(WPARAM)p->font,TRUE);
         if (old) DeleteObject(old);
     }
@@ -320,8 +356,10 @@ uint32_t ct_editor_show(uint32_t index,float x,float y,float w,float h,uint32_t 
         p->bounds=r;
         int width=r.right-r.left, height=r.bottom-r.top;
         if (gutter) SetWindowPos(p->gutter,NULL,0,0,gutter,height,flags);
+        else if (p->gutter) ShowWindow(p->gutter,SW_HIDE);
         SetWindowPos(p->edit,NULL,gutter,0,width-gutter,height,flags);
         SetWindowPos(p->frame,NULL,r.left,r.top,width,height,flags);
+        if (p->gutter) InvalidateRect(p->gutter,NULL,FALSE);
     }
     if (focus && GetFocus()!=p->edit && (GetForegroundWindow()==panel || GetForegroundWindow()==panes[PREVIEW].frame)) {
         SetForegroundWindow(p->frame);
@@ -337,7 +375,7 @@ void ct_editor_set(uint32_t index,uint32_t reset,const uint8_t *data,uint64_t le
     if (!s) return;
     p->updating=TRUE;
     if (p->fold_end) fold(p,0,0);
-    if (index==SOURCE || index==BODY) {
+    if (editable_document(p)) {
         SendMessageW(p->edit,EM_STOPGROUPTYPING,0,0);
         select_range(p->edit,0,-1);
         SendMessageW(p->edit,EM_REPLACESEL,TRUE,(LPARAM)s);
@@ -354,6 +392,20 @@ void ct_editor_set(uint32_t index,uint32_t reset,const uint8_t *data,uint64_t le
     p->updating=FALSE;
     free(s);
 }
+
+void ct_editor_reveal(uint32_t index, const uint8_t *prefix, uint64_t len) {
+    if ((index!=PREVIEW && index!=DIFF) || len>INT_MAX) return;
+    Pane *p=&panes[index];
+    if (!p->edit) return;
+    // RichEdit counts UTF-16 units and stores each CRLF as a single CR.
+    LONG at=len ? MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)prefix,(int)len,NULL,0) : 0;
+    if (len && !at) return;
+    for (uint64_t i=1;i<len;++i) if (prefix[i-1]=='\r' && prefix[i]=='\n') --at;
+    if (p->fold_end) fold(p,0,0);
+    select_range(p->edit,at,at);
+    SendMessageW(p->edit,EM_SCROLLCARET,0,0);
+}
+
 uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
     if (index!=SOURCE && index!=BODY && index!=PREVIEW) return 0;
     Pane *p=&panes[index];
@@ -376,7 +428,7 @@ uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
     return 1;
 }
 void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
-    if (index!=SOURCE && index!=BODY) return;
+    if (index>=SLOT_COUNT || !editable_document(&panes[index])) return;
     Pane *p=&panes[index];
     if (!p->edit) return;
     CHARRANGE saved;

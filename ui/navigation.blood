@@ -1,5 +1,14 @@
 namespace cliptools.ui
 
+priv fn open_text_view(mut s: State) {
+    s.text_view = true
+    s.text_find_open = false
+    s.text_find_text = ""
+    s.text_find_miss = false
+    s.text_find_next = false
+    s.focus_field_ticks = 0u64
+}
+
 priv fn clear_query(mut s: State) {
     s.clip_query = ""
     s.confirm_clear = false
@@ -11,6 +20,7 @@ priv fn clear_query(mut s: State) {
 priv fn handle_escape(mut s: State) {
     if s.help_open {
         s.help_open = false
+        s.focus_field_ticks = 2u64
         return
     }
     if s.confirm_quit {
@@ -19,7 +29,6 @@ priv fn handle_escape(mut s: State) {
     }
     if s.text_view {
         s.text_view = false
-        s.text_view_bound = false
         s.text_find_open = false
         s.text_find_miss = false
         s.focus_field_ticks = 3u64
@@ -42,12 +51,10 @@ priv fn handle_escape(mut s: State) {
         }
     } else if s.feature == FEATURE_JSON {
         if s.json_diff_open {
-            if s.json_diff_mode == 1u64 {
-                s.json_diff_mode = 0u64
+            if s.json_diff_mode == DIFF_EDIT {
+                s.json_diff_mode = DIFF_TABLE
             } else {
-                s.json_diff_open = false
-                s.json_diff_report = .None
-                s.json_diff_error = ""
+                close_json_diff(mut s)
                 s.focus_field_ticks = 3u64
             }
         } else if s.finding {
@@ -108,8 +115,10 @@ priv fn handle_hotkey(mut s: State, id: u32) {
 // Only a hidden-to-visible transition needs a new monitor and a return target.
 priv fn show_feature(mut s: State, target: u64) {
     s.image_view = .None
+    s.text_view = false
+    s.text_find_open = false
     s.help_open = false
-    s.json_diff_open = false
+    close_json_diff(mut s)
     s.confirm_quit = false
     s.http_clear_confirm = false
     s.feature = target
@@ -137,7 +146,7 @@ priv fn handle_entry_click(mut s: State, id: i64) {
 pub fn esc_action_label(s: State) -> str {
     if s.help_open { return "关闭快捷键速查" }
     if s.confirm_quit { return "取消退出确认" }
-    if s.text_view { return "关闭全文" }
+    if s.text_view { return if s.text_find_open { "关闭查找" } else { "关闭全文" } }
     if s.image_view is .Some(_) { return "关闭大图" }
     if s.feature == FEATURE_CLIPBOARD {
         if s.confirm_clear { return "取消清空" }
@@ -146,7 +155,7 @@ pub fn esc_action_label(s: State) -> str {
         return "收起面板"
     }
     if s.feature == FEATURE_JSON {
-        if s.json_diff_open { return if s.json_diff_mode == 1u64 { "返回差异表" } else { "退出对比" } }
+        if s.json_diff_open { return if s.json_diff_mode == DIFF_EDIT { "返回差异表" } else { "退出对比" } }
         if s.finding { return "关闭查找" }
         if s.json_types is .Some(_) { return "关闭类型结果" }
         if s.json_expr.len > 0u64 || s.json_original is .Some(_) { return "恢复原文" }
@@ -162,7 +171,9 @@ pub fn esc_action_label(s: State) -> str {
     if s.feature == FEATURE_HTTP && s.http_clear_confirm { return "取消清空" }
     if body_visible(s) && s.body_finding { return "关闭查找" }
     if s.feature == FEATURE_HTTP && s.http_request_expanded { return "收起请求" }
-    if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE { return "返回响应" }
+    if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE {
+        return if s.http_response is .Some(_) { "返回响应" } else { "返回请求" }
+    }
     if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) && !s.http_sending { return "返回剪贴板" }
     "收起面板"
 }

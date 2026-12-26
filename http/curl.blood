@@ -27,7 +27,7 @@ priv fn starts_curl_exe(source: str) -> bool {
     let i: u64 = 0u64
     while i < source.len() && is_ws(source.byte(i)) { i += 1u64 }
     if i + 8u64 > source.len() { return false }
-    if !eq_ignore_ascii(source[i..i + 8u64].clone(), "curl.exe") { return false }
+    if (std.text.find_fold_from(source, "curl.exe", i) ?? source.len) != i { return false }
     if i + 8u64 == source.len() { return true }
     !is_word_byte(source.byte(i + 8u64))
 }
@@ -242,20 +242,16 @@ priv fn expand_short_flags(tokens: Vec<str>) -> Vec<str> {
             continue
         }
         let i: u64 = 1u64
-        let consumed = false
         while i < token.len() {
-            let name = token[i..i + 1u64].clone()
+            let end = i + std.text.decode_char(token, i).len
+            let name = token[i..end].clone()
             out.push("-${name}")
             if short_takes_value(name) {
-                if i + 1u64 < token.len() {
-                    out.push(token[i + 1u64..token.len()].clone())
-                }
-                consumed = true
+                if end < token.len() { out.push(token[end..token.len()].clone()) }
                 break
             }
-            i += 1u64
+            i = end
         }
-        let _ = consumed
     }
     out
 }

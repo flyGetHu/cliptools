@@ -55,49 +55,6 @@ priv fn bool_text(value: bool) -> str {
     if value { "true" } else { "false" }
 }
 
-/// Stable identity for de-duplicating history entries.
-pub fn request_fingerprint(request: HttpRequest) -> str {
-    let out = ""
-    out.push(request.method)
-    out.push("\u{1}")
-    out.push(request.url)
-    out.push("\u{1}")
-    for pair in request.headers {
-        out.push(pair.name)
-        out.push("\u{2}")
-        out.push(pair.value)
-        out.push(if pair.enabled { "1" } else { "0" })
-        out.push("\u{3}")
-    }
-    out.push("\u{1}")
-    out.push(body_type_name(request.body_type))
-    out.push("\u{1}")
-    out.push(request.body)
-    out.push("\u{1}")
-    for pair in request.form {
-        out.push(pair.name)
-        out.push("\u{2}")
-        out.push(pair.value)
-        out.push(if pair.enabled { "1" } else { "0" })
-        out.push("\u{3}")
-    }
-    out.push("\u{1}")
-    out.push(auth_kind_name(request.auth.kind))
-    out.push("\u{2}")
-    out.push(request.auth.username)
-    out.push("\u{2}")
-    out.push(request.auth.password)
-    out.push("\u{2}")
-    out.push(request.auth.token)
-    out.push("\u{1}")
-    std.text.push_u64(mut out, request.timeout_ms)
-    out.push("\u{1}")
-    out.push(bool_text(request.follow_redirects))
-    out.push("\u{1}")
-    out.push(bool_text(request.insecure))
-    out
-}
-
 priv fn pair_to_json(pair: Pair) -> str {
     let out = "{\"name\":"
     out.push(cliptools.json_quote(pair.name))
@@ -341,20 +298,21 @@ priv fn sort_entries(mut entries: Vec<HttpHistoryEntry>) {
     }
 }
 
-priv fn enforce_limit(mut store: HttpStore) {
+priv fn trim_history(mut store: HttpStore, limit: i64) -> Vec<HttpHistoryEntry> {
+    let removed: Vec<HttpHistoryEntry> = []
     let seen = 0i64
     let i = 0u64
     while i < store.entries.len() {
         if !store.entries[i].favorite {
-            if seen >= HTTP_HISTORY_LIMIT {
-                let victim = store.entries[i].clone()
-                let _ = store.entries.remove(i) ?? victim
+            if seen >= limit {
+                removed.push(store.entries.remove(i) ?? break)
                 continue
             }
             seen += 1i64
         }
         i += 1u64
     }
+    removed
 }
 
 priv fn persist(store: HttpStore) needs { std.sys.Fs } fails { HttpStoreError } {
@@ -362,7 +320,7 @@ priv fn persist(store: HttpStore) needs { std.sys.Fs } fails { HttpStoreError } 
     let i = 0u64
     while i < store.entries.len() {
         if i > 0u64 { out.push(",") }
-        out.push(entry_to_json(store.entries[i].clone()))
+        out.push(entry_to_json(store.entries[i]))
         i += 1u64
     }
     out.push("]}\n")
@@ -375,31 +333,27 @@ priv fn HttpStore.load(mut store: HttpStore, text: str) fails { HttpStoreError }
     let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
         fail HttpStoreError { message: message.clone() }
     }
-    match value {
-        .Object { fields } => {
-            for field in fields {
-                if field.key == "entries" {
-                    match field.value {
-                        .Array { items } => {
-                            for item in items {
-                                if entry_from_json(item.clone()) is .Some(entry) {
-                                    store.entries.push(entry)
-                                }
-                            }
-                        }
-                        _ => fail HttpStoreError { message: "entries 必须是数组" }
-                    }
+    if value is .Object { fields } {
+        for field in fields {
+            if field.key != "entries" { continue }
+            if field.value is .Array { items } {
+                for item in items {
+                    let entry = entry_from_json(item) ?? fail HttpStoreError { message: "历史请求无效" }
+                    if entry.id <= 0i64 { fail HttpStoreError { message: "历史请求缺少标识" } }
+                    store.entries.push(entry)
                 }
+                sort_entries(mut store.entries)
+                return
             }
+            fail HttpStoreError { message: "entries 必须是数组" }
         }
-        _ => fail HttpStoreError { message: "顶层必须是对象" }
     }
-    sort_entries(mut store.entries)
+    fail HttpStoreError { message: "缺少 entries" }
 }
 
 pub fn HttpStore.open(data_dir: str) -> HttpStore needs { std.sys.Fs } fails { HttpStoreError } {
     let path = std.path.join(data_dir, "http_history.json")
-    try { std.sys.Fs.make_dir_all(data_dir.clone())? } catch { std.sys.IoError { .. } =>
+    try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail HttpStoreError { message: "创建数据目录失败" }
     }
     let store = HttpStore { data_dir: data_dir.clone(), path }
@@ -439,28 +393,7 @@ pub fn HttpStore.favorite_count(store: HttpStore) -> i64 {
 }
 
 pub fn HttpStore.record(mut store: HttpStore, request: HttpRequest, created_at: i64, saved_at: str) -> HttpHistoryEntry needs { std.sys.Fs } fails { HttpStoreError } {
-    let fingerprint = request_fingerprint(request.clone())
-    let existing: Option<u64> = .None
-    let i = 0u64
-    while i < store.entries.len() {
-        if request_fingerprint(store.entries[i].request.clone()) == fingerprint {
-            existing = .Some(i)
-            break
-        }
-        i += 1u64
-    }
-    if existing is .Some(idx) {
-        let updated = store.entries[idx].clone()
-        updated.request = request.clone()
-        updated.created_at = created_at
-        updated.saved_at = saved_at.clone()
-        let _ = store.entries.remove(idx) ?? updated.clone()
-        store.entries.push(updated.clone())
-        sort_entries(mut store.entries)
-        enforce_limit(mut store)
-        persist(store)?
-        return updated
-    }
+    // Structural equality also handles separator characters inside field values.
     let entry = HttpHistoryEntry {
         id: store.next_id
         request: request.clone()
@@ -468,11 +401,33 @@ pub fn HttpStore.record(mut store: HttpStore, request: HttpRequest, created_at: 
         created_at: created_at
         saved_at: saved_at.clone()
     }
-    store.next_id += 1i64
+    let previous: Option<HttpHistoryEntry> = .None
+    for i in 0u64..store.entries.len() {
+        if store.entries[i].request == request {
+            entry.id = store.entries[i].id
+            entry.favorite = store.entries[i].favorite
+            previous = .Some(store.entries.remove(i) ?? fail HttpStoreError { message: "无法更新历史请求" })
+            break
+        }
+    }
     store.entries.push(entry.clone())
     sort_entries(mut store.entries)
-    enforce_limit(mut store)
-    persist(store)?
+    let removed = trim_history(mut store, HTTP_HISTORY_LIMIT)
+    try { persist(store)? } catch { HttpStoreError { message } => {
+        for i in 0u64..store.entries.len() {
+            if store.entries[i].id == entry.id {
+                let _ = store.entries.remove(i) ?? fail HttpStoreError { message }
+                break
+            }
+        }
+        for old in removed {
+            if old.id != entry.id { store.entries.push(old.clone()) }
+        }
+        if previous is .Some(old) { store.entries.push(old) }
+        sort_entries(mut store.entries)
+        fail HttpStoreError { message }
+    } }
+    if previous is .None { store.next_id += 1i64 }
     entry
 }
 
@@ -481,7 +436,10 @@ pub fn HttpStore.toggle_favorite(mut store: HttpStore, id: i64) -> Option<HttpHi
     while i < store.entries.len() {
         if store.entries[i].id == id {
             store.entries[i].favorite = !store.entries[i].favorite
-            persist(store)?
+            try { persist(store)? } catch { HttpStoreError { message } => {
+                store.entries[i].favorite = !store.entries[i].favorite
+                fail HttpStoreError { message }
+            } }
             return .Some(store.entries[i].clone())
         }
         i += 1u64
@@ -490,28 +448,25 @@ pub fn HttpStore.toggle_favorite(mut store: HttpStore, id: i64) -> Option<HttpHi
 }
 
 pub fn HttpStore.delete(mut store: HttpStore, id: i64) -> bool needs { std.sys.Fs } fails { HttpStoreError } {
-    let i = 0u64
-    while i < store.entries.len() {
+    for i in 0u64..store.entries.len() {
         if store.entries[i].id == id {
-            let victim = store.entries[i].clone()
-            let _ = store.entries.remove(i) ?? victim
-            persist(store)?
+            let victim = store.entries.remove(i) ?? return false
+            try { persist(store)? } catch { HttpStoreError { message } => {
+                store.entries.push(victim)
+                sort_entries(mut store.entries)
+                fail HttpStoreError { message }
+            } }
             return true
         }
-        i += 1u64
     }
     false
 }
 
 pub fn HttpStore.clear_unfavorited(mut store: HttpStore) needs { std.sys.Fs } fails { HttpStoreError } {
-    let i = 0u64
-    while i < store.entries.len() {
-        if !store.entries[i].favorite {
-            let victim = store.entries[i].clone()
-            let _ = store.entries.remove(i) ?? victim
-            continue
-        }
-        i += 1u64
-    }
-    persist(store)?
+    let removed = trim_history(mut store, 0i64)
+    try { persist(store)? } catch { HttpStoreError { message } => {
+        for old in removed { store.entries.push(old.clone()) }
+        sort_entries(mut store.entries)
+        fail HttpStoreError { message }
+    } }
 }

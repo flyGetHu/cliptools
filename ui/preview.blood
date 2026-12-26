@@ -1,78 +1,61 @@
 namespace cliptools.ui
 
-pub fn status_of_request(entry: cliptools.ClipboardEntry) -> str {
-    match entry.kind {
-        .Text => "文本"
-        .RichText => "富文本"
-        .Image => "图像"
-        .Files => "文件"
+priv fn row_title(entry: cliptools.ClipboardEntry, text: str, query: str, limit: u64) -> str {
+    if entry.kind is .Image { return "PNG 图片" }
+    if entry.kind is .Files {
+        if query.len > 0u64 {
+            for file in entry.files {
+                if search_window(file, query, limit, 10u64) is .Some(hit) {
+                    return fit_line(hit, limit)
+                }
+            }
+        }
+        let names: Vec<str> = []
+        for i in 0u64..std.num.min(3u64, entry.files.len()) { names.push(file_basename(entry.files[i])) }
+        return fit_line(std.text.join(names, "   ·   "), limit)
     }
+    let line = fit_line(one_line(text, limit), limit)
+    if query.len > 0u64 && line.ends_with("…") && cliptools.match_position(line, std.text.lower(query)) is .None {
+        if search_window(text, query, limit, 10u64) is .Some(hit) { return fit_line(hit, limit) }
+    }
+    line
+}
+
+// Budget two cells for a full-width glyph in a single-line preview.
+priv fn fit_line(text: str, limit: u64) -> str {
+    let units = 0u64
+    let end = 0u64
+    for ch in std.text.chars(text) {
+        units += if ch < 128u32 { 1u64 } else { 2u64 }
+        if units > limit { return one_line(text, end) }
+        end += 1u64
+    }
+    text.clone()
 }
 
 /// Snippet centered around the first case-insensitive match of `query`, or None if not found.
 pub fn search_window(text: str, query: str, max_chars: u64, before: u64) -> Option<str> {
     let q = query.trim()
     if q.len == 0u64 || text.len == 0u64 || max_chars == 0u64 { return .None }
-    let lower_text = std.text.lower(text)
-    let lower_q = std.text.lower(q)
-    let byte_pos = lower_text.find(lower_q) ?? return .None
-    let at = 0u64
-    let match_char = 0u64
-    while at < text.len && at < byte_pos {
-        let c = std.text.decode_char(text, at)
-        at += c.len
-        match_char += 1u64
-    }
-    let start = if match_char > before { match_char - before } else { 0u64 }
-    let out = ""
-    let idx = 0u64
-    let taken = 0u64
-    let more = false
-    let walk = 0u64
-    while walk < text.len {
-        let c = std.text.decode_char(text, walk)
-        if idx >= start {
-            if taken < max_chars {
-                if c.c == 10u32 || c.c == 13u32 || c.c == 9u32 {
-                    out.push_scalar(32u32)
-                } else {
-                    out.push_scalar(c.c)
-                }
-                taken += 1u64
-            } else {
-                more = true
-                break
-            }
-        }
-        idx += 1u64
-        walk += c.len
-    }
-    let result = ""
-    if start > 0u64 { result.push("…") }
-    result.push(out)
-    if more { result.push("…") }
-    .Some(result)
+    let at = cliptools.match_position(text, std.text.lower(q)) ?? return .None
+    let excerpt = cliptools.excerpt(text, at, before, max_chars)
+    .Some(one_line(excerpt, max_chars + 2u64))
 }
 
 pub fn one_line(text: str, max_chars: u64) -> str {
     let out = ""
     let count = 0u64
-    let ended = false
     for c in std.text.chars(text) {
         if count >= max_chars {
             out.push("…")
-            ended = true
             break
         }
         if c == 10u32 || c == 13u32 || c == 9u32 {
-            out.push(" ")
-        } else if c == 32u32 {
             out.push(" ")
         } else {
             out.push_scalar(c)
         }
         count += 1u64
     }
-    let _ = ended
     out
 }

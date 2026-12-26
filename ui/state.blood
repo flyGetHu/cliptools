@@ -9,6 +9,8 @@ pub const FEATURE_SETTINGS: u64 = 3u64
 pub const NO_HOTKEY_SAVE: u64 = 99u64
 pub const CLIP_WINDOW: u64 = 9u64
 pub const JSON_DIFF_WINDOW: u64 = 9u64
+pub const DIFF_TABLE: u64 = 0u64
+pub const DIFF_EDIT: u64 = 1u64
 pub const HTTP_LIST_RESPONSE: u64 = 0u64
 pub const HTTP_LIST_HISTORY: u64 = 1u64
 pub const HTTP_LIST_FAVORITES: u64 = 2u64
@@ -20,7 +22,6 @@ pub const DRAFT_IDLE_TICKS: u64 = 6u64
 
 pub enum Msg {
     Noop
-    Tick
     FeaturePicked { feature: u64 }
     FocusPrimary
     HidePanel
@@ -34,7 +35,7 @@ pub enum Msg {
     ClearQuery
     ClipQueryChanged { value: str }
     ClipCategoryPicked { index: u64 }
-    EntryClicked { id: i64, multi: bool }
+    EntryClicked { id: i64 }
     OpenImageViewer { path: str }
     OpenSelectedImage
     CloseImageViewer
@@ -115,8 +116,7 @@ pub enum Msg {
     JsonDiffImportClipboard
     JsonDiffMode { mode: u64 }
     JsonDiffPick { index: u64 }
-    JsonDiffNext
-    JsonDiffPrev
+    JsonDiffMove { delta: i64 }
     JsonDiffRightChanged { value: str }
     HttpMethodChanged { value: str }
     HttpUrlChanged { value: str }
@@ -165,8 +165,7 @@ pub struct ImageViewer {
     pub image: Option<ui.ImageId> = .None
     pub width: u32 = 0u32
     pub height: u32 = 0u32
-    pub upload_w: u32 = 0u32
-    pub upload_h: u32 = 0u32
+    pub scale: f32 = 1.0
     pub attempted: bool = false
     pub error: str = ""
     pub fit: bool = true
@@ -175,16 +174,21 @@ pub struct ImageViewer {
 pub struct State {
     pub visible: bool = true,
     pub dark_mode: bool = true,
+    pub initial_size: ui.app.Size = ui.app.Size { w: 0.0, h: 0.0 },
     pub brand_image: Option<ui.ImageId> = .None,
     pub brand_loaded: bool = false,
     pub json_diff_open: bool = false,
-    pub json_diff_mode: u64 = 0u64,
+    pub json_diff_mode: u64 = DIFF_TABLE,
+    pub json_diff_left: str = "",
+    pub json_diff_removed: Vec<u8> = [],
+    pub json_diff_rows: u64 = JSON_DIFF_WINDOW,
     pub json_diff_right: str = "",
     pub json_diff_error: str = "",
     pub json_diff_report: Option<cliptools.json.DiffReport> = .None,
     pub json_diff_selected: u64 = 0u64,
     pub json_diff_window_start: u64 = 0u64,
     pub json_diff_clipboard: bool = false,
+    pub json_diff_reveal: bool = false,
     pub clip_multi: Vec<i64> = []
     pub pending_paste_text: Option<str> = .None
     pub clip_expanded: bool = false,
@@ -207,8 +211,8 @@ pub struct State {
     pub clip_category: cliptools.HistoryCategory = .All,
     pub clip_entries: Vec<cliptools.ClipboardEntry> = [],
     pub clip_window_start: u64 = 0u64,
+    pub clip_rows: u64 = CLIP_WINDOW,
     pub clip_total: i64 = 0i64,
-    pub clip_favorites: i64 = 0i64,
     pub clip_selected: i64 = 0i64,
     pub clip_tool: ClipTool = .None,
     pub json_visit: Option<JsonVisit> = .None,
@@ -221,7 +225,6 @@ pub struct State {
     pub image_thumbs: Vec<ImageThumb> = [],
     pub image_view: Option<ImageViewer> = .None,
     pub text_view: bool = false,
-    pub text_view_bound: bool = false,
     pub text_find_open: bool = false,
     pub text_find_text: str = "",
     pub text_find_next: bool = false,
@@ -313,11 +316,10 @@ pub struct State {
     // HTTP history / favorites / drafts
     pub http_store: cliptools.http.HttpStore = cliptools.http.HttpStore {},
     pub http_list_mode: u64 = HTTP_LIST_RESPONSE,
-    pub http_list_entries: Vec<cliptools.http.HttpHistoryEntry> = [],
+    pub http_list_indices: Vec<u64> = [],
     pub http_list_selected: i64 = 0i64,
     pub http_list_window_start: u64 = 0u64,
-    pub http_list_total: i64 = 0i64,
-    pub http_history_count: i64 = 0i64,
+    pub http_rows: u64 = HTTP_HISTORY_WINDOW,
     pub http_favorite_count: i64 = 0i64,
     pub http_clear_confirm: bool = false,
     pub http_show_headers: bool = false,
@@ -357,49 +359,38 @@ pub fn refresh_clipboard(mut s: State) {
     let page = s.store.history_page(cliptools.MAX_LIST_LIMIT, 0i64, s.clip_query, s.clip_category)
     s.clip_entries = page.entries
     s.clip_total = page.total
-    s.clip_favorites = page.favorite_count
-    let found = false
-    for entry in s.clip_entries {
-        if entry.id == s.clip_selected { found = true }
-    }
-    if !found {
-        if s.clip_entries.len() > 0u64 {
-            s.clip_selected = s.clip_entries[0u64].id
-        } else {
-            s.clip_selected = 0i64
-        }
+    if clip_index_of(s, s.clip_selected) is .None {
+        s.clip_selected = if s.clip_entries.is_empty() { 0i64 } else { s.clip_entries[0].id }
     }
     ensure_clip_visible(mut s)
     refresh_detail(mut s)
 }
 
 pub fn refresh_clipboard_select_first(mut s: State) {
-    refresh_clipboard(mut s)
-    if s.clip_entries.len() > 0u64 {
-        s.clip_selected = s.clip_entries[0u64].id
-    } else {
-        s.clip_selected = 0i64
-    }
+    s.clip_multi = []
+    s.last_click_id = 0i64
+    s.clip_selected = 0i64
     s.clip_window_start = 0u64
-    refresh_detail(mut s)
-}
-
-pub fn refresh_clipboard_after_new(mut s: State, follow_newest: bool) {
-    s.clip_status = ""
     refresh_clipboard(mut s)
-    if follow_newest && s.clip_entries.len() > 0u64 {
-        s.clip_selected = s.clip_entries[0u64].id
-        s.clip_window_start = 0u64
-        refresh_detail(mut s)
-    }
 }
 
 pub fn prepare_clipboard_show(mut s: State) {
+    let filtered = s.clip_query.len > 0u64 || s.clip_category != .All
     s.clip_query = ""
     s.clip_category = .All
     s.confirm_clear = false
     s.clip_status = ""
-    refresh_clipboard_select_first(mut s)
+    s.clip_expanded = false
+    if filtered {
+        refresh_clipboard_select_first(mut s)
+    } else {
+        // Captures and edits already keep the unfiltered list current while hidden.
+        s.clip_multi = []
+        s.last_click_id = 0i64
+        s.clip_window_start = 0u64
+        s.clip_selected = if s.clip_entries.is_empty() { 0i64 } else { s.clip_entries[0].id }
+        refresh_detail(mut s)
+    }
 }
 
 pub fn clip_index_of(s: State, id: i64) -> Option<u64> {
@@ -411,38 +402,23 @@ pub fn clip_index_of(s: State, id: i64) -> Option<u64> {
     .None
 }
 
-pub fn ensure_clip_visible(mut s: State) {
-    let n = s.clip_entries.len()
-    if n == 0u64 {
-        s.clip_window_start = 0u64
-        return
-    }
-    let max_start = if n > CLIP_WINDOW { n - CLIP_WINDOW } else { 0u64 }
-    if s.clip_window_start > max_start { s.clip_window_start = max_start }
-    if clip_index_of(s, s.clip_selected) is .Some(idx) {
-        if idx < s.clip_window_start {
-            s.clip_window_start = idx
-        } else if idx >= s.clip_window_start + CLIP_WINDOW {
-            s.clip_window_start = idx - CLIP_WINDOW + 1u64
-        }
-    }
-    if s.clip_window_start > max_start { s.clip_window_start = max_start }
+pub fn visible_rows(room: f32, row_height: f32, limit: u64) -> u64 {
+    if room < row_height { return 1u64 }
+    std.num.min(limit, (room / row_height).to_u64())
 }
 
-/// Keyboard navigation keeps the selected card near the top of the variable-height stream
-/// so it never scrolls out of view behind taller cards.
-pub fn ensure_clip_visible_top(mut s: State) {
-    let n = s.clip_entries.len()
-    if n == 0u64 { return }
-    let max_start = if n > CLIP_WINDOW { n - CLIP_WINDOW } else { 0u64 }
-    if clip_index_of(s, s.clip_selected) is .Some(idx) {
-        if idx > s.clip_window_start + 1u64 {
-            s.clip_window_start = idx - 1u64
-        } else if idx < s.clip_window_start {
-            s.clip_window_start = idx
-        }
-    }
-    if s.clip_window_start > max_start { s.clip_window_start = max_start }
+/// Keep the selected item in the rendered slice. The actual content height is
+/// available after layout and can shorten the last page on small windows.
+pub fn window_start(first: u64, selected: u64, limit: u64) -> u64 {
+    if selected < first { selected }
+    else if selected - first >= limit { selected + 1u64 - limit }
+    else { first }
+}
+
+pub fn ensure_clip_visible(mut s: State) {
+    let selected = clip_index_of(s, s.clip_selected) ?? 0u64
+    let last_page = s.clip_entries.len() - std.num.min(s.clip_rows, s.clip_entries.len())
+    s.clip_window_start = std.num.min(last_page, window_start(s.clip_window_start, selected, s.clip_rows))
 }
 
 pub fn refresh_detail(mut s: State) {
@@ -483,37 +459,27 @@ pub fn category_index(cat: cliptools.HistoryCategory) -> u64 {
 }
 
 pub fn move_selection(mut s: State, delta: i64) {
-    if s.clip_entries.len() == 0u64 { return }
-    let cur: u64 = match clip_index_of(s, s.clip_selected) {
-        .Some(i) => i
-        .None => 0u64
-    }
-    let next: i64 = cur.to_i64() + delta
-    let max_i = s.clip_entries.len().to_i64() - 1i64
-    if next < 0i64 { s.clip_selected = s.clip_entries[0u64].id }
-    else if next > max_i { s.clip_selected = s.clip_entries[s.clip_entries.len() - 1u64].id }
-    else { s.clip_selected = s.clip_entries[next.to_u64()].id }
-    ensure_clip_visible(mut s)
-    ensure_clip_visible_top(mut s)
+    if s.clip_entries.is_empty() { return }
+    let cur = clip_index_of(s, s.clip_selected) ?? 0u64
+    let last = s.clip_entries.len().to_i64() - 1i64
+    let next = std.num.clamp(cur.to_i64() + delta, 0i64, last).to_u64()
+    s.clip_window_start = window_start(s.clip_window_start, next, s.clip_rows)
+    s.clip_selected = s.clip_entries[next].id
     refresh_detail(mut s)
     s.clip_status = ""
 }
 
 pub fn move_selection_edge(mut s: State, end: bool) {
-    if s.clip_entries.len() == 0u64 { return }
-    if end {
-        s.clip_selected = s.clip_entries[s.clip_entries.len() - 1u64].id
-    } else {
-        s.clip_selected = s.clip_entries[0u64].id
-    }
-    ensure_clip_visible(mut s)
-    ensure_clip_visible_top(mut s)
-    refresh_detail(mut s)
-    s.clip_status = ""
+    let count = s.clip_entries.len().to_i64()
+    move_selection(mut s, if end { count } else { -count })
 }
 
 pub fn clip_page(mut s: State, delta: i64) {
-    move_selection(mut s, delta * CLIP_WINDOW.to_i64())
+    let jump = delta * s.clip_rows.to_i64()
+    let first = s.clip_window_start.to_i64() + jump
+    move_selection(mut s, jump)
+    s.clip_window_start = std.num.max(0i64, first).to_u64()
+    ensure_clip_visible(mut s)
 }
 
 pub fn primary_field_id(feature: u64) -> ui.Id {

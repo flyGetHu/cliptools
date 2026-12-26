@@ -37,3 +37,39 @@ test "identical json with different formatting is unchanged" {
     assert report.same
     assert report.items.len() == 0u64
 }
+
+test "line numbers follow empty containers and key order without confusing dotted keys" {
+    let left = r#"{"gone":true,"a.b":1,"a":{"b":2},"blank":[]}"#
+    let right = r#"{"blank":[],"new":{},"a":{"b":3},"a.b":4}"#
+    let report = cliptools.json.diff(left, right)?
+    assert report.items.len() == 4u64
+    assert report.items[0].path == "$.gone" && report.items[0].line == 2u64
+    assert report.items[1].path == r#"$["a.b"]"# && report.items[1].line == 7u64
+    assert report.items[2].path == "$.a.b" && report.items[2].line == 5u64
+    assert report.items[3].path == "$.new" && report.items[3].line == 3u64
+    assert cliptools.json.diff_offset(left, report.items[0].path)? == 1u64
+    assert cliptools.json.diff_offset(right, report.items[1].path)? == (right.find("\"a.b\"") ?? 0u64)
+}
+
+test "removed items use left lines while right changes follow the new array" {
+    let report = cliptools.json.diff("[[],{},[1,2],false]", "[{},[],[1],true]")?
+    assert report.type_changed == 2u64 && report.removed == 1u64 && report.modified == 1u64
+    assert report.items[2].line == 6u64 && report.items[2].kind is .Removed
+    assert report.items[3].line == 7u64 && report.items[3].kind is .Modified
+}
+
+test "diff navigation uses the last duplicate key and the original spelling of its value" {
+    let text = r#" {"x":[1,2],"目标":{"a.b":42},"x":[{},{"a\u002eb":7}],"end":true}"#
+    assert cliptools.json.diff_offset(text, "$")? == 1u64
+    assert cliptools.json.diff_offset(text, "$.x")? == (text.find("\"x\":[{}") ?? 0u64)
+    assert cliptools.json.diff_offset(text, "$.x[0]")? == (text.find("{}") ?? 0u64)
+    assert cliptools.json.diff_offset(text, r#"$.x[1]["a.b"]"#)? == (text.find(r#""a\u002eb""#) ?? 0u64)
+    assert cliptools.json.diff_offset(text, "$.end")? == (text.find("\"end\"") ?? 0u64)
+}
+
+test "diff navigation does not resolve a shadowed field or a partial name" {
+    let text = r#"{"item":{"x":1},"it":2,"item":{},"items":3}"#
+    let missing = try { Option.Some(cliptools.json.diff_offset(text, "$.item.x")?) } catch { cliptools.json.Error { .. } => .None }
+    assert missing is .None
+    assert cliptools.json.diff_offset(text, "$.items")? == (text.find("\"items\"") ?? 0u64)
+}

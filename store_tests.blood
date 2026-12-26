@@ -114,7 +114,7 @@ test "long search preview shows match without changing full content" {
         let entry = page.entries[0].clone()
         let preview = entry.text ?? ""
         assert preview.contains("ΩPEL")
-        assert cliptools.char_count(preview) <= 502u64
+        assert std.text.char_count(preview) <= 502u64
         let full = store.get(entry.id) ?? cliptools.ClipboardEntry {}
         assert full.text == .Some(text.clone())
     }
@@ -234,7 +234,7 @@ test "preview truncates at 500 characters and keeps full text on get" {
             if entry.text is .Some(t) && t.ends_with("…") {
                 got_long = true
                 long_id = entry.id
-                assert cliptools.char_count(t) == 501u64
+                assert std.text.char_count(t) == 501u64
             }
         }
         assert got_exact
@@ -370,6 +370,10 @@ test "failed clipboard writes restore ordering, ids and image blobs" {
         store.path = dir.clone()
         let saved = try { store.enforce_limit(1i64)?; true } catch { cliptools.StoreError { .. } => false }
         assert !saved
+        let touched = try { store.touch(first, 5i64)? } catch { cliptools.StoreError { .. } => false }
+        assert !touched && store.entries[1].id == first && store.entries[1].created_at == 1i64
+        let pruned = try { store.prune(.None)? } catch { cliptools.StoreError { .. } => false }
+        assert !pruned && store.entries.len() == 2u64 && store.entries[1].id == first
         assert std.sys.Fs.exists(blob)?
         assert try_record(mut store, picture, 3i64) is .None
         assert try_record(mut store, text_entry("new"), 4i64) is .None
@@ -380,5 +384,60 @@ test "failed clipboard writes restore ordering, ids and image blobs" {
         let reopened = cliptools.Store.open(dir)?
         assert reopened.entries.len() == 2u64
         assert std.sys.Fs.exists(blob)?
+    }
+}
+
+test "case-insensitive matches keep original byte boundaries across scripts" {
+    assert cliptools.match_position("账单A中文", "a中文") == .Some(6u64)
+    assert cliptools.match_position("账单İstanbul istanbul", "istanbul") == .Some(6u64)
+    assert cliptools.match_position("前缀K值", "k值") == .Some(6u64)
+    assert cliptools.match_position("İÄΣ", "σ") == .Some(4u64)
+    assert cliptools.match_position("中文测试", "文测") == .Some(3u64)
+    assert cliptools.match_position("中文测试", "没有") is .None
+    let mixed = "甲乙丙丁📝STATUS完成了"
+    let pos = cliptools.match_position(mixed, "status") ?? 0u64
+    assert cliptools.excerpt(mixed, pos, 2u64, 9u64) == "…丁📝STATUS完…"
+}
+
+test "a list preview has full length but contains neither rich payload nor the full document" {
+    let store = cliptools.Store {}
+    let long = ""
+    for _ in 0u64..750u64 { long.push("文") }
+    long.push("订单A")
+    store.entries.push(cliptools.ClipboardEntry {
+        id: 3i64, kind: .RichText, text: .Some(long.clone()), html: .Some("<p>a</p>"), rtf: .Some("rtf"), text_length: 753u64
+    })
+    let page = store.history_page(10i64, 0i64, "订单a", .All)
+    assert page.total == 1i64
+    assert page.entries[0].text_length == 753u64
+    assert page.entries[0].html is .None && page.entries[0].rtf is .None
+    assert (page.entries[0].text ?? "").ends_with("订单A")
+    let full = store.get(3i64) ?? cliptools.ClipboardEntry {}
+    assert full.text == .Some(long) && full.rtf == .Some("rtf")
+}
+
+test "history preserves original rich text, source, and escaped Unicode paths across disk writes" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-rich-roundtrip")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let store = cliptools.Store.open(dir)?
+        let rich = cliptools.NewEntry {
+            kind: .RichText, source: "编辑器.exe", content_hash: "rich"
+            text: .Some("多行\r\n\t\"引号\"\\文件\u{1}📝")
+            html: .Some("<b title=\"内容\">文字</b>\r\n")
+            rtf: .Some("{\\rtf1\\ansi example}")
+        }
+        let id = inserted_id(try_record(mut store, rich, 100i64))
+        let _ = store.toggle_pin(id)?
+        let paths: Vec<str> = ["C:\\资料\\申请单 1.pdf", "C:\\图片\\截图📝.png"]
+        let _ = store.record(cliptools.NewEntry { kind: .Files, files: paths.clone(), content_hash: "files" }, 101i64)?
+        let reopened = cliptools.Store.open(dir)?
+        assert reopened.entries[0].files == paths
+        let item = reopened.entries[1].clone()
+        assert item.id == id && item.kind is .RichText && item.pinned
+        assert item.text == rich.text && item.html == rich.html && item.rtf == rich.rtf
+        assert item.source == rich.source && item.content_hash == rich.content_hash
+        assert item.text_length == std.text.char_count(rich.text ?? "")
     }
 }

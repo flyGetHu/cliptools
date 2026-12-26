@@ -32,7 +32,7 @@ test "delete clears search and help/quit overlays own escape" {
     assert !s.confirm_quit && s.visible
 }
 
-test "right arrow opens the viewer only for image entries" {
+test "right arrow chooses the image or text viewer for the current entry" {
     let s = cliptools.ui.State {
         clip_detail: .Some(cliptools.ClipboardEntry {
             kind: .Files
@@ -49,7 +49,7 @@ test "right arrow opens the viewer only for image entries" {
         clip_detail: .Some(cliptools.ClipboardEntry { kind: .Text, text: .Some("hello") })
     }
     dispatch(mut text, .OpenSelectedImage)
-    assert text.image_view is .None
+    assert text.image_view is .None && text.text_view
 }
 
 test "arrow selection and paste work while search is active" {
@@ -108,7 +108,7 @@ test "search window centers the match and respects unicode widths" {
         assert snippet.contains("NEEDLE_MID")
         assert snippet.starts_with("…")
         assert snippet.ends_with("…")
-        assert cliptools.char_count(snippet) <= 46u64
+        assert std.text.char_count(snippet) <= 46u64
     } else {
         assert false
     }
@@ -220,7 +220,7 @@ test "multi-select merges selected clipboard entries in order" {
     assert merged == "first\nsecond\nthird"
 }
 
-test "keyboard selection stays near the top of the variable-height list window" {
+test "keyboard selection moves the rendered slice only when reaching its edge" {
     let s = cliptools.ui.State {}
     for i in 1..30u64 {
         s.clip_entries.push(cliptools.ClipboardEntry { id: i.to_i64() })
@@ -230,7 +230,7 @@ test "keyboard selection stays near the top of the variable-height list window" 
         cliptools.ui.move_selection(mut s, 1i64)
     }
     assert s.clip_selected == 16i64
-    assert s.clip_window_start == 14u64
+    assert s.clip_window_start == 7u64
     cliptools.ui.move_selection_edge(mut s, true)
     assert s.clip_selected == 29i64
     assert s.clip_window_start == 20u64
@@ -258,11 +258,11 @@ test "pasting a curl command imports only and history search ignores case" {
     let row = cliptools.http.HttpHistoryEntry { id: 2i64, request: cliptools.ui.http_request_from_state(s) }
     s.http_store.entries.push(row)
     dispatch(mut s, .HttpSearch { value: "ITems" })
-    assert s.http_list_total == 1i64
+    assert s.http_list_indices.len() == 1u64
     dispatch(mut s, .HttpSearch { value: "get" })
-    assert s.http_list_total == 0i64
+    assert s.http_list_indices.is_empty()
     dispatch(mut s, .HttpSearch { value: "post" })
-    assert s.http_list_total == 1i64
+    assert s.http_list_indices.len() == 1u64
 }
 
 test "pretty JSON response keeps original content and skips truncated data" {
@@ -381,4 +381,87 @@ test "an activated panel tolerates a brief focus transition while opening" {
     assert !cliptools.ui.panel_lost_focus(mut s, false, 200u32)
     assert !cliptools.ui.panel_lost_focus(mut s, true, 500u32)
     assert cliptools.ui.panel_lost_focus(mut s, false, 600u32)
+}
+
+test "paging and wheel follow the measured rows including a short last page" {
+    let s = cliptools.ui.State { clip_rows: cliptools.ui.visible_clip_rows(248.0, false) }
+    assert s.clip_rows == 5u64
+    assert cliptools.ui.visible_clip_rows(248.0, true) < s.clip_rows
+    for i in 1u64..13u64 { s.clip_entries.push(cliptools.ClipboardEntry { id: i.to_i64() }) }
+    s.clip_selected = 1i64
+    dispatch(mut s, .ClipPage { delta: 1i64 })
+    assert s.clip_window_start == 5u64 && s.clip_selected == 6i64
+    dispatch(mut s, .MoveSelectionEdge { end: true })
+    assert s.clip_selected == 12i64 && s.clip_window_start == 7u64
+    dispatch(mut s, .QuickPaste { index: 0u64 })
+    assert s.pending_paste_entry == 8i64
+    s.pending_paste_entry = 0i64
+    s.clip_window_start = 0u64
+    dispatch(mut s, .QuickPaste { index: 5u64 })
+    assert s.pending_paste_entry == 0i64
+    s.clip_rows = 9u64
+    cliptools.ui.ensure_clip_visible(mut s)
+    assert s.clip_window_start == 3u64
+    s.clip_rows = 2u64
+    cliptools.ui.scroll_history(mut s, 100i64)
+    assert s.clip_window_start == 10u64 && s.clip_selected == 12i64
+}
+
+test "shift selection shrinks in reverse and cannot leak into a new search" {
+    let s = cliptools.ui.State {}
+    for i in 1u64..5u64 {
+        s.store.entries.push(cliptools.ClipboardEntry { id: i.to_i64(), text: .Some("文本${i}") })
+    }
+    cliptools.ui.refresh_clipboard_select_first(mut s)
+    dispatch(mut s, .ClipMultiStep { delta: 1i64 })
+    dispatch(mut s, .ClipMultiStep { delta: 1i64 })
+    dispatch(mut s, .ClipMultiStep { delta: -1i64 })
+    assert s.clip_multi.len() == 2u64 && s.clip_selected == 2i64
+    dispatch(mut s, .ClipMultiStep { delta: -1i64 })
+    assert s.clip_multi.is_empty() && s.clip_selected == 1i64
+    dispatch(mut s, .ClipMultiToggle { id: 4i64 })
+    assert cliptools.ui.merge_selected_text(s) == "文本1\n文本4"
+    dispatch(mut s, .ClipQueryChanged { value: "文本3" })
+    assert s.clip_multi.is_empty() && s.clip_selected == 3i64
+}
+
+test "Chinese filenames and mixed URL input stay on UTF-8 boundaries" {
+    assert cliptools.ui.file_basename("D:\\项目\\报表📝.xlsx") == "报表📝.xlsx"
+    assert cliptools.ui.file_basename("/资料/报价单") == "报价单"
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
+    dispatch(mut s, .HttpUrlChanged { value: "https://example.org/api/杭州" })
+    assert s.http_url.ends_with("杭州")
+    let cmd = "网址中文CURL.EXE https://example.org/path"
+    assert cliptools.ui.curl_command_start(cmd) == .Some(12u64)
+}
+
+test "paired JSON view tracks removed lines and leaves the source unchanged" {
+    let source = r#"{"a":[],"old":true,"b":4}"#
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_JSON, json_text: source.clone() }
+    dispatch(mut s, .JsonDiffToggle)
+    assert s.json_diff_open && s.json_diff_clipboard && s.json_diff_error.is_empty()
+    dispatch(mut s, .JsonDiffMode { mode: cliptools.ui.DIFF_EDIT })
+    assert s.json_diff_reveal
+    dispatch(mut s, .JsonDiffRightChanged { value: r#"{"a":[],"b":5,"c":2}"# })
+    assert s.json_diff_removed.len() == 3u64 && s.json_diff_removed[2] == 1u8
+    dispatch(mut s, .Escape)
+    assert s.json_diff_mode == cliptools.ui.DIFF_TABLE
+    s.json_diff_rows = 2u64
+    dispatch(mut s, .JsonDiffMove { delta: 20i64 })
+    assert s.json_diff_selected == 2u64 && s.json_diff_window_start == 1u64
+    dispatch(mut s, .Escape)
+    assert !s.json_diff_open && !s.json_diff_reveal && s.json_diff_left.is_empty() && s.json_diff_removed.is_empty()
+    assert s.json_text == source && !s.json_draft_dirty
+}
+
+test "JSON diff pages advance the entire visible list and keep the selected row" {
+    let s = cliptools.ui.State { json_text: "{}", json_diff_rows: 2u64 }
+    dispatch(mut s, .JsonDiffToggle)
+    dispatch(mut s, .JsonDiffRightChanged { value: r#"{"a":1,"b":2,"c":3,"d":4,"e":5}"# })
+    dispatch(mut s, .JsonDiffMove { delta: 2i64 })
+    assert s.json_diff_window_start == 2u64 && s.json_diff_selected == 2u64
+    dispatch(mut s, .JsonDiffMove { delta: 2i64 })
+    assert s.json_diff_window_start == 3u64 && s.json_diff_selected == 4u64
+    dispatch(mut s, .JsonDiffMove { delta: -2i64 })
+    assert s.json_diff_window_start == 1u64 && s.json_diff_selected == 2u64
 }

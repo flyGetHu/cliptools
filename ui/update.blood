@@ -4,16 +4,18 @@ namespace cliptools.ui
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Noop => ()
-        .Tick => s.tick_count += 1u64
         .FeaturePicked { feature } => show_feature(mut s, feature)
         .FocusPrimary => s.focus_field_ticks = 3u64
         .QuitApp => s.quit = true
-        .ToggleHelp => s.help_open = !s.help_open
+        .ToggleHelp => {
+            s.help_open = !s.help_open
+            if !s.help_open { s.focus_field_ticks = 2u64 }
+        }
         .ConfirmQuit => s.confirm_quit = true
         .CancelQuit => s.confirm_quit = false
         .HidePanel => {
             s.visible = false
-            s.json_diff_open = false
+            close_json_diff(mut s)
             s.confirm_clear = false
             s.image_view = .None
             s.help_open = false
@@ -36,13 +38,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             refresh_clipboard_select_first(mut s)
             s.focus_field_ticks = 3u64
         }
-        .EntryClicked { id, multi } => {
-            if multi {
-                toggle_multi(mut s, id)
-            } else {
-                s.clip_multi = []
-                handle_entry_click(mut s, id)
-            }
+        .EntryClicked { id } => {
+            s.clip_multi = []
+            handle_entry_click(mut s, id)
             s.focus_field_ticks = 3u64
         }
         .ClipMultiToggle { id } => {
@@ -62,32 +60,16 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.focus_field_ticks = 0u64
         }
         .OpenSelectedImage => {
-            let detail = s.clip_detail.clone()
-            if detail is .Some(entry) {
+            if s.clip_detail is .Some(entry) {
                 if thumb_path_for(entry) is .Some(path) {
                     s.image_view = .Some(ImageViewer { path })
                     s.focus_field_ticks = 0u64
-                } else if (entry.kind is .Text || entry.kind is .RichText) && needs_expand(entry.text ?? "", 96u64) {
-                    s.text_view = true
-                    s.text_view_bound = false
-                    s.text_find_open = false
-                    s.text_find_text = ""
-                    s.text_find_miss = false
-                    s.focus_field_ticks = 0u64
-                }
+                } else if !(entry.kind is .Image) { open_text_view(mut s) }
             }
         }
-        .OpenTextViewer => {
-            s.text_view = true
-            s.text_view_bound = false
-            s.text_find_open = false
-            s.text_find_text = ""
-            s.text_find_miss = false
-            s.focus_field_ticks = 0u64
-        }
+        .OpenTextViewer => open_text_view(mut s)
         .CloseTextViewer => {
             s.text_view = false
-            s.text_view_bound = false
             s.text_find_open = false
             s.text_find_miss = false
             s.focus_field_ticks = 3u64
@@ -149,7 +131,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .QuickPaste { index } => {
             let pos = s.clip_window_start + index
-            if index < CLIP_WINDOW && pos < s.clip_entries.len() {
+            if index < s.clip_rows && pos < s.clip_entries.len() {
                 s.pending_paste_entry = s.clip_entries[pos].id
             }
         }
@@ -316,27 +298,18 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .JsonDiffToggle => {
             if s.json_diff_open {
-                s.json_diff_open = false
-                s.json_diff_error = ""
-                s.json_diff_report = .None
+                close_json_diff(mut s)
                 s.focus_field_ticks = 3u64
-            } else {
-                s.json_diff_open = true
-                s.json_diff_mode = 0u64
-                s.json_diff_selected = 0u64
-                s.json_diff_window_start = 0u64
-                s.json_diff_clipboard = true
-                refresh_json_diff(mut s)
-            }
+            } else { open_json_diff(mut s) }
         }
         .JsonDiffImportClipboard => s.json_diff_clipboard = true
         .JsonDiffMode { mode } => {
+            s.json_diff_reveal = mode == DIFF_EDIT && s.json_diff_mode != mode
             s.json_diff_mode = mode
-            s.focus_field_ticks = if mode == 1u64 { 1u64 } else { 0u64 }
+            s.focus_field_ticks = if mode == DIFF_EDIT { 1u64 } else { 0u64 }
         }
         .JsonDiffPick { index } => s.json_diff_selected = index
-        .JsonDiffNext => diff_move(mut s, 1i64)
-        .JsonDiffPrev => diff_move(mut s, -1i64)
+        .JsonDiffMove { delta } => diff_move(mut s, delta)
         .JsonDiffRightChanged { value } => {
             s.json_diff_right = value
             refresh_json_diff(mut s)
@@ -513,7 +486,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .HttpImportCurlClipboard => s.pending_import_curl = true
     }
-    if s.visible && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS {
+    if s.visible && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS {
         let target = if s.text_view && s.text_find_open {
             ui.key("viewer_root").child("text_viewer").child("text_viewer_sheet").child("text_find_bar").child("query")
         } else if s.feature == FEATURE_JSON && s.finding {

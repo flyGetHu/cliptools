@@ -78,7 +78,7 @@ priv fn write_pretty(value: Value, depth: u64, mut out: str) {
             let i: u64 = 0u64
             while i < items.len() {
                 indent(depth + 1u64, mut out)
-                write_pretty(items[i].clone(), depth + 1u64, mut out)
+                write_pretty(items[i], depth + 1u64, mut out)
                 if i + 1u64 < items.len() { out.push(",") }
                 out.push("\n")
                 i += 1u64
@@ -97,7 +97,7 @@ priv fn write_pretty(value: Value, depth: u64, mut out: str) {
                 indent(depth + 1u64, mut out)
                 out.push(cliptools.json_quote(fields[i].key))
                 out.push(": ")
-                write_pretty(fields[i].value.clone(), depth + 1u64, mut out)
+                write_pretty(fields[i].value, depth + 1u64, mut out)
                 if i + 1u64 < fields.len() { out.push(",") }
                 out.push("\n")
                 i += 1u64
@@ -134,7 +134,7 @@ priv fn write_compact(value: Value, mut out: str) {
             let i: u64 = 0u64
             while i < items.len() {
                 if i > 0u64 { out.push(",") }
-                write_compact(items[i].clone(), mut out)
+                write_compact(items[i], mut out)
                 i += 1u64
             }
             out.push("]")
@@ -146,7 +146,7 @@ priv fn write_compact(value: Value, mut out: str) {
                 if i > 0u64 { out.push(",") }
                 out.push(cliptools.json_quote(fields[i].key))
                 out.push(":")
-                write_compact(fields[i].value.clone(), mut out)
+                write_compact(fields[i].value, mut out)
                 i += 1u64
             }
             out.push("}")

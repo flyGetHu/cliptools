@@ -18,8 +18,7 @@ priv fn request_field(mut v: ui.View<Msg>, s: State, key: str, label: str, value
 
 pub fn draw_http(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
-    let root_st = v.style(ui.Style { pad: ui.Insets.all(14.0) })
-    v.col("http_view", ui.Box { h: .Fill, w: .Fill, gap: 8.0, style: root_st }, { mut v =>
+    v.col("http_view", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }, { mut v =>
         if s.http_visit is .Some(_) { draw_visit(mut v, s, t) }
         let area_st = panel_style(mut v, t, 12.0)
         let has_response = s.http_response is .Some(_)
@@ -69,13 +68,13 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     v.text("http_feedback", s.http_message, st)
                     v.spacer("message_gap", .Fill, .Fixed { pt: 1.0 })
                 }
-                if has_response || s.http_list_mode != HTTP_LIST_RESPONSE {
+                if has_response || expanded {
                     action_button(mut v, "http_expand", if expanded { "收起请求" } else { "展开请求" }, .Secondary, false, .HttpExpandToggle, s.dark_mode)
                 }
-                if s.http_list_mode != HTTP_LIST_RESPONSE {
+                if s.http_list_mode != HTTP_LIST_RESPONSE && !expanded {
                     action_button(mut v, "http_resp_tab", if has_response { "返回响应" } else { "返回请求" }, .Ghost, false, .HttpListMode { mode: HTTP_LIST_RESPONSE }, s.dark_mode)
                 }
-                action_button(mut v, "http_hist", "历史 ${s.http_history_count}", if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
+                action_button(mut v, "http_hist", "历史 ${s.http_store.entries.len().to_i64()}", if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
                 action_button(mut v, "http_fav", "收藏 ${s.http_favorite_count}", if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
             })
             if s.http_insecure {
@@ -153,9 +152,9 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let favorites = s.http_list_mode == HTTP_LIST_FAVORITES
     v.row("http_hist_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
         section_label(mut v, "http_hist_title", if favorites { "收藏请求" } else { "历史请求" }, t)
-        small_label(mut v, "http_hist_count", "${s.http_list_total} 条", t)
+        small_label(mut v, "http_hist_count", "${s.http_list_indices.len()} 条", t)
         v.spacer("http_hist_gap", .Fill, .Fixed { pt: 1.0 })
-        if !favorites && s.http_history_count > s.http_favorite_count {
+        if !favorites && s.http_store.entries.len().to_i64() > s.http_favorite_count {
             if s.http_clear_confirm {
                 action_button(mut v, "http_hist_clear_yes", "确认清空未收藏", .Danger, false, .HttpHistoryClearConfirm, s.dark_mode)
                 action_button(mut v, "http_hist_clear_no", "取消", .Ghost, false, .HttpHistoryClearCancel, s.dark_mode)
@@ -166,58 +165,57 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     })
     let search = field_spec(mut v, t, .Fill)
     request_field(mut v, s, "history_search", "搜索 URL 或请求方法", s.http_search, search, |move value| .HttpSearch { value })
-    small_label(mut v, "http_hist_hint", "↑↓ 选择    Enter 载入    Ctrl+P 收藏    Ctrl+Shift+D 删除    Esc 返回", t)
-    let total = s.http_list_entries.len()
-    let start = if s.http_list_window_start < total { s.http_list_window_start } else { 0u64 }
-    let count = if total > start {
-        let left = total - start
-        if left > HTTP_HISTORY_WINDOW { HTTP_HISTORY_WINDOW } else { left }
-    } else { 0u64 }
-    let end = start + count
-    v.scroll("http_hist_list", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }, { mut v =>
+    let total = s.http_list_indices.len()
+    let start = s.http_list_window_start
+    let end = std.num.min(start + s.http_rows, total)
+    v.col("http_hist_list", ui.Box { w: .Fill, h: .Fill }, { mut v =>
         if total == 0u64 {
             small_label(mut v, "http_hist_empty", if s.http_search.len > 0u64 { "没有匹配的请求" } else if favorites { "在历史中选择请求，按 Ctrl+P 收藏" } else { "发送请求后，记录会出现在这里" }, t)
         }
-        let i = 0u64
-        while i < count {
-            let entry = s.http_list_entries[start + i].clone()
-            let active = entry.id == s.http_list_selected
-            let row_st = v.style(ui.Style {
-                bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, 0.22) } else { t.surface })
-                hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.08))
-                radius: 6.0
-                pad: ui.Insets.xy(8.0, 4.0)
-            })
-            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 6.0, style: row_st }, { mut v =>
-                v.on_click(.HttpHistoryLoad { id: entry.id })
-                let method_st = text_style(mut v, accent_ink(s.dark_mode), 11.5, ui.FACE_SEMIBOLD)
-                v.col("meta", ui.Box { w: .Fixed { pt: 54.0 }, gap: 1.0 }, { mut v =>
-                    v.text("method", entry.request.method, method_st)
-                    if entry.favorite {
-                        let pin_st = text_style(mut v, accent_ink(s.dark_mode), 11.0, ui.FACE_MEDIUM)
-                        v.text("fav", "收藏", pin_st)
-                    }
-                })
-                let body_st = text_style(mut v, t.text, 12.5, ui.FACE_REGULAR)
-                let muted_st = text_style(mut v, t.muted, 11.0, ui.FACE_REGULAR)
-                v.col("body", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
-                    v.text("url", one_line(entry.request.url, 70u64), body_st)
-                    v.text("saved", entry.saved_at, muted_st)
-                })
-                action_button(mut v, "hist_fav", if entry.favorite { "取消收藏" } else { "收藏" }, .Ghost, false, .HttpHistoryFavorite { id: entry.id }, s.dark_mode)
-                action_button(mut v, "hist_del", "删除", .Ghost, false, .HttpHistoryDelete { id: entry.id }, s.dark_mode)
-            })
-            i += 1u64
+        for i in start..end {
+            draw_history_row(mut v, s.http_store.entries[s.http_list_indices[i]], i, s, t)
         }
     })
-    if total > HTTP_HISTORY_WINDOW {
-        v.row("http_hist_pager", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            small_label(mut v, "http_hist_range", "${start + 1u64}-${end} / ${total}", t)
-            v.spacer("http_hist_pager_gap", .Fill, .Fixed { pt: 1.0 })
+    v.on_input(|move e| {
+        if e.kind is .Wheel { dy, .. } && dy != 0.0 {
+            return .Send(.HttpHistoryMove { delta: if dy > 0.0 { 1i64 } else { -1i64 } })
+        }
+        .Pass
+    })
+    v.row("http_hist_pager", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }, { mut v =>
+        small_label(mut v, "http_hist_hint", "↑ ↓  选择    Enter  载入    Ctrl+P  收藏", t)
+        v.spacer("http_hist_pager_gap", .Fill, .Fixed { pt: 1.0 })
+        if total > s.http_rows {
             action_button(mut v, "http_hist_prev", "上页", .Ghost, start == 0u64, .HttpHistoryPage { delta: -1i64 }, s.dark_mode)
+            small_label(mut v, "http_hist_range", "${start + 1u64}–${end} / ${total}", t)
             action_button(mut v, "http_hist_next", "下页", .Ghost, end >= total, .HttpHistoryPage { delta: 1i64 }, s.dark_mode)
+        }
+    })
+}
+
+priv const HTTP_ROW_HEIGHT: f32 = 48.0
+
+priv fn draw_history_row(mut v: ui.View<Msg>, entry: cliptools.http.HttpHistoryEntry, index: u64, s: State, t: ui.Theme) {
+    let active = entry.id == s.http_list_selected
+    let row_st = v.style(ui.Style {
+        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if s.dark_mode { 0.20 } else { 0.11 }) } else { t.surface })
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+        radius: 7.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.row_ix(index, ui.Box { w: .Fill, h: .Fixed { pt: HTTP_ROW_HEIGHT }, align: .Center, gap: 8.0, style: row_st }, { mut v =>
+        v.on_click(.HttpHistoryLoad { id: entry.id })
+        let ink = method_ink(s.dark_mode, entry.request.method)
+        let method_st = text_style(mut v, ink, 12.0, ui.FACE_SEMIBOLD)
+        v.text_box("method", entry.request.method, .Fixed { pt: 58.0 }, .Hug, method_st)
+        let body_st = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
+        v.col("body", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
+            v.text_box("url", fit_line(entry.request.url, ((v.width() - 280.0) / 7.0).to_u64()), .Fill, .Fixed { pt: 18.0 }, body_st)
+            small_label(mut v, "saved", entry.saved_at, t)
         })
-    }
+        action_button(mut v, "hist_fav", if entry.favorite { "取消收藏" } else { "收藏" }, .Ghost, false, .HttpHistoryFavorite { id: entry.id }, s.dark_mode)
+        action_button(mut v, "hist_del", "删除", .Ghost, false, .HttpHistoryDelete { id: entry.id }, s.dark_mode)
+    })
 }
 
 priv fn draw_headers(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
@@ -337,16 +335,13 @@ priv fn draw_options(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.http_response is .Some(r) {
         let cut = if r.truncated { " · 已截断" } else { "" }
-        let status_word = if r.status >= 500u32 { "服务端错误" }
-            else if r.status >= 400u32 { "客户端错误" }
-            else if r.status >= 300u32 { "重定向" }
-            else if r.status >= 200u32 { "成功" }
-            else { "信息" }
-        let status_line = "HTTP ${r.status} ${cliptools.http.status_text(r.status)} · ${status_word} · ${r.duration_ms} ms · ${r.size} 字节${cut}"
+        let compact = v.width() < COMPACT_WIDTH
+        let status_line = if compact { "${r.status}" } else { "${r.status} ${cliptools.http.status_text(r.status)}" }
         v.row("http_resp_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let ink = status_ink(s.dark_mode, r.status >= 400u32, r.status >= 300u32)
             let st = text_style(mut v, ink, 13.0, ui.FACE_SEMIBOLD)
             v.text("http_status", status_line, st)
+            small_label(mut v, "metrics", "${r.duration_ms} ms   ·   ${r.size} 字节${cut}", t)
             v.spacer("http_resp_head_gap", .Fill, .Fixed { pt: 1.0 })
             if s.http_pretty is .Some(_) {
                 action_button(mut v, "raw", if s.http_raw { "格式化" } else { "查看原文" }, .Ghost, false, .HttpRawToggle, s.dark_mode)
@@ -369,10 +364,12 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 action_button(mut v, "close", "关闭", .Ghost, false, .RespFind, s.dark_mode)
             })
         }
-        let url_st = text_style(mut v, t.muted, 11.5, s.mono_face)
-        v.scroll("url_scroll", ui.Box { w: .Fill, max_h: 42.0 }, { mut v =>
-            v.text("http_resp_url", r.url, url_st)
-        })
+        if r.url != s.http_url {
+            let url_st = text_style(mut v, t.muted, 11.5, s.mono_face)
+            v.scroll("url_scroll", ui.Box { w: .Fill, max_h: 42.0 }, { mut v =>
+                v.text("http_resp_url", r.url, url_st)
+            })
+        }
         if s.http_show_headers {
             let headers_text = ""
             for header in r.headers {
@@ -406,7 +403,7 @@ priv fn method_ink(dark: bool, method: str) -> ui.Color {
     if method == "DELETE" {
         ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
     } else if method == "POST" {
-        ui.Color.from_rgb(if dark { 0xBF5AF2u32 } else { 0x8944ABu32 }, 1.0)
+        ui.Color.from_rgb(if dark { 0xD4A1FFu32 } else { 0x743399u32 }, 1.0)
     } else {
         accent_ink(dark)
     }

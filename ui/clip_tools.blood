@@ -32,25 +32,37 @@ pub fn has_id(ids: Vec<i64>, id: i64) -> bool {
 }
 
 pub fn toggle_multi(mut s: State, id: i64) {
+    if s.clip_selected == 0i64 || id == 0i64 { return }
+    if s.clip_multi.is_empty() { s.clip_multi.push(s.clip_selected) }
     if has_id(s.clip_multi, id) {
-        let next: Vec<i64> = []
+        let remaining: Vec<i64> = []
         for other in s.clip_multi {
-            if other != id { next.push(other) }
+            if other != id { remaining.push(other) }
         }
-        s.clip_multi = next
+        s.clip_multi = remaining
+        if !s.clip_multi.is_empty() { s.clip_selected = s.clip_multi[s.clip_multi.len() - 1u64] }
     } else {
         s.clip_multi.push(id)
+        s.clip_selected = id
     }
-    s.clip_selected = id
+    if s.clip_multi.len() < 2u64 { s.clip_multi = [] }
+    ensure_clip_visible(mut s)
+    s.last_click_id = 0i64
     refresh_detail(mut s)
     s.clip_status = ""
 }
 
 pub fn extend_multi(mut s: State, delta: i64) {
-    if s.clip_multi.len() == 0u64 { s.clip_multi.push(s.clip_selected) }
+    let prev = s.clip_selected
+    if prev == 0i64 { return }
     move_selection(mut s, delta)
-    if !has_id(s.clip_multi, s.clip_selected) { s.clip_multi.push(s.clip_selected) }
-    ensure_clip_visible_top(mut s)
+    if prev == s.clip_selected { return }
+    if s.clip_multi.is_empty() { s.clip_multi.push(prev) }
+    let n = s.clip_multi.len()
+    if n >= 2u64 && s.clip_multi[n - 2u64] == s.clip_selected && s.clip_multi[n - 1u64] == prev {
+        let _ = s.clip_multi.pop() ?? 0i64
+        if s.clip_multi.len() == 1u64 { s.clip_multi = [] }
+    } else if !has_id(s.clip_multi, s.clip_selected) { s.clip_multi.push(s.clip_selected) }
 }
 
 pub fn paste_multi(mut s: State) {

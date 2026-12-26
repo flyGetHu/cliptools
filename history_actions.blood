@@ -3,9 +3,7 @@ namespace cliptools
 pub fn Store.get(store: Store, id: i64) -> Option<ClipboardEntry> {
     for entry in store.entries {
         if entry.id == id {
-            let found = entry.clone()
-            found.text_length = if found.text is .Some(t) { char_count(t) } else { 0u64 }
-            return .Some(found)
+            return .Some(entry.clone())
         }
     }
     .None
@@ -33,17 +31,15 @@ pub const DAY_MS: i64 = 86400000i64
 
 pub fn Store.prune(mut store: Store, before: Option<i64>) -> bool needs { std.sys.Fs } fails { StoreError } {
     let victims: Vec<ClipboardEntry> = []
-    let keep: Vec<ClipboardEntry> = []
-    for item in store.entries {
-        let expired = match before {
-            .Some(cutoff) => item.created_at >= FIRST_EPOCH_MS && item.created_at < cutoff
-            .None => true
-        }
-        if expired && !item.pinned { victims.push(item.clone()) }
-        else { keep.push(item.clone()) }
+    let i = store.entries.len()
+    while i > 0u64 {
+        i -= 1u64
+        if store.entries[i].pinned { continue }
+        let created = store.entries[i].created_at
+        if before is .Some(cutoff) && (created < FIRST_EPOCH_MS || created >= cutoff) { continue }
+        victims.push(store.entries.remove(i) ?? continue)
     }
-    if victims.len() == 0u64 { return false }
-    store.entries = keep
+    if victims.is_empty() { return false }
     try { persist(store)? } catch { StoreError { message } => {
         for item in victims { insert_sorted(mut store.entries, item) }
         fail StoreError { message }
