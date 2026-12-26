@@ -52,6 +52,24 @@ test "right arrow chooses the image or text viewer for the current entry" {
     assert text.image_view is .None && text.text_view
 }
 
+test "preview locates the list query once and copying its entry keeps the list selection" {
+    let s = cliptools.ui.State {
+        clip_detail: .Some(cliptools.ClipboardEntry { id: 7i64, kind: .Text, text: .Some("first\nneedle") })
+        clip_query: "  needle "
+        clip_selected: 7i64
+        clip_multi: [3i64, 7i64]
+    }
+    dispatch(mut s, .OpenSelectedImage)
+    assert s.text_view && !s.text_find_open && s.text_find_next && s.text_find_text == "needle"
+    dispatch(mut s, .CopyEntry { id: 7i64 })
+    assert s.pending_copy_entry == 7i64 && s.pending_copy_text is .None
+    dispatch(mut s, .CloseTextViewer)
+    assert s.clip_query == "  needle " && s.clip_selected == 7i64 && s.clip_multi.len() == 2u64
+    s.clip_query = ""
+    dispatch(mut s, .OpenTextViewer)
+    assert !s.text_find_next && s.text_find_text.is_empty()
+}
+
 test "arrow selection and paste work while search is active" {
     let s = cliptools.ui.State {
         clip_query: "needle"
@@ -304,7 +322,7 @@ test "history tools are offered only for usable text and never overwrite a draft
     assert cliptools.ui.clip_tool(entry) is .None
     entry.kind = .RichText
     let s = cliptools.ui.State {
-        clip_tool: cliptools.ui.clip_tool(entry), clip_category: .Star, clip_window_start: 7u64
+        clip_tool: cliptools.ui.clip_tool(entry), clip_detail: .Some(entry.clone()), clip_category: .Star, clip_window_start: 7u64
         clip_query: "1", clip_selected: 42i64, json_text: "1", json_expr: ".a", json_original: .Some(r#"{"a":1}"#)
     }
     dispatch(mut s, .OpenClipTool)
@@ -454,6 +472,20 @@ test "Chinese filenames and mixed URL input stay on UTF-8 boundaries" {
     assert cliptools.ui.curl_command_start(cmd) == .Some(12u64)
 }
 
+test "a suspended JSON search leaves focus to the diff editor and resumes on return" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_JSON, visible: true, json_text: "123" }
+    dispatch(mut s, .JsonFind)
+    dispatch(mut s, .JsonFindChanged { value: "12" })
+    dispatch(mut s, .JsonDiffToggle)
+    dispatch(mut s, .JsonDiffMode { mode: cliptools.ui.DIFF_EDIT })
+    assert s.focus_field_ticks > 0u64
+    dispatch(mut s, .Escape)
+    dispatch(mut s, .Escape)
+    assert !s.json_diff_open && s.finding && s.find_text == "12"
+    dispatch(mut s, .Escape)
+    assert !s.finding && s.json_text == "123"
+}
+
 test "paired JSON view tracks removed lines and leaves the source unchanged" {
     let source = r#"{"a":[],"old":true,"b":4}"#
     let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_JSON, json_text: source.clone() }
@@ -483,4 +515,18 @@ test "JSON diff pages advance the entire visible list and keep the selected row"
     assert s.json_diff_window_start == 3u64 && s.json_diff_selected == 4u64
     dispatch(mut s, .JsonDiffMove { delta: -2i64 })
     assert s.json_diff_window_start == 1u64 && s.json_diff_selected == 2u64
+}
+
+test "macOS MCP setup quotes paths for the shell without changing JSON" {
+    let s = cliptools.ui.State {}
+    s.macos = true
+    s.api.app_path = "/Applications/cliptools.app/Contents/MacOS/cliptools"
+    s.data_dir = "/tmp/clip tools' test"
+    s.api.custom_data = true
+    let command = cliptools.ui.mcp_setup(s, true)
+    assert command.contains(r#"'CLIPTOOLS_DATA_DIR=/tmp/clip tools'\'' test'"#)
+    assert command.ends_with("cliptools' --mcp")
+    let config = cliptools.ui.mcp_setup(s, false)
+    assert config.contains("/tmp/clip tools' test")
+    assert !config.contains("\\\\")
 }

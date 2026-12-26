@@ -5,7 +5,7 @@ priv const HTTP_FAILED: i32 = 3i32
 priv const SWITCHED: u32 = 101u32
 priv const WS_LOG_LIMIT: u64 = 1048576u64
 
-priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs { std.sys.Fs, cliptools.Win } {
+priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs { std.sys.Fs, cliptools.Platform } {
     let now = cliptools.epoch_ms()
     let saved_at = cliptools.format_local_time(now)
     if s.http_store.path.is_empty() { open_http_history(mut s) }
@@ -18,7 +18,7 @@ priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs
     }
 }
 
-priv fn send_request(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpError } {
+priv fn send_request(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpError } {
     let template = http_request_from_state(s)
     if !cliptools.http.valid_expect_status(template.method, s.api.expect_status.trim()) {
         fail cliptools.http.HttpError { message: "预期状态码无效，请检查「测试」" }
@@ -27,7 +27,7 @@ priv fn send_request(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { c
     let vars = if s.api.load_error.is_empty() { active_vars(s.api) } else { [] }
     if s.api.ws_state == WS_OPEN {
         let text = cliptools.http.interpolate(template.body, s.api.ws_vars)?
-        if cliptools.Win.ws_send(text) == 0i32 {
+        if cliptools.Platform.ws_send(text) == 0i32 {
             fail cliptools.http.HttpError { message: "消息发送失败，请检查连接和消息大小（上限 4 MiB）" }
         }
         return
@@ -47,7 +47,7 @@ priv fn send_request(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { c
     s.api.sent_json = s.api.json_check.clone()
     s.http_send_start_ms = s.clock_ms
     if req.method == "WS" {
-        if cliptools.Win.ws_connect(req.url, req.headers_blob, req.timeout_ms.to_u32(), if req.insecure { 1u32 } else { 0u32 }) != 1i32 {
+        if cliptools.Platform.ws_connect(req.url, req.headers_blob, req.timeout_ms.to_u32(), if req.insecure { 1u32 } else { 0u32 }) != 1i32 {
             fail cliptools.http.HttpError { message: "无法开始连接，请检查 WebSocket 地址和请求头" }
         }
         s.api.ws_vars = vars
@@ -103,26 +103,26 @@ priv fn socket_event(mut s: State, event: str) {
     s.http_response = .Some(row)
 }
 
-priv fn socket_effects(mut s: State) -> bool needs { cliptools.Win } {
+priv fn socket_effects(mut s: State) -> bool needs { cliptools.Platform } {
     if s.api.ws_state == WS_IDLE { return false }
     if s.api.ws_close {
         s.api.ws_close = false
-        cliptools.Win.ws_close()
+        cliptools.Platform.ws_close()
     }
     let changed = false
-    let state = cliptools.Win.ws_status()
+    let state = cliptools.Platform.ws_status()
     for _ in 0u64..16u64 {
-        let len = cliptools.Win.ws_event_len()
+        let len = cliptools.Platform.ws_event_len()
         if len == 0u64 { break }
         let raw = std.bytes.Bytes.zeroed(len)
         let dst: [u8] = raw.slice_mut(0u64, len)
-        let got = cliptools.Win.ws_event_read(mut dst)
+        let got = cliptools.Platform.ws_event_read(mut dst)
         if got == 0u64 { break }
         raw.truncate(got)
         socket_event(mut s, raw.into_str_lossy())
         changed = true
     }
-    if state != s.api.ws_state && (state != WS_IDLE || cliptools.Win.ws_event_len() == 0u64) {
+    if state != s.api.ws_state && (state != WS_IDLE || cliptools.Platform.ws_event_len() == 0u64) {
         if state == WS_IDLE { s.api.ws_vars = [] }
         s.api.ws_state = state
         changed = true
@@ -130,7 +130,7 @@ priv fn socket_effects(mut s: State) -> bool needs { cliptools.Win } {
     changed
 }
 
-priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let changed = false
     if s.api.pick_file {
         s.api.pick_file = false
@@ -145,7 +145,7 @@ priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Wi
     if s.api.export {
         s.api.export = false
         if s.http_response is .Some(r) && !r.truncated {
-            let rc = if r.original.is_empty() { cliptools.Win.response_save(r.body) } else { cliptools.Win.response_save(r.original) }
+            let rc = if r.original.is_empty() { cliptools.Platform.response_save(r.body) } else { cliptools.Platform.response_save(r.original) }
             if rc == 1i32 { s.http_message = "已保存响应正文" }
             else if rc < 0i32 { s.http_error = "保存失败，请检查文件权限和磁盘空间" }
         }

@@ -5,6 +5,30 @@ priv fn switch_editor(mut s: State, move action: TabMsg) {
     assert apply_work_tab(mut s)
 }
 
+test "only the macOS API window gives Cmd+W to its own tabs" {
+    for macos in [true, false] {
+        let spec = window_spec(State { workspace: true, macos })
+        assert spec.kind is .Standard { tabbed, .. } && tabbed == macos
+    }
+    let panel = window_spec(State { macos: true })
+    assert panel.kind is .FloatingPanel { .. }
+}
+
+test "cancelling a tab close restores only the body editor that issued the shortcut" {
+    let s = State { feature: FEATURE_HTTP, workspace: true, macos: true }
+    s.http_tab = TAB_BODY
+    s.http_body_type = BODY_RAW
+    s.api.dirty = true
+    s.tabs.resume_body = true
+    switch_editor(mut s, .Close)
+    switch_editor(mut s, .Cancel)
+    assert s.focus_body && !s.tabs.confirm_close
+    s.focus_body = false
+    switch_editor(mut s, .Close)
+    switch_editor(mut s, .Cancel)
+    assert !s.focus_body
+}
+
 test "native editor flush precedes activation and each tab owns its input, search, and response" {
     let s = State { feature: FEATURE_HTTP, workspace: true }
     s.http_method = "POST"
@@ -23,6 +47,7 @@ test "native editor flush precedes activation and each tab owns its input, searc
     s.body_finding = true
     s.body_find_text = "A"
     s.resp_finding = true
+    s.focus_resp_find = true
     s.resp_find_text = "response"
     s.http_auth_kind = AUTH_BEARER
     s.http_auth_token = "test-value"
@@ -37,6 +62,7 @@ test "native editor flush precedes activation and each tab owns its input, searc
     assert s.http_body.is_empty() && s.http_url.is_empty() && s.http_timeout == "30"
     assert s.http_response is .None && !s.http_raw && s.http_pretty is .None && s.api.result.is_empty()
     assert s.api.expect_status.is_empty() && !s.api.dirty && s.api.query.is_empty()
+    assert !s.focus_resp_find
     assert !s.body_finding && !s.resp_finding && s.resp_find_text.is_empty() && s.body_find_text.is_empty()
     assert s.http_auth_token.is_empty() && s.http_auth_pass.is_empty()
     s.http_url = "https://example.org/B"
@@ -50,6 +76,7 @@ test "native editor flush precedes activation and each tab owns its input, searc
     assert s.http_auth_token == "test-value" && s.http_auth_user == "inactive" && s.http_auth_pass == "inactive-value"
     assert s.http_response is .Some(row) && row.status == 201u32 && row.body == "response A"
     assert s.http_pretty == .Some("formatted A") && s.http_show_headers && s.http_raw && s.api.result == "通过"
+    assert s.focus_resp_find
     assert s.body_finding && s.body_find_text == "A" && s.resp_finding && s.resp_find_text == "response"
     switch_editor(mut s, .Next)
     assert s.http_response is .Some(row) && row.status == 204u32 && s.http_url.ends_with("/B")
@@ -156,4 +183,24 @@ test "changed environment invalidates a parked upload and response, leaving its 
     assert s.api.upload is .None && s.http_response is .None && s.api.result.is_empty()
     assert s.api.dirty && s.http_url == "{{host}}/upload" && s.api.folder == "Project/Test"
     assert s.http_message.contains("环境")
+}
+
+test "find targets the visible editor and keeps independent queries in split view" {
+    let s = State { feature: FEATURE_HTTP, workspace: true, visible: true, http_tab: TAB_BODY, http_body_type: BODY_RAW }
+    let commands = ui.Cmds.new<Msg>()
+    assert find_in_request(s, 500.0)
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 200u32, body: "9988" })
+    assert !find_in_request(s, 639.0) && find_in_request(s, 640.0)
+    update(mut s, .BodyFind, mut commands)
+    update(mut s, .BodyFindChanged { value: "12" }, mut commands)
+    update(mut s, .RespFind, mut commands)
+    assert s.body_finding && s.resp_finding && !find_in_request(s, 820.0)
+    update(mut s, .RespFindChanged { value: "99" }, mut commands)
+    update(mut s, .BodyFindChanged { value: "123" }, mut commands)
+    assert s.body_find_text == "123" && s.resp_find_text == "99" && find_in_request(s, 820.0)
+    s.http_method_open = true
+    assert !find_in_request(s, 820.0)
+    s.http_method_open = false
+    s.http_request_expanded = true
+    assert find_in_request(s, 500.0)
 }

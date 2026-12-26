@@ -1,0 +1,109 @@
+namespace cliptools.ui
+
+priv fn draw_test_panel(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box.fill(), { mut v => draw_app(s, mut v) })
+}
+
+test "short text keeps its full viewer and compact actions stay on one row" {
+    let actions = ui.key("root").child("clip").child("clip_body").child("clip_actions")
+    for width in [560.0f32, 680.0f32, 840.0f32] {
+        let entry = cliptools.ClipboardEntry {
+            id: 1i64, kind: .Text, text: .Some("{\"order\":123}"), text_length: 13u64, pinned: true
+        }
+        let s = State {
+            macos: true, clip_selected: entry.id, clip_entries: [entry.clone()],
+            clip_detail: .Some(entry.clone()), clip_tool: clip_tool(entry)
+        }
+        let w = ui.Scene.new<Msg>(width, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+        assert w.rect_of(actions.child("full_text")) is .Some(_)
+        assert w.rect_of(actions.child("expand")) is .None
+        s.clip_detail = .Some(cliptools.ClipboardEntry {
+            id: 2i64, kind: .Text, text: .Some("curl https://example.org\n"), pinned: true
+        })
+        s.clip_tool = .Curl { command: "curl https://example.org" }
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+        let edge = 0.0f32
+        for key in ["copy_btn", "pin_btn", "del_btn", "expand", "full_text", "open_http", "paste_btn"] {
+            let r = w.rect_of(actions.child(key)) ?? ui.Rect.zero()
+            assert r.x >= edge && r.w > 0.0 && r.y + r.h <= 480.0
+            edge = r.x + r.w
+        }
+        assert edge <= width
+    }
+}
+
+test "a small settings window keeps quit confirmation outside scrolling preferences" {
+    let s = State { macos: true, feature: FEATURE_SETTINGS, settings_error: "error" }
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let bar = ui.key("root").child("settings_actions")
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+    assert w.rect_of(bar.child("settings_back")) is .Some(_)
+    s.confirm_quit = true
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+    assert w.rect_of(bar.child("settings_quit")) is .None
+    let confirmation = w.rect_of(bar.child("quit_confirm").child("cancel")) ?? ui.Rect.zero()
+    let scroll = w.rect_of(ui.key("root").child("settings_view")) ?? ui.Rect.zero()
+    assert scroll.h > 0.0 && confirmation.y >= scroll.y + scroll.h
+    assert confirmation.w > 0.0 && confirmation.x + confirmation.w <= 560.0 && confirmation.y + confirmation.h <= 480.0
+}
+
+test "API project tools stay reachable once when the sidebar collapses" {
+    let s = State { feature: FEATURE_HTTP, workspace: true, macos: true }
+    let w = ui.Scene.new<Msg>(1000.0, 700.0)
+    let shell = ui.FakeShell {}
+    let tree = ui.key("root").child("workspace").child("work_tree")
+    let footer = ui.key("root").child("work_status")
+    for collapsed in [false, true] {
+        s.work.collapsed = collapsed
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+        assert (w.rect_of(tree.child("tools").child("setup")) is .Some(_)) == !collapsed
+        assert (w.rect_of(tree.child("views")) is .Some(_)) == !collapsed
+        assert (w.rect_of(footer.child("setup")) is .Some(_)) == collapsed
+        assert (w.rect_of(footer.child("updates")) is .Some(_)) == collapsed
+    }
+}
+
+test "clipboard search keeps its focus target and quick slots fit at both panel sizes" {
+    let list = ui.key("root").child("clip").child("clip_body").child("clip_list_col").child("clip_list")
+    for compact in [true, false] {
+        let width = if compact { 560.0f32 } else { 840.0f32 }
+        let height = if compact { 480.0f32 } else { 680.0f32 }
+        let s = State { macos: true, clip_query: "order" }
+        let w = ui.Scene.new<Msg>(width, height)
+        let shell = ui.FakeShell {}
+        for i in 1i64..11i64 {
+            s.clip_entries.push(cliptools.ClipboardEntry { id: i, text: .Some("order") })
+        }
+        s.clip_detail = .Some(s.clip_entries[0].clone())
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+        let field = w.rect_of(primary_field_id(FEATURE_CLIPBOARD)) ?? ui.Rect.zero()
+        assert field.w > 250.0 && field.h >= 32.0
+        let room = w.rect_of(list) ?? ui.Rect.zero()
+        let count = visible_clip_rows(room.h, false)
+        assert count == (if compact { 5u64 } else { 9u64 })
+    }
+}
+
+test "JSON actions and editor stay put when an empty draft gains content" {
+    let root = ui.key("root").child("json_view")
+    let s = State { macos: true, feature: FEATURE_JSON }
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+    let format = root.child("actions").child("json_fmt")
+    let empty = w.rect_of(format) ?? ui.Rect.zero()
+    let editor = w.rect_of(root.child("editor")) ?? ui.Rect.zero()
+    s.json_text = "{}"
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+    let active = w.rect_of(format) ?? ui.Rect.zero()
+    let after = w.rect_of(root.child("editor")) ?? ui.Rect.zero()
+    assert empty.h == 32.0 && empty.h == active.h && empty.w == active.w
+    assert editor.h > 0.0 && editor.y == after.y && editor.h == after.h
+}

@@ -79,7 +79,14 @@ priv fn preview_entry(entry: ClipboardEntry, at: u64) -> ClipboardEntry {
         image_width: entry.image_width, image_height: entry.image_height
     }
     if entry.text is .Some(text) {
-        result.text = .Some(excerpt(text, at, 60u64, PREVIEW_CHARS))
+        if at > 156u64 && text.len > PREVIEW_CHARS {
+            // Preserve the start of long search hits as well as the match.
+            let head = text.floor_char_boundary(96u64)
+            let tail = excerpt(text, at, 60u64, PREVIEW_CHARS - head)
+            result.text = .Some("${text[0u64..head]}${tail}")
+        } else {
+            result.text = .Some(excerpt(text, at, 60u64, PREVIEW_CHARS))
+        }
     }
     result
 }

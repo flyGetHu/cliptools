@@ -3,13 +3,21 @@ namespace cliptools.ui
 priv const TREE_PROJECTS: u64 = 0u64
 priv const TREE_UPDATES: u64 = 1u64
 
+priv const TREE_ACTION_WIDTH: f32 = 40.0
+
+priv fn updates_label(count: u64, narrow: bool) -> str {
+    let title = if narrow { "更新" } else { "Agent 更新" }
+    if count == 0u64 { return title }
+    if count > 99u64 { "${title} 99+" } else { "${title} ${count}" }
+}
+
 pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
     let dark = s.dark_mode
     let inside = width - 20.0
     let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(10.0) })
     v.col("work_tree", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 8.0, style: panel }, { mut v =>
         let choice = if s.tree.updates { TREE_UPDATES } else { TREE_PROJECTS }
-        mac_segments(mut v, "views", ["项目", "Agent 更新"], choice, inside, dark,
+        mac_segments(mut v, "views", ["项目", updates_label(s.api.library.updates.len(), inside < 206.0)], choice, inside, dark,
             |index| Msg.WorkTree { action: .View { updates: index == TREE_UPDATES } })
         if !s.api.load_error.is_empty() {
             let st = error_style(mut v, dark)
@@ -17,15 +25,18 @@ pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
             api_button(mut v, "manage", "查看项目库", .Secondary, .Browse, dark)
         } else if s.tree.updates {
             draw_changes(mut v, s, t, inside)
-            api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, dark)
         } else {
             let spec = field_spec(mut v, t, .Fill)
             v.field("search", "搜索请求或 URL", s.tree.search, spec, |move value| .WorkTree { action: .Search { value } })
             v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Noop)
             if s.tree.search.trim().is_empty() { draw_projects(mut v, s, t, inside) }
             else { draw_matches(mut v, s, t, inside) }
-            api_button(mut v, "manage", "管理项目", .Ghost, .Browse, dark)
         }
+        v.row("tools", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
+            if s.api.load_error.is_empty() { api_button(mut v, "manage", "管理项目", .Ghost, .Browse, dark) }
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, dark)
+        })
     })
 }
 
@@ -50,6 +61,8 @@ priv fn tree_text(label: str, width: f32) -> str {
 priv fn tree_button(mut v: ui.View<Msg>, key: str, label: str, dark: bool, move action: TreeMsg) {
     let t = panel_theme(dark)
     let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.xy(2.0, 4.0)
         hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.12))
         pressed_bg: .Some(t.border)
         color: .Some(accent_ink(dark))
@@ -57,7 +70,7 @@ priv fn tree_button(mut v: ui.View<Msg>, key: str, label: str, dark: bool, move 
         focus_for: v.scope_id().child(key)
         font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
     })
-    v.button_box(key, label, .Fixed { pt: 34.0 }, .Fixed { pt: 24.0 }, st, .WorkTree { action })
+    v.button_box(key, label, .Fixed { pt: TREE_ACTION_WIDTH }, .Fixed { pt: 24.0 }, st, .WorkTree { action })
     v.describe(ui.SELECTABLE, label.clone())
 }
 
@@ -69,7 +82,6 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
             section_label(mut v, "empty", "还没有项目", t)
             small_label(mut v, "hint", "保存请求即可创建项目。", t)
             if !s.http_url.is_empty() { api_button(mut v, "save", "保存当前请求", .Secondary, .Save, s.dark_mode) }
-            api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, s.dark_mode)
         }
         for branch in rows {
             let path = branch.prefix[0u64..branch.prefix.len - 1u64]
@@ -86,7 +98,7 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                     icon(mut v, if branch.collapsed { .ChevronRight } else { .ChevronDown }, t.muted)
                     let face = if root { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
                     let label = text_style(mut v, t.text, 13.0, face)
-                    let buttons = if can_review { 70.0f32 } else if actions { 35.0f32 } else { 0.0f32 }
+                    let buttons = (TREE_ACTION_WIDTH + 1.0) * (if can_review { 2.0 } else if actions { 1.0 } else { 0.0 })
                     let name = tree_text(file_basename(path), width - indent - buttons - 34.0)
                     v.text_box("name", name, .Fill, .Fixed { pt: 20.0 }, label)
                     v.describe(ui.SELECTABLE, path.clone())
@@ -113,9 +125,12 @@ priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: clipt
     v.row("request_${entry.path}", ui.Box { w: .Fill, align: .Center, gap: 4.0, style: st }, { mut v =>
         if !busy { v.on_click(.WorkTree { action: .Open { path: entry.path.clone() } }) }
         if indent > 0.0 { v.spacer("indent", .Fixed { pt: indent }, .Fixed { pt: 1.0 }) }
-        let ink = text_style(mut v, method_ink(s.dark_mode, method), 11.0, ui.FACE_SEMIBOLD)
-        let verb = if method == "GRPC" { "gRPC" } else { fit_line(method, 7u64) }
-        v.text_box("method", verb, .Fixed { pt: 47.0 }, .Fixed { pt: 18.0 }, ink)
+        let method_color = method_ink(s.dark_mode, method)
+        let method_style = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, method_color, 0.11)), radius: 5.0, squircle: true })
+        v.col("method", ui.Box { w: .Fixed { pt: 47.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: method_style }, { mut v =>
+            let label = text_style(mut v, method_color, 10.5, ui.FACE_SEMIBOLD)
+            v.text("verb", if method == "GRPC" { "gRPC" } else { fit_line(method, 7u64) }, label)
+        })
         v.col("item", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
             let color = if busy { t.muted } else if selected { accent_ink(s.dark_mode) } else { t.text }
             let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }

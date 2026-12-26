@@ -2,6 +2,12 @@ namespace cliptools.ui
 
 @derive(Copy)
 pub enum Icon {
+    Text
+    Check
+    Code
+    Terminal
+    Globe
+    OpenWindow
     ChevronDown
     ChevronRight
     Search
@@ -18,6 +24,44 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c| {
         let pen = ui.canvas.StrokeStyle { width: 1.4, ink: color, caps: ui.CAP_ROUND }
         match shape {
+            .Check => {
+                c.line(ui.canvas.Pt.new(2.0, 8.5), ui.canvas.Pt.new(6.0, 12.0), pen)
+                c.line(ui.canvas.Pt.new(6.0, 12.0), ui.canvas.Pt.new(14.0, 4.0), pen)
+            }
+            .Text => {
+                c.line(ui.canvas.Pt.new(2.0, 3.5), ui.canvas.Pt.new(14.0, 3.5), pen)
+                c.line(ui.canvas.Pt.new(2.0, 8.0), ui.canvas.Pt.new(14.0, 8.0), pen)
+                c.line(ui.canvas.Pt.new(2.0, 12.5), ui.canvas.Pt.new(9.0, 12.5), pen)
+            }
+            .Code => {
+                c.line(ui.canvas.Pt.new(4.5, 4.5), ui.canvas.Pt.new(1.0, 8.0), pen)
+                c.line(ui.canvas.Pt.new(1.0, 8.0), ui.canvas.Pt.new(4.5, 11.5), pen)
+                c.line(ui.canvas.Pt.new(9.5, 2.5), ui.canvas.Pt.new(6.5, 13.5), pen)
+                c.line(ui.canvas.Pt.new(11.5, 4.5), ui.canvas.Pt.new(15.0, 8.0), pen)
+                c.line(ui.canvas.Pt.new(15.0, 8.0), ui.canvas.Pt.new(11.5, 11.5), pen)
+            }
+            .Terminal => {
+                c.line(ui.canvas.Pt.new(2.0, 3.0), ui.canvas.Pt.new(7.0, 8.0), pen)
+                c.line(ui.canvas.Pt.new(7.0, 8.0), ui.canvas.Pt.new(2.0, 13.0), pen)
+                c.line(ui.canvas.Pt.new(8.0, 13.0), ui.canvas.Pt.new(14.0, 13.0), pen)
+            }
+            .Globe => {
+                c.ring(ui.canvas.Pt.new(8.0, 8.0), 6.5, -3.14, 3.14, 1.0, pen)
+                c.line(ui.canvas.Pt.new(1.5, 8.0), ui.canvas.Pt.new(14.5, 8.0), pen)
+                for x in [5.5f32, 10.5f32] {
+                    c.line(ui.canvas.Pt.new(8.0, 1.5), ui.canvas.Pt.new(x, 5.5), pen)
+                    c.line(ui.canvas.Pt.new(x, 5.5), ui.canvas.Pt.new(x, 10.5), pen)
+                    c.line(ui.canvas.Pt.new(x, 10.5), ui.canvas.Pt.new(8.0, 14.5), pen)
+                }
+            }
+            .OpenWindow => {
+                let frame = [ui.canvas.Pt.new(7.0, 3.5), ui.canvas.Pt.new(2.5, 3.5),
+                    ui.canvas.Pt.new(2.5, 13.5), ui.canvas.Pt.new(12.5, 13.5), ui.canvas.Pt.new(12.5, 9.0)]
+                for i in 1u64..5u64 { c.line(frame[i - 1u64], frame[i], pen) }
+                c.line(ui.canvas.Pt.new(7.0, 9.0), ui.canvas.Pt.new(13.5, 2.5), pen)
+                c.line(ui.canvas.Pt.new(9.5, 2.5), ui.canvas.Pt.new(13.5, 2.5), pen)
+                c.line(ui.canvas.Pt.new(13.5, 2.5), ui.canvas.Pt.new(13.5, 6.5), pen)
+            }
             .ChevronDown => {
                 c.line(ui.canvas.Pt.new(4.0, 6.0), ui.canvas.Pt.new(8.0, 10.0), pen)
                 c.line(ui.canvas.Pt.new(8.0, 10.0), ui.canvas.Pt.new(12.0, 6.0), pen)

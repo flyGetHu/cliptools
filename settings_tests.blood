@@ -1,19 +1,19 @@
 namespace cliptools.settings_tests
 
 test "current settings format is read and unknown fields are ignored" {
-    let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+shift+v\",\"unknown.tool\":\"alt+z\"},\"clipboardPasteGesture\":\"singleClick\",\"future\":1}")?
+    let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+shift+v\",\"unknown.tool\":\"alt+z\"},\"clipboardPasteGesture\":\"singleClick\",\"future\":1}", false)?
     assert settings.paste_gesture is .SingleClick
     assert settings.clipboard_hotkey == "ctrl+shift+v"
     assert settings.json_hotkey == "ctrl+alt+j"
     assert settings.http_hotkey == "ctrl+alt+h"
     assert !cliptools.serialize_settings(settings).contains("unknown.tool")
-    let defaults = cliptools.parse_settings("{}")?
+    let defaults = cliptools.parse_settings("{}", false)?
     assert defaults.paste_gesture is .DoubleClick
     assert defaults.clipboard_hotkey == "alt+space"
 }
 
 test "invalid individual fields fall back without dropping valid hotkeys" {
-    let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+alt+z\",\"com.cliptools.json\":12},\"clipboardPasteGesture\":\"triple\"}")?
+    let settings = cliptools.parse_settings("{\"pluginHotkeys\":{\"com.cliptools.clipboard\":\"ctrl+alt+z\",\"com.cliptools.json\":12},\"clipboardPasteGesture\":\"triple\"}", false)?
     assert settings.clipboard_hotkey == "ctrl+alt+z"
     assert settings.json_hotkey == "ctrl+alt+j"
     assert settings.paste_gesture is .DoubleClick
@@ -36,18 +36,18 @@ test "updating each built-in shortcut preserves the existing settings file forma
             "clipboardPasteGesture": "singleClick"
         }"#
         std.sys.Fs.write_atomic(path, std.bytes.of_str(input))?
-        let store = cliptools.SettingsStore.open(dir)
+        let store = cliptools.SettingsStore.open(dir, false)
         assert store.settings.hotkey_for(.Clipboard) == "ctrl+alt+v"
         assert store.settings.hotkey_for(.Json) == "ctrl+alt+k"
         assert store.settings.hotkey_for(.Http) == "ctrl+alt+r"
         store.set_hotkey(.Json, "alt+f8")?
-        let changed = cliptools.SettingsStore.open(dir).get()
+        let changed = cliptools.SettingsStore.open(dir, false).get()
         assert changed.clipboard_hotkey == "ctrl+alt+v"
         assert changed.json_hotkey == "alt+f8"
         assert changed.http_hotkey == "ctrl+alt+r"
         store.set_hotkey(.Clipboard, "alt+f7")?
         store.set_hotkey(.Http, "alt+f9")?
-        let reopened = cliptools.SettingsStore.open(dir).get()
+        let reopened = cliptools.SettingsStore.open(dir, false).get()
         assert reopened.clipboard_hotkey == "alt+f7"
         assert reopened.json_hotkey == "alt+f8"
         assert reopened.http_hotkey == "alt+f9"
@@ -61,12 +61,12 @@ test "paste gesture survives restart and hotkey updates" {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-gesture")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
-        let store = cliptools.SettingsStore.open(dir)
+        let store = cliptools.SettingsStore.open(dir, false)
         let ok = try { store.set_paste_gesture(.SingleClick)?; true } catch { cliptools.SettingsError { .. } => false }
         assert ok
         let ok2 = try { store.set_hotkey(.Clipboard, "ctrl+shift+v")?; true } catch { cliptools.SettingsError { .. } => false }
         assert ok2
-        let reopened = cliptools.SettingsStore.open(dir)
+        let reopened = cliptools.SettingsStore.open(dir, false)
         let saved = reopened.get()
         assert saved.paste_gesture is .SingleClick
         assert saved.clipboard_hotkey == "ctrl+shift+v"
@@ -74,16 +74,16 @@ test "paste gesture survives restart and hotkey updates" {
 }
 
 test "pause and retention persist, invalid dates never enable cleanup" {
-    let invalid = cliptools.parse_settings("{\"retentionDays\":-1}")?
+    let invalid = cliptools.parse_settings("{\"retentionDays\":-1}", false)?
     assert invalid.retention_days == 0i64
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-capture")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
-        let store = cliptools.SettingsStore.open(dir)
+        let store = cliptools.SettingsStore.open(dir, false)
         let ok = try { store.save_capture(true, 30i64)?; true } catch { cliptools.SettingsError { .. } => false }
         assert ok
-        let saved = cliptools.SettingsStore.open(dir).get()
+        let saved = cliptools.SettingsStore.open(dir, false).get()
         assert saved.paused
         assert saved.retention_days == 30i64
     }

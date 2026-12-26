@@ -1,7 +1,7 @@
 namespace cliptools.mcp
 
 test "stdio handshake gates tools and advertises schemas on one line" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -22,7 +22,7 @@ test "stdio handshake gates tools and advertises schemas on one line" {
 }
 
 test "MCP writes tests without leaking credentials and requires a matching revision for updates" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-tests")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -63,7 +63,7 @@ test "MCP writes tests without leaking credentials and requires a matching revis
 }
 
 test "MCP group names stay local and malformed labels do not mutate the library" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-group")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -86,7 +86,7 @@ test "MCP group names stay local and malformed labels do not mutate the library"
 }
 
 test "MCP JSON field assertions round-trip without being exposed by list_requests" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-json")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -114,7 +114,7 @@ test "MCP JSON field assertions round-trip without being exposed by list_request
 }
 
 test "Agent cannot disable TLS validation, set local proto files or smuggle unsafe headers" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-invalid")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()

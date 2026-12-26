@@ -1,0 +1,190 @@
+namespace cliptools.ui
+
+priv fn root_test_draw(s: State, mut v: ui.View<Msg>) {
+    draw(ui.app.MAIN, s, mut v)
+}
+
+priv fn root_test_update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    move cmds
+}
+
+priv fn click_test_button(mut scene: ui.Scene<Msg>, mut s: State, button: ui.Rect) {
+    let x = button.x + button.w / 2.0
+    let y = button.y + button.h / 2.0
+    scene.input_with(mut s, .Down { x, y }, root_test_draw, root_test_update)
+    scene.input_with(mut s, .Up { x, y }, root_test_draw, root_test_update)
+}
+
+test "root flow search editing cannot delete records and Enter activates the focused control" {
+    for macos in [true, false] {
+        for tab in [false, true] {
+            let s = State { macos, had_foreground: true }
+            s.store.entries.push(cliptools.ClipboardEntry { id: 21i64, kind: .Text, text: .Some("sample"), pinned: true })
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .ClipQueryChanged { value: if tab { "" } else { "s" } }, mut cmds)
+            let w = ui.Scene.new<Msg>(840.0, 680.0)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            let field = primary_field_id(FEATURE_CLIPBOARD)
+            click_test_button(mut w, mut s, w.rect_of(field) ?? ui.Rect.zero())
+            assert w.focused() == field
+            if tab {
+                w.input_with(mut s, .Key { key: .Tab }, root_test_draw, root_test_update)
+                let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+                assert w.focused() == ui.key("root").child("clip").child("clip_search_row").child("pause")
+                w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+                assert s.capture_toggle && s.pending_paste_entry == 0i64
+            } else {
+                for _ in 0u64..3u64 {
+                    w.input_with(mut s, .Key { key: .Backspace }, root_test_draw, root_test_update)
+                    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+                    assert s.pending_delete == 0i64 && s.clip_query.is_empty() && w.focused() == field
+                }
+                w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+                assert s.pending_paste_entry == 21i64
+                w.input_with(mut s, .Key { key: .Delete }, root_test_draw, root_test_update)
+                assert s.pending_delete == 21i64
+            }
+        }
+    }
+}
+
+test "root flow project search and favorite follow visible controls on either platform" {
+    for macos in [true, false] {
+        for width in [740.0f32, 899.0f32, 900.0f32] {
+            for mode in [HTTP_LIST_RESPONSE, HTTP_LIST_HISTORY, HTTP_LIST_FAVORITES] {
+                let s = State { workspace: true, feature: FEATURE_HTTP, macos, http_list_mode: mode, tree_open: true }
+                s.http_store.entries.push(cliptools.http.HttpHistoryEntry { id: 42i64, favorite: true })
+                refresh_http_list(mut s)
+                let w = ui.Scene.new<Msg>(width, 676.0)
+                let shell = ui.FakeShell {}
+                let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+                let hint = w.rect_of(ui.key("root").child("work_status").child("search")) is .Some(_)
+                let search = width < 900.0 || mode == HTTP_LIST_RESPONSE
+                assert hint == search
+                w.input_with(mut s, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+                assert s.work.focus_tree == search
+                assert s.http_pending_favorite == (if search { 0i64 } else { 42i64 })
+                if width < 900.0 {
+                    w.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+                    assert !s.http_pending_send
+                }
+            }
+        }
+    }
+}
+
+test "root flow copied cURL with direct credentials requests a concealed pasteboard" {
+    let s = State { workspace: true, feature: FEATURE_HTTP, http_url: "{{host}}/orders" }
+    let cmds = ui.Cmds.new<Msg>()
+    s.http_auth_kind = AUTH_BEARER
+    s.http_auth_token = "synthetic-marker"
+    update(mut s, .HttpCopyCurl, mut cmds)
+    assert (s.pending_copy_text ?? "").contains("synthetic-marker") && s.pending_copy_concealed
+    assert !s.http_pending_send
+    s.http_auth_token = "{{token}}"
+    update(mut s, .HttpCopyCurl, mut cmds)
+    assert !s.pending_copy_concealed && (s.pending_copy_text ?? "").contains("{{token}}")
+    s.http_auth_kind = AUTH_BASIC
+    s.http_auth_pass = "sample"
+    update(mut s, .HttpCopyCurl, mut cmds)
+    assert s.pending_copy_concealed
+    for name in ["Authorization", "Cookie", "x-API-Key", "X-Auth-Token"] {
+        let request = cliptools.http.HttpRequest { headers: [cliptools.http.Pair.new(name, "example")] }
+        assert private_curl(request)
+        request.headers[0].enabled = false
+        assert !private_curl(request)
+    }
+    assert private_curl(cliptools.http.HttpRequest { url: "https://example.org/?token=synthetic" })
+    assert private_curl(cliptools.http.HttpRequest { url: "https://sample@example.org/items" })
+    assert !private_curl(cliptools.http.HttpRequest { url: "https://example.org/?id=42" })
+}
+
+test "root flow filtered selection skips missing records but preserves other pages" {
+    let s = State { clip_category: .Star, clip_rows: 1u64 }
+    for i in 1i64..4i64 {
+        s.store.entries.push(cliptools.ClipboardEntry { id: i, kind: .Text, text: .Some("row ${i}"), pinned: true })
+    }
+    refresh_clipboard_select_first(mut s)
+    extend_multi(mut s, 1i64)
+    extend_multi(mut s, 1i64)
+    s.store.entries[2].pinned = false
+    refresh_clipboard(mut s)
+    assert s.clip_multi.len() == 2u64 && s.clip_selected == 2i64 && s.clip_window_start == 1u64
+    assert merge_selected_text(s) == "row 1\nrow 2"
+    s.store.entries[1].pinned = false
+    refresh_clipboard(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .PasteSelected, mut cmds)
+    assert s.clip_multi.is_empty() && s.pending_paste_entry == 1i64 && s.pending_paste_text is .None
+    s.store.entries[1] = cliptools.ClipboardEntry { id: 2i64, kind: .Image }
+    s.clip_multi = [1i64, 2i64, 3i64]
+    update(mut s, .CopySelected, mut cmds)
+    assert (s.pending_copy_text ?? "") == "row 1\nrow 3"
+    assert s.clip_status == "已复制 2 条，跳过 1 条"
+}
+
+test "root flow late search hits retain request path or original prefix" {
+    let windows = cliptools.ClipboardEntry { kind: .Text, text: .Some("Curl.exe https://example.org/") }
+    assert clip_tool(windows) is .Curl { .. }
+    for width in [53u64, 91u64] {
+        for path in ["invoice", "refunds"] {
+            let line = "curl -X POST https://example.org/${path} -H 'Content-Type: application/json' -H 'X-Source: ordinary-test' --data '{\"order\":123}'"
+            let entry = cliptools.ClipboardEntry { kind: .Text, text: .Some(line.clone()) }
+            assert clip_tool(entry) is .Curl { .. }
+            let title = row_title(entry, line, "123", width)
+            assert title.contains("POST /${path}") && title.contains("123")
+        }
+        let text = "工单标题 ${std.text.repeat("段", 800u64)}123"
+        let store = cliptools.Store {}
+        store.entries.push(cliptools.ClipboardEntry { kind: .Text, text: .Some(text.clone()) })
+        let preview = store.history_page(1i64, 0i64, "123", .All).entries[0]
+        let label = row_title(preview, preview.text ?? "", "123", width)
+        assert label.contains("工单标题") && label.contains("123")
+    }
+}
+
+test "root flow temporary JSON keeps source on capture and never pastes a replacement after removal" {
+    for removed in [true, false] {
+        let s = State { json_text: "original" }
+        s.store.entries.push(cliptools.ClipboardEntry { id: 1i64, kind: .Text, text: .Some("[1]") })
+        refresh_clipboard_select_first(mut s)
+        open_clip_tool(mut s)
+        assert s.json_visit is .Some(_)
+        if removed { s.store.entries = [] }
+        s.store.entries.push(cliptools.ClipboardEntry { id: 2i64, kind: .Text, text: .Some("other") })
+        refresh_clipboard_select_first(mut s)
+        return_to_clip(mut s)
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .PasteSelected, mut cmds)
+        assert s.json_text == "original" && s.pending_paste_entry == (if removed { 0i64 } else { 1i64 })
+    }
+    let invalid = "[${std.text.repeat(" ", 65536u64)}invalid]"
+    let entry = cliptools.ClipboardEntry { kind: .Text, text: .Some(invalid) }
+    let s = State { json_text: "keep", clip_detail: .Some(entry.clone()), clip_tool: clip_tool(entry) }
+    open_clip_tool(mut s)
+    assert !s.clip_error.is_empty() && s.json_visit is .None && s.json_text == "keep"
+}
+
+test "root flow toolbar keeps settings reachable with long custom Windows shortcuts" {
+    for width in [560.0f32, 679.0f32, 680.0f32, 779.0f32, 780.0f32, 840.0f32, 1080.0f32] {
+        for custom in [false, true] {
+            let s = State { visible: true, macos: false, had_foreground: false, focus_pending: false }
+            if custom {
+                s.settings.settings.clipboard_hotkey = "ctrl+alt+shift+v"
+                s.settings.settings.json_hotkey = "ctrl+alt+shift+j"
+                s.settings.settings.http_hotkey = "ctrl+alt+shift+h"
+            }
+            let w = ui.Scene.new<Msg>(width, 480.0)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            let bar = ui.key("root").child("toolbar")
+            let settings = w.rect_of(bar.child("tab_settings")) ?? ui.Rect.zero()
+            let hide = w.rect_of(bar.child("hide_btn")) ?? ui.Rect.zero()
+            let visible = w.rect_of(bar.child("tab_clip").child("shortcut")) is .Some(_)
+            assert settings.w > 0.0 && hide.w > 0.0 && hide.x + hide.w <= width
+            assert visible == (width >= 780.0 && (!custom || width >= 1080.0))
+        }
+    }
+}

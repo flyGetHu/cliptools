@@ -237,7 +237,7 @@ priv fn draw_env_form(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.field("name", "例如  本地开发", env.name, spec, |move value| .Api { action: .EnvName { value } })
     })
     v.row("controls", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
-        small_label(mut v, "protection", "变量值由当前 Windows 账户保护", t)
+        small_label(mut v, "protection", "变量值由当前系统账户保护", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
         api_button(mut v, "add", "添加变量", .Secondary, .AddVar, s.dark_mode)
     })

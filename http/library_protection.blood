@@ -14,37 +14,37 @@ pub fn read_http_file(path: str) -> Option<str> needs { std.sys.Fs } fails { Htt
     }
 }
 
-pub fn protect_text(text: str) -> str needs { cliptools.Win } fails { HttpStoreError } {
+pub fn protect_text(text: str) -> str needs { cliptools.Platform } fails { HttpStoreError } {
     let capacity = text.len * 4u64 / 3u64 + 4096u64
     let raw = std.bytes.Bytes.zeroed(capacity)
     let dst: [u8] = raw.slice_mut(0u64, capacity)
-    let required = cliptools.Win.library_protect(text, mut dst)
+    let required = cliptools.Platform.library_protect(text, mut dst)
     if required == 0u64 || required > capacity {
-        fail HttpStoreError { message: "Windows 数据保护失败，未写入文件" }
+        fail HttpStoreError { message: "本地数据保护失败，未写入文件" }
     }
     raw.truncate(required - 1u64)
     raw.into_str_lossy()
 }
 
-pub fn unprotect_text(encoded: str) -> str needs { cliptools.Win } fails { HttpStoreError } {
+pub fn unprotect_text(encoded: str) -> str needs { cliptools.Platform } fails { HttpStoreError } {
     let raw = std.bytes.Bytes.zeroed(encoded.len)
     let dst: [u8] = raw.slice_mut(0u64, encoded.len)
-    let required = cliptools.Win.library_unprotect(encoded, mut dst)
+    let required = cliptools.Platform.library_unprotect(encoded, mut dst)
     if required == 0u64 || required > encoded.len {
-        fail HttpStoreError { message: "无法解密文件，请使用保存时的 Windows 账户" }
+        fail HttpStoreError { message: "无法解密文件，请使用保存时的系统账户" }
     }
     raw.truncate(required - 1u64)
     try { raw.to_str()? } catch { std.Malformed { .. } => fail HttpStoreError { message: "解密内容不是 UTF-8 文本" } }
 }
 
-pub fn protect_http_document(text: str) -> str needs { cliptools.Win } fails { HttpStoreError } {
+pub fn protect_http_document(text: str) -> str needs { cliptools.Platform } fails { HttpStoreError } {
     let sealed = protect_text(text)?
     "{\"version\":1,\"protected\":\"$sealed\"}"
 }
 
 /// Only pre-existing history and drafts may be plaintext. If a protected
 /// document cannot be opened, never interpret any fields as plaintext.
-pub fn read_http_document(text: str, allow_plain: bool) -> cliptools.json.Value needs { cliptools.Win } fails { HttpStoreError } {
+pub fn read_http_document(text: str, allow_plain: bool) -> cliptools.json.Value needs { cliptools.Platform } fails { HttpStoreError } {
     let outer = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
     let .Object { fields } = outer else { fail invalid_document() }
     if allow_plain && outer.object_get("protected") is .None {

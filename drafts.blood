@@ -36,10 +36,6 @@ priv fn write_draft(path: str, text: str) needs { std.sys.Fs } fails { DraftErro
     }
 }
 
-priv fn read_draft(path: str) -> str needs { std.sys.Fs } {
-    std.sys.Fs.read_text(path) ?? ""
-}
-
 priv fn json_string(value: cliptools.json.Value) -> Option<str> {
     match value {
         .Str { value: s } => .Some(s.clone())
@@ -69,7 +65,7 @@ priv fn draft_fields(mut out: str, draft: HttpDraft) {
     }
 }
 
-pub fn save_http_work(data_dir: str, work: HttpWorkDraft) needs { std.sys.Fs, Win } fails { DraftError } {
+pub fn save_http_work(data_dir: str, work: HttpWorkDraft) needs { std.sys.Fs, Platform } fails { DraftError } {
     if work.active > work.others.len() { fail DraftError { message: "当前标签位置无效" } }
     try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail DraftError { message: "创建数据目录失败" }
@@ -96,7 +92,7 @@ pub fn save_http_work(data_dir: str, work: HttpWorkDraft) needs { std.sys.Fs, Wi
     write_draft(std.path.join(data_dir, "http_draft.json"), protected)?
 }
 
-pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs, Win } fails { DraftError } {
+pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs, Platform } fails { DraftError } {
     let draft = try {
         let file = std.path.join(data_dir, "http_draft.json")
         let text = cliptools.http.read_http_file(file)? ?? return .None
@@ -151,22 +147,34 @@ pub fn save_json_draft(data_dir: str, text: str, expr: str, original: Option<str
     write_draft(std.path.join(data_dir, "json_draft.json"), out)?
 }
 
-pub fn load_json_draft(data_dir: str) -> Option<JsonDraft> needs { std.sys.Fs } {
-    let text = read_draft(std.path.join(data_dir, "json_draft.json"))
-    if text.trim().len == 0u64 { return .None }
-    let parsed = try { Option.Some(cliptools.json.parse(text)?) } catch { cliptools.json.Error { .. } => .None }
-    if parsed is .Some(value) {
-        let draft = JsonDraft {}
-        if cliptools.json.Value.object_get(value, "text") is .Some(text_value) {
-            if json_string(text_value) is .Some(s) { draft.text = s }
-        }
-        if cliptools.json.Value.object_get(value, "expr") is .Some(expr_value) {
-            if json_string(expr_value) is .Some(s) { draft.expr = s }
-        }
-        if cliptools.json.Value.object_get(value, "original") is .Some(original_value) {
-            if json_string(original_value) is .Some(s) { draft.original = .Some(s) }
-        }
-        return .Some(draft)
+pub fn load_json_draft(data_dir: str) -> Option<JsonDraft> needs { std.sys.Fs } fails { DraftError } {
+    let file = std.path.join(data_dir, "json_draft.json")
+    let invalid = DraftError { message: "格式异常" }
+    let value = try {
+        if !std.sys.Fs.exists(file)? { return .None }
+        cliptools.json.parse(std.sys.Fs.read_text(file)?)?
+    } catch {
+        std.sys.IoError { .. } => fail DraftError { message: "读取失败" }
+        std.Malformed { .. } => fail invalid
+        cliptools.json.Error { .. } => fail invalid
     }
-    .None
+    // Validate the envelope only. The editor can hold unfinished JSON, or
+    // an explicitly empty string. Neither is the same as a missing field.
+    let .Object { fields } = value else { fail invalid }
+    let .Number { value: version } = value.object_get("version") ?? fail invalid else { fail invalid }
+    if version != "1" { fail invalid }
+    let text = json_string(value.object_get("text") ?? fail invalid) ?? fail invalid
+    let draft = JsonDraft { text }
+    let expected = 2u64
+    if value.object_get("expr") is .Some(expr) {
+        draft.expr = json_string(expr) ?? fail invalid
+        expected += 1u64
+    }
+    if value.object_get("original") is .Some(original) {
+        if !(original is .Null) { draft.original = .Some(json_string(original) ?? fail invalid) }
+        expected += 1u64
+    }
+    // Refuse unrecognized fields a v1 writer would discard.
+    if fields.len() != expected { fail invalid }
+    .Some(draft)
 }

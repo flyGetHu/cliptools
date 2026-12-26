@@ -3,27 +3,27 @@ namespace cliptools.ui
 
 pub const COMPACT_WIDTH: f32 = 680.0
 
-/// macOS-inspired neutral palettes; follows Windows app light/dark setting.
+/// System appearance, shared by the launcher and the API workspace.
 pub fn panel_theme(dark: bool) -> ui.Theme {
     if dark {
         let t = ui.Theme.dark()
-        t.bg = ui.Color.from_rgb(0x151820u32, 1.0)
-        t.surface = ui.Color.from_rgb(0x1D2029u32, 1.0)
-        t.border = ui.Color.from_rgb(0x363C4Bu32, 1.0)
-        t.text = ui.Color.from_rgb(0xF2F5FAu32, 1.0)
-        t.muted = ui.Color.from_rgb(0xACB6C8u32, 1.0)
-        t.subtle = ui.Color.from_rgb(0x96A3BAu32, 1.0)
-        t.accent = ui.Color.from_rgb(0x549DFFu32, 1.0)
+        t.bg = ui.Color.from_rgb(0x16171Du32, 1.0)
+        t.surface = ui.Color.from_rgb(0x202129u32, 1.0)
+        t.border = ui.Color.from_rgb(0x393B48u32, 1.0)
+        t.text = ui.Color.from_rgb(0xF4F5FAu32, 1.0)
+        t.muted = ui.Color.from_rgb(0xB2B5C7u32, 1.0)
+        t.subtle = ui.Color.from_rgb(0xA0A5BBu32, 1.0)
+        t.accent = ui.Color.from_rgb(0x999FFFu32, 1.0)
         t
     } else {
         let t = ui.Theme.light()
-        t.bg = ui.Color.from_rgb(0xF2F5FAu32, 1.0)
+        t.bg = ui.Color.from_rgb(0xF4F5FAu32, 1.0)
         t.surface = ui.Color.from_rgb(0xFFFFFFu32, 1.0)
-        t.border = ui.Color.from_rgb(0xD9DFE9u32, 1.0)
-        t.text = ui.Color.from_rgb(0x192334u32, 1.0)
-        t.muted = ui.Color.from_rgb(0x596579u32, 1.0)
-        t.subtle = ui.Color.from_rgb(0x596579u32, 1.0)
-        t.accent = ui.Color.from_rgb(0x1968D7u32, 1.0)
+        t.border = ui.Color.from_rgb(0xDADDE9u32, 1.0)
+        t.text = ui.Color.from_rgb(0x1C2033u32, 1.0)
+        t.muted = ui.Color.from_rgb(0x575E76u32, 1.0)
+        t.subtle = ui.Color.from_rgb(0x575E76u32, 1.0)
+        t.accent = ui.Color.from_rgb(0x5558CEu32, 1.0)
         t
     }
 }
@@ -34,11 +34,11 @@ pub fn kit_theme(dark: bool) -> ui.tokens.Theme {
 
 /// WCAG AA-safe blue for text on tinted surfaces; t.accent stays for focus rings/carets.
 pub fn accent_ink(dark: bool) -> ui.Color {
-    ui.Color.from_rgb(if dark { 0x8CC2FFu32 } else { 0x0D55B5u32 }, 1.0)
+    ui.Color.from_rgb(if dark { 0xBEC4FFu32 } else { 0x413EB7u32 }, 1.0)
 }
 
 pub fn primary_fill(dark: bool) -> ui.Color {
-    ui.Color.from_rgb(if dark { 0x1B64C8u32 } else { 0x0D55B5u32 }, 1.0)
+    ui.Color.from_rgb(if dark { 0x5653D8u32 } else { 0x4D4ACDu32 }, 1.0)
 }
 
 /// macOS-style segmented control with a sunken track and a raised selected pill.
@@ -46,13 +46,13 @@ pub fn mac_segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u
     let t = panel_theme(dark)
     if labels.len() == 0u64 || width <= 4.0 { return }
     let track_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if dark { 0x20242Fu32 } else { 0xE5EAF2u32 }, 1.0))
+        bg: .Some(ui.Color.from_rgb(if dark { 0x262732u32 } else { 0xE6E8F2u32 }, 1.0))
         radius: 9.0
         squircle: true
         pad: ui.Insets.xy(2.0, 2.0)
     })
     let selected_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if dark { 0x38445Bu32 } else { 0xFFFFFFu32 }, 1.0))
+        bg: .Some(ui.Color.from_rgb(if dark { 0x404258u32 } else { 0xFFFFFFu32 }, 1.0))
         radius: 7.0
         squircle: true
         shadow_blur: if dark { 0.0 } else { 2.0 }
@@ -72,11 +72,12 @@ pub fn mac_segments<Msg>(mut v: ui.View<Msg>, key: str, labels: [str], choice: u
             for i in 0..labels.len() {
                 let id = v.scope_id().child(labels[i])
                 let st = v.style(ui.Style {
-                    font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+                    font: ui.Font.aligned(12.0, if i == choice { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+                    pad: ui.Insets.xy(2.0, 0.0)
                     focus_for: id
                     bg: .Some(ui.Color.clear())
-                    hover_bg: .Some(ui.Color.clear())
-                    pressed_bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(t.accent.with_alpha(0.08))
+                    pressed_bg: .Some(t.accent.with_alpha(0.15))
                     color: .Some(if i == choice { accent_ink(dark) } else { t.muted })
                     radius: 7.0
                     squircle: true
@@ -109,32 +110,56 @@ pub fn empty_note(mut v: ui.View<Msg>, title: str, hint: str, t: ui.Theme) {
 }
 
 pub fn action_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.ButtonKind, disabled: bool, msg: Msg, dark: bool) {
-    let kt = kit_theme(dark)
-    if kind is .Primary && !disabled {
-        let st = v.style(ui.Style {
-            bg: .Some(primary_fill(dark))
-            hover_bg: .Some(if dark { ui.Color.from_rgb(0x1A75D8u32, 1.0) } else { ui.Color.from_rgb(0x0055B3u32, 1.0) })
-            pressed_bg: .Some(ui.Color.from_rgb(0x004799u32, 1.0))
-            color: .Some(ui.Color.from_rgb(0xFFFFFFu32, 1.0))
-            radius: 7.0
-            squircle: true
-            pad: ui.Insets.xy(12.0, 5.0)
-            font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
-            focus_for: v.scope_id().child(key)
-        })
-        v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, msg.clone())
-        v.describe(ui.SELECTABLE, label.clone())
-    } else {
-        ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, kt, msg.clone())
+    if kind is .Danger {
+        ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm, disabled }, kit_theme(dark), msg.clone())
         v.describe(if disabled { ui.DISABLED } else { ui.SELECTABLE }, label.clone())
+        return
     }
+    let t = panel_theme(dark)
+    let primary = kind is .Primary
+    let secondary = kind is .Secondary
+    let metrics = if primary { ui.kit.ButtonSize.Md.metrics() } else { ui.kit.ButtonSize.Sm.metrics() }
+    let bg = if primary { primary_fill(dark) }
+        else if secondary { ui.Color.over_srgb(t.surface, t.accent, if dark { 0.15 } else { 0.10 }) }
+        else { ui.Color.clear() }
+    let ink = if primary { ui.Color.from_rgb(0xFFFFFFu32, 1.0) } else if secondary { accent_ink(dark) } else { t.text }
+    let font = ui.Font.aligned(if primary { 13.0 } else { 12.0 }, if kind is .Ghost { ui.FACE_MEDIUM } else { ui.FACE_SEMIBOLD }, .Center)
+    let radius = if primary { 8.0f32 } else { 6.0f32 }
+    let height = ui.Sizing.Fixed { pt: metrics.h }
+    if disabled {
+        // Match the enabled footprint without registering a click or keyboard route.
+        let st = v.style(ui.Style { bg: .Some(bg), radius, squircle: true, pad: metrics.pad, opacity: 0.48 })
+        v.row(key, ui.Box { w: .Hug, h: height, style: st, align: .Center }, { mut v =>
+            let label_st = v.style(ui.Style { font, color: .Some(ink) })
+            v.text("label", label, label_st)
+        })
+        v.describe(ui.DISABLED, label.clone())
+        return
+    }
+    let hover = if primary { ui.Color.from_rgb(if dark { 0x605DE1u32 } else { 0x504DD3u32 }, 1.0) }
+        else { ui.Color.over_srgb(t.surface, t.accent, if secondary { 0.21 } else { 0.10 }) }
+    let pressed = if primary { ui.Color.from_rgb(0x3F3BB8u32, 1.0) }
+        else { ui.Color.over_srgb(t.surface, t.accent, if secondary { 0.26 } else { 0.16 }) }
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(pressed)
+        color: .Some(ink)
+        radius
+        squircle: true
+        pad: metrics.pad
+        font
+        focus_for: v.scope_id().child(key)
+    })
+    v.button_box(key, label, .Hug, height, st, msg.clone())
+    v.describe(ui.SELECTABLE, label.clone())
 }
 
 /// Native-style toggle with a colored track and a capsule thumb.
 pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg: Msg, dark: bool) {
     let t = panel_theme(dark)
-    let on = if dark { 0x398BEBu32 } else { 0x1769D7u32 }
-    let off = if dark { 0x526078u32 } else { 0x98A5B9u32 }
+    let on = primary_fill(dark)
+    let off = if dark { 0x56596Bu32 } else { 0x9297ACu32 }
     let thumb_st = v.style(ui.Style {
         bg: .Some(ui.Color.from_rgb(0xFFFFFFu32, 1.0))
         corners: .Capsule
@@ -156,7 +181,7 @@ pub fn mac_switch(mut v: ui.View<Msg>, key: str, label: str, checked: bool, msg:
             v.spacer("lead", .Fill, .Fill)
             let state_st = text_style(mut v, t.muted, 11.5, ui.FACE_MEDIUM)
             v.text("state", if checked { "开" } else { "关" }, state_st)
-            let focus_track = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.from_rgb(if checked { on } else { off }, 1.0)), focus_for: owner })
+            let focus_track = v.style(ui.Style { corners: .Capsule, bg: .Some(if checked { on } else { ui.Color.from_rgb(off, 1.0) }), focus_for: owner })
             let pad = ui.Insets {
                 left: if checked { 22.0 } else { 2.0 }
                 top: 2.0
@@ -198,6 +223,10 @@ pub fn text_style(mut v: ui.View<Msg>, color: ui.Color, size: f32, face: u8) -> 
 }
 
 pub fn field_spec(mut v: ui.View<Msg>, t: ui.Theme, w: ui.Sizing) -> ui.FieldSpec {
+    field_spec_inset(mut v, t, w, ui.Insets.xy(8.0, 5.0), 32.0)
+}
+
+priv fn field_spec_inset(mut v: ui.View<Msg>, t: ui.Theme, w: ui.Sizing, pad: ui.Insets, height: f32) -> ui.FieldSpec {
     let st = v.style(ui.Style {
         bg: .Some(t.surface)
         color: .Some(t.text)
@@ -208,9 +237,9 @@ pub fn field_spec(mut v: ui.View<Msg>, t: ui.Theme, w: ui.Sizing) -> ui.FieldSpe
         caret_ink: .Some(t.accent)
         radius: 8.0
         squircle: true
-        pad: ui.Insets.xy(8.0, 5.0)
+        pad
     })
-    ui.FieldSpec { w, h: .Fixed { pt: 32.0 }, style: st }
+    ui.FieldSpec { w, h: .Fixed { pt: height }, style: st }
 }
 
 /// Prefer path separators or spaces when wrapping long lines so paths stay readable.
@@ -284,12 +313,40 @@ pub fn ok_style(mut v: ui.View<Msg>, dark: bool) -> ui.StyleId {
     v.style(ui.Style { color: .Some(ui.Color.from_rgb(ink, 1.0)), font: ui.Font.sized(12.5, ui.FACE_MEDIUM) })
 }
 
+priv fn keycap(mut v: ui.View<Msg>, key: str, keys: str, t: ui.Theme) {
+    let cap = v.style(ui.Style {
+        bg: .Some(t.bg)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 5.0
+        squircle: true
+        pad: ui.Insets.xy(5.0, 2.0)
+    })
+    v.col(key, ui.Box { style: cap, w: .Hug }, { mut v =>
+        let ink = text_style(mut v, t.text, 11.5, ui.FACE_MEDIUM)
+        v.text("keys", keys, ink)
+    })
+}
+
+priv fn shortcut_hint(mut v: ui.View<Msg>, key: str, keys: str, action: str, t: ui.Theme) {
+    v.row(key, ui.Box { w: .Hug, gap: 6.0, align: .Center }, { mut v =>
+        keycap(mut v, "cap", keys, t)
+        small_label(mut v, "action", action, t)
+    })
+}
+
+pub fn action_divider(mut v: ui.View<Msg>, key: str, t: ui.Theme) {
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.rect(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: rule })
+    v.decorative()
+}
+
 pub fn section_label(mut v: ui.View<Msg>, key: str, text: str, t: ui.Theme) {
-    let st = text_style(mut v, t.muted, 12.5, ui.FACE_SEMIBOLD)
+    let st = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
     v.text(key, text, st)
 }
 
 pub fn small_label(mut v: ui.View<Msg>, key: str, text: str, t: ui.Theme) {
-    let st = text_style(mut v, t.muted, 11.5, ui.FACE_REGULAR)
+    let st = text_style(mut v, t.muted, 12.0, ui.FACE_REGULAR)
     v.text(key, text, st)
 }

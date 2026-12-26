@@ -18,7 +18,7 @@ pub fn open_history(mut s: State) needs { std.sys.Fs } {
 
 // An unreadable history must never turn into a writable empty replacement.
 // The next send retries the read without resending any request.
-priv fn open_http_history(mut s: State) needs { std.sys.Fs, cliptools.Win } {
+priv fn open_http_history(mut s: State) needs { std.sys.Fs, cliptools.Platform } {
     s.http_store = try { cliptools.http.HttpStore.open(s.data_dir)? } catch {
         cliptools.http.HttpStoreError { .. } => {
             s.persist_error = "无法读取 HTTP 历史，已保留原文件。下次发送时重试读取。"
@@ -32,7 +32,7 @@ pub fn dismiss_undo(mut s: State) needs { std.sys.Fs } {
     s.removed = .None
 }
 
-pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let changed = false
     s.clock_ms = cliptools.epoch_ms().to_i64()
     if s.capture_toggle || s.retention_apply {
@@ -152,8 +152,13 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win }
         changed = true
     }
 
-    // Clipboard watcher poll.
-    if s.settings.settings.paused {
+    // A system denial must not cause recurring access prompts or a later backfill.
+    let blocked = s.macos && cliptools.Platform.clip_capture_blocked() != 0u32
+    if s.capture_blocked != blocked {
+        s.capture_blocked = blocked
+        changed = true
+    }
+    if blocked || s.settings.settings.paused {
         s.clipboard_seq = cliptools.clip_sequence()
     } else if cliptools.poll_clipboard(mut s.clipboard_seq) is .Some(entry) {
         let follow_newest = s.clip_query.len == 0u64
@@ -162,7 +167,7 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win }
         let outcome = try { Option.Some(s.store.record(entry, now_ms)?) } catch { cliptools.StoreError { .. } => .None }
         s.clip_error = if outcome is .Some(_) { "" } else { "剪贴板历史保存失败，请检查数据目录是否可写" }
         s.clip_status = ""
-        if follow_newest && s.clip_multi.is_empty() && !s.text_view && s.image_view is .None {
+        if follow_newest && s.clip_multi.is_empty() && !s.text_view && s.image_view is .None && s.json_visit is .None {
             refresh_clipboard_select_first(mut s)
         } else { refresh_clipboard(mut s) }
         changed = true

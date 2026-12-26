@@ -130,7 +130,7 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
     suite
 }
 
-priv fn run_next_case(item: cliptools.http.SavedRequest, library: cliptools.http.Library) -> bool needs { cliptools.Win } fails { cliptools.http.HttpError } {
+priv fn run_next_case(item: cliptools.http.SavedRequest, library: cliptools.http.Library) -> bool needs { cliptools.Platform } fails { cliptools.http.HttpError } {
     let vars: Vec<cliptools.http.Pair> = []
     if project_env(library, project_name(item.path)) is .Some(i) { vars = library.envs[i].vars.clone() }
     if !cliptools.http.missing_variables(item.request, vars).is_empty() {
@@ -161,11 +161,13 @@ pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
     text
 }
 
-priv fn suite_effects(mut s: State) -> bool needs { cliptools.Win } {
+priv fn suite_effects(mut s: State) -> bool needs { cliptools.Platform } {
     if !s.suite.active { return false }
+    while s.suite.next < s.suite.rows.len() && !s.suite.rows[s.suite.next].selected {
+        s.suite.next += 1u64
+    }
     let i = s.suite.next
     if i >= s.suite.rows.len() { s.suite.active = false; return true }
-    if !s.suite.rows[i].selected { s.suite.next += 1u64; return true }
     let item = s.suite.snapshot.entries[s.suite.rows[i].index]
     if s.suite.rows[i].state == .Running {
         if s.suite.stop { cliptools.http_cancel() }

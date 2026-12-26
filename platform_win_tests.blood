@@ -1,9 +1,0 @@
-namespace cliptools.win_tests
-
-test "win platform helpers respond" {
-    provide { cliptools.Win } {
-        assert cliptools.tick_ms() > 0u32
-        let _ = cliptools.clip_sequence()
-        assert (cliptools.foreground_is_ours() || true)
-    }
-}

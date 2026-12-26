@@ -12,7 +12,7 @@
 #include <wctype.h>
 #include "win_panel.h"
 
-enum { SOURCE, PREVIEW, SECRET, BODY, DIFF, SLOT_COUNT };
+enum { SOURCE, PREVIEW, SECRET, BODY, DIFF, VISIT, SLOT_COUNT };
 typedef struct {
     HWND edit, gutter, frame;
     RECT bounds;
@@ -20,13 +20,13 @@ typedef struct {
     HFONT font;
     int dpi;
     BOOL dirty, updating, composing, reading;
-    LONG fold_start, fold_end;
+    LONG fold_start, fold_end, fold_tail, folded_lines;
     LONG err_from, err_to;
     int err_row;
 } Pane;
 static Pane panes[SLOT_COUNT];
 static BOOL editable_document(const Pane *p) {
-    return p == &panes[SOURCE] || p == &panes[BODY] || p == &panes[DIFF];
+    return p == &panes[SOURCE] || p == &panes[VISIT] || p == &panes[BODY] || p == &panes[DIFF];
 }
 
 // One byte per line in the read-only JSON baseline, through the last deletion.
@@ -83,7 +83,7 @@ static const WCHAR *scrollbar_theme;
 void ct_editor_theme(uint32_t dark) {
     scrollbar_theme = dark ? L"DarkMode_Explorer" : L"Explorer";
     if (dark) {
-        editor_bg = RGB(29,32,41);
+        editor_bg = RGB(32,33,41);
         editor_fg = RGB(226,230,242);
         editor_gutter_ink = RGB(143,151,177);
         editor_fold_ink = RGB(160,180,255);
@@ -119,7 +119,9 @@ static void indent(HWND h) {
     LONG pos = caret(h);
     LONG start = (LONG)SendMessageW(h,EM_LINEINDEX,SendMessageW(h,EM_EXLINEFROMCHAR,0,pos),0);
     WCHAR line[1030] = {0};
-    TEXTRANGEW range = { {start,min(start+1024,pos)}, line };
+    if (start < 0 || pos < start) return;
+    LONG end = pos - start > 1024 ? start + 1024 : pos;
+    TEXTRANGEW range = { {start,end}, line };
     int n = (int)SendMessageW(h,EM_GETTEXTRANGE,0,(LPARAM)&range);
     int i=0;
     while (i<n && (line[i]==' ' || line[i]=='\t')) ++i;
@@ -172,6 +174,7 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
         if (msg==WM_PASTE) return SendMessageW(h,EM_PASTESPECIAL,CF_UNICODETEXT,0);
     }
     LRESULT r = CallWindowProcW(p->original,h,msg,key,lp);
+    if (msg == WM_PAINT && p->fold_end) paint_fold_hint(p);
     if (p->gutter && (msg==WM_VSCROLL || msg==WM_MOUSEWHEEL || msg==WM_KEYDOWN || msg==WM_CHAR ||
         msg==WM_SIZE || msg==WM_PAINT)) InvalidateRect(p->gutter,NULL,FALSE);
     return r;
@@ -225,7 +228,8 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return CallWindowProcW(host_proc,h,m,wp,lp);
 }
 extern HWND ct_panel_window(void);
-void ct_panel_attach(void) {
+void ct_panel_attach(uint64_t host) {
+    (void)host;
     panel=ct_panel_window();
     if (!panel) return;
     host_proc=(WNDPROC)SetWindowLongPtrW(panel,GWLP_WNDPROC,(LONG_PTR)panel_proc);
@@ -309,6 +313,9 @@ void ct_editor_hide(uint32_t index) {
     ShowWindow(p->frame,SW_HIDE);
     ShowWindow(p->edit,SW_HIDE);
 }
+// SendMessageW forwards Ctrl+W without transferring focus away from RichEdit.
+uint32_t ct_editor_take_body_close(void) { return 0; }
+
 uint32_t ct_editor_dirty(uint32_t index) {
     return index<SLOT_COUNT && panes[index].dirty && !panes[index].composing;
 }
@@ -407,7 +414,7 @@ void ct_editor_reveal(uint32_t index, const uint8_t *prefix, uint64_t len) {
 }
 
 uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
-    if (index!=SOURCE && index!=BODY && index!=PREVIEW) return 0;
+    if (index!=SOURCE && index!=VISIT && index!=BODY && index!=PREVIEW) return 0;
     Pane *p=&panes[index];
     WCHAR *s=decode(data,len);
     if (!s || !p->edit) { free(s); return 0; }

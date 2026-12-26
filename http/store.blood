@@ -332,7 +332,7 @@ priv fn trim_history(mut store: HttpStore, limit: i64) -> Vec<HttpHistoryEntry> 
     removed
 }
 
-priv fn persist(store: HttpStore) needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+priv fn persist(store: HttpStore) needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     let out = "{\"version\":1,\"entries\":["
     let i = 0u64
     while i < store.entries.len() {
@@ -366,7 +366,7 @@ priv fn HttpStore.load(mut store: HttpStore, value: cliptools.json.Value) fails 
     fail HttpStoreError { message: "缺少 entries" }
 }
 
-pub fn HttpStore.open(data_dir: str) -> HttpStore needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn HttpStore.open(data_dir: str) -> HttpStore needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     let path = std.path.join(data_dir, "http_history.json")
     try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail HttpStoreError { message: "创建数据目录失败" }
@@ -397,7 +397,7 @@ pub fn HttpStore.favorite_count(store: HttpStore) -> i64 {
     n
 }
 
-pub fn HttpStore.record(mut store: HttpStore, request: HttpRequest, context: HttpContext, created_at: i64, saved_at: str) -> HttpHistoryEntry needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn HttpStore.record(mut store: HttpStore, request: HttpRequest, context: HttpContext, created_at: i64, saved_at: str) -> HttpHistoryEntry needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     // Structural equality also handles separator characters inside field values.
     let entry = HttpHistoryEntry {
         id: store.next_id
@@ -437,7 +437,7 @@ pub fn HttpStore.record(mut store: HttpStore, request: HttpRequest, context: Htt
     entry
 }
 
-pub fn HttpStore.toggle_favorite(mut store: HttpStore, id: i64) -> Option<HttpHistoryEntry> needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn HttpStore.toggle_favorite(mut store: HttpStore, id: i64) -> Option<HttpHistoryEntry> needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     let i = 0u64
     while i < store.entries.len() {
         if store.entries[i].id == id {
@@ -453,7 +453,7 @@ pub fn HttpStore.toggle_favorite(mut store: HttpStore, id: i64) -> Option<HttpHi
     .None
 }
 
-pub fn HttpStore.delete(mut store: HttpStore, id: i64) -> bool needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn HttpStore.delete(mut store: HttpStore, id: i64) -> bool needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     for i in 0u64..store.entries.len() {
         if store.entries[i].id == id {
             let victim = store.entries.remove(i) ?? return false
@@ -468,7 +468,7 @@ pub fn HttpStore.delete(mut store: HttpStore, id: i64) -> bool needs { std.sys.F
     false
 }
 
-pub fn HttpStore.clear_unfavorited(mut store: HttpStore) needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn HttpStore.clear_unfavorited(mut store: HttpStore) needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     let removed = trim_history(mut store, 0i64)
     try { persist(store)? } catch { HttpStoreError { message } => {
         for old in removed { store.entries.push(old.clone()) }

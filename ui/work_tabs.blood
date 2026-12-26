@@ -18,6 +18,7 @@ pub struct WorkTabs {
     pub others: Vec<WorkTab> = []
     pub pending: Option<TabMsg> = .None
     pub confirm_close: bool = false
+    pub resume_body: bool = false
 }
 
 pub struct WorkTab {
@@ -34,10 +35,12 @@ pub struct WorkTab {
     pub headers: bool = false
     pub expanded: bool = false
     pub finding: bool = false
+    pub focus_resp_find: bool = false
     pub find_text: str = ""
     pub body_finding: bool = false
     pub body_text: str = ""
     pub error: str = ""
+    pub curl_error: str = ""
     pub body_error: str = ""
     pub message: str = ""
     pub result: str = ""
@@ -65,9 +68,10 @@ priv fn park_editor(mut s: State) {
         response: std.mem.take(mut s.http_response)
         pretty: std.mem.take(mut s.http_pretty)
         raw: s.http_raw, headers: s.http_show_headers, expanded: s.http_request_expanded
-        finding: s.resp_finding, find_text: std.mem.take(mut s.resp_find_text)
+        finding: s.resp_finding, focus_resp_find: s.focus_resp_find, find_text: std.mem.take(mut s.resp_find_text)
         body_finding: s.body_finding, body_text: std.mem.take(mut s.body_find_text)
         error: std.mem.take(mut s.http_error), body_error: std.mem.take(mut s.body_error)
+        curl_error: std.mem.take(mut s.work.curl_error)
         message: std.mem.take(mut s.http_message), result: std.mem.take(mut s.api.result)
         frame_count: s.api.ws_count
         history: s.http_list_mode, search: std.mem.take(mut s.http_search)
@@ -87,9 +91,11 @@ priv fn clear_tab_view(mut s: State) {
     s.http_pretty = .None
     s.http_raw = false
     s.http_error = ""
+    s.work.curl_error = ""
     s.http_message = ""
     s.resp_find_text = ""
     s.resp_finding = false
+    s.focus_resp_find = false
     s.resp_find_next = false
     s.body_find_text = ""
     s.http_search = ""
@@ -129,6 +135,7 @@ priv fn resume_editor(mut s: State, index: u64) {
     s.tabs.active = index
     clear_tab_view(mut s)
     restore_draft(mut s, tab.draft)
+    s.work.curl_error = tab.curl_error
     // Inactive credentials are transient. A restored draft contains only
     // the authentication settings needed by the selected method.
     if s.http_auth_kind != AUTH_BASIC {
@@ -156,6 +163,7 @@ priv fn resume_editor(mut s: State, index: u64) {
         s.http_raw = tab.raw
         s.http_show_headers = tab.headers
         s.resp_finding = tab.finding
+        s.focus_resp_find = tab.focus_resp_find
         s.resp_find_text = tab.find_text
         s.http_error = tab.error
         s.http_message = tab.message
@@ -234,7 +242,12 @@ priv fn work_tab_update(mut s: State, move action: TabMsg) {
 // Closing or switching inside update could otherwise lose the last keystroke.
 pub fn apply_work_tab(mut s: State) -> bool {
     let .Some(action) = std.mem.take(mut s.tabs.pending) else { return false }
-    if action is .Cancel { s.tabs.confirm_close = false; return true }
+    if action is .Cancel {
+        if s.tabs.confirm_close && s.tabs.resume_body && body_visible(s) { s.focus_body = true }
+        s.tabs.confirm_close = false
+        s.tabs.resume_body = false
+        return true
+    }
     if s.http_sending || s.http_pending_send || s.suite.active || s.api.ws_state != WS_IDLE {
         s.http_message = "请先等待请求完成或断开连接，再切换标签"
         return true

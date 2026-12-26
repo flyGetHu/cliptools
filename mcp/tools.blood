@@ -69,7 +69,7 @@ priv fn optional_string(value: cliptools.json.Value, key: str) -> str fails { cl
 }
 
 priv fn list_requests(data_dir: str, args: cliptools.json.Value) -> str
-    needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpStoreError } {
+    needs { std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpStoreError } {
     check_keys(args, ["project"])?
     let project = optional_string(args, "project")?
     let library = cliptools.http.load_library(data_dir)?
@@ -171,7 +171,7 @@ priv fn parse_request(value: cliptools.json.Value) -> cliptools.http.HttpRequest
 }
 
 priv fn save_request(data_dir: str, args: cliptools.json.Value) -> str
-    needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpStoreError } {
+    needs { std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpStoreError } {
     check_keys(args, ["path", "request", "group", "expectStatus", "expectText", "expectJson", "revision"])?
     let path = string_field(args, "path") ?? fail issue("请提供 path")
     let group = optional_string(args, "group")?

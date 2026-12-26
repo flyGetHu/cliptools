@@ -1,0 +1,13 @@
+namespace cliptools.platform_tests
+
+test "native platform helpers respond" {
+    provide { cliptools.Platform } {
+        assert cliptools.tick_ms() > 0u32
+        let _ = cliptools.clip_sequence()
+        let key = cliptools.parse_shortcut("ctrl+shift+v")?
+        let code = cliptools.Platform.hotkey_code(std.bytes.of_str(key.key_name()), key.virtual_key())
+        // kVK_ANSI_V on macOS, VK_V on Windows.
+        let expected = if cliptools.Platform.is_macos() != 0u32 { 9u32 } else { 86u32 }
+        assert code == expected
+    }
+}

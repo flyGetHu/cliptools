@@ -23,6 +23,19 @@ priv fn eq_ignore_ascii(a: str, b: str) -> bool {
     std.text.eq_ignore_ascii_case(a, b)
 }
 
+priv fn curl_program(word: str) -> bool {
+    eq_ignore_ascii(word, "curl") || eq_ignore_ascii(word, "curl.exe")
+}
+
+pub fn starts_curl_command(source: str) -> bool {
+    let i = 0u64
+    while i < source.len && !is_ws(source.byte(i)) {
+        if i == 8u64 { return false }
+        i += 1u64
+    }
+    i != 0u64 && curl_program(source[0u64..i])
+}
+
 priv fn starts_curl_exe(source: str) -> bool {
     let i: u64 = 0u64
     while i < source.len() && is_ws(source.byte(i)) { i += 1u64 }
@@ -337,7 +350,7 @@ pub fn import_curl(source: str) -> HttpRequest fails { CurlError } {
         fail_curl("请粘贴完整的 curl 命令（以 curl 开头）")?
     }
     let head = tokens[0].clone()
-    if !(eq_ignore_ascii(head, "curl") || eq_ignore_ascii(head, "curl.exe")) {
+    if !curl_program(head) {
         fail_curl("请粘贴完整的 curl 命令（以 curl 开头）")?
     }
     let rest: Vec<str> = []

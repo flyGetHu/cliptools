@@ -1,22 +1,22 @@
 namespace cliptools.ui
 
-priv fn app_path() -> str needs { cliptools.Win } {
+priv fn app_path() -> str needs { cliptools.Platform } {
     let raw = std.bytes.Bytes.zeroed(98304u64)
     let bytes: [u8] = raw.slice_mut(0u64, raw.len())
-    let n = cliptools.Win.app_path(mut bytes)
+    let n = cliptools.Platform.app_path(mut bytes)
     raw.truncate(n)
     raw.into_str_lossy()
 }
 
-priv fn ps_quote(value: str) -> str {
-    let escaped = value.replace("'", "''")
+priv fn shell_quote(macos: bool, value: str) -> str {
+    let escaped = if macos { value.replace("'", "'\\''") } else { value.replace("'", "''") }
     "'${escaped}'"
 }
 
 pub fn mcp_setup(s: State, codex: bool) -> str {
     if codex {
-        let extra = if s.api.custom_data { " --env ${ps_quote("CLIPTOOLS_DATA_DIR=${s.data_dir}")}" } else { "" }
-        return "codex mcp add cliptools${extra} -- ${ps_quote(s.api.app_path)} --mcp"
+        let extra = if s.api.custom_data { " --env ${shell_quote(s.macos, "CLIPTOOLS_DATA_DIR=${s.data_dir}")}" } else { "" }
+        return "codex mcp add cliptools${extra} -- ${shell_quote(s.macos, s.api.app_path)} --mcp"
     }
     let path = cliptools.json_quote(s.api.app_path)
     let env = if s.api.custom_data { ",\"env\":{\"CLIPTOOLS_DATA_DIR\":${cliptools.json_quote(s.data_dir)}}" } else { "" }
@@ -29,7 +29,7 @@ priv fn draw_mcp_setup(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         section_label(mut v, "heading", "让 Agent 把测试请求保存到项目库", t)
         small_label(mut v, "detail", "使用本机 stdio。Agent 可以列出请求名、创建或替换请求，不能读取环境值或代你发送。", t)
         if s.api.app_path.is_empty() {
-            small_label(mut v, "failed", "读取程序路径失败，请将 cliptools.exe 设为 MCP 程序，参数填 --mcp。", t)
+            small_label(mut v, "failed", "读取程序路径失败，请选择 cliptools 可执行文件，参数填 --mcp。", t)
         } else {
             let st = text_style(mut v, t.text, 12.0, s.mono_face)
             v.text("path", "${s.api.app_path}  --mcp", st)
@@ -37,12 +37,12 @@ priv fn draw_mcp_setup(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 api_button(mut v, "codex", "复制 Codex 命令", .Primary, .CopySetup { codex: true }, s.dark_mode)
                 api_button(mut v, "json", "复制 MCP JSON", .Secondary, .CopySetup { codex: false }, s.dark_mode)
             })
-            small_label(mut v, "instructions", "在 PowerShell 中运行 Codex 命令，或将 JSON 合并到客户端配置。重新连接后再试。", t)
+            small_label(mut v, "instructions", "在终端中运行 Codex 命令，或将 JSON 合并到客户端配置。重新连接后再试。", t)
         }
         if !s.http_message.is_empty() { small_label(mut v, "ok", s.http_message, t) }
         if !s.http_error.is_empty() { small_label(mut v, "error", s.http_error, t) }
         section_label(mut v, "example", "可以这样交代任务", t)
         small_label(mut v, "prompt", "按当前接口代码，用 cliptools 给订单项目建成功和异常用例。地址用 {{baseUrl}}。", t)
-        small_label(mut v, "manual", "在「Agent 更新」核对本次用例，点「批测」或打开单条请求按 Ctrl+Enter 发送。", t)
+        small_label(mut v, "manual", key_hint(s.macos, "在「Agent 更新」核对本次用例，点「批测」或打开单条请求按 Ctrl+Enter 发送。"), t)
     })
 }

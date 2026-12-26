@@ -24,6 +24,7 @@ priv fn tab_button(mut v: ui.View<Msg>, key: str, title: str, width: f32, dark: 
         hover_bg: .Some(if active { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.07) })
         pressed_bg: .Some(t.border)
         focus_for: v.scope_id().child(key)
+        pad: ui.Insets.xy(3.0, 6.0)
         radius: 6.0
         squircle: true
     })
@@ -57,7 +58,8 @@ priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     }
     let count = s.tabs.others.len() + 1u64
     let live = s.http_sending || s.http_pending_send || s.api.ws_state != WS_IDLE
-    let available = std.num.max(150.0f32, v.width() - 138.0)
+    let action_width = 76.0f32
+    let available = std.num.max(150.0f32, v.width() - 44.0 - action_width * 2.0)
     let overflow = count > (available / 128.0).to_u64()
     let room = if overflow { std.num.max(128.0f32, available - 154.0) } else { available }
     let shown = std.num.min(count, std.num.max(1u64, (room / 128.0).to_u64()))
@@ -79,8 +81,8 @@ priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         if live {
             small_label(mut v, "lock", if s.api.ws_state != WS_IDLE { "断开后可切换" } else { "完成后可切换" }, t)
         } else {
-            tab_button(mut v, "new", "新建", 46.0, dark, false, .Api { action: .New })
-            tab_button(mut v, "close", "关闭", 46.0, dark, false, .WorkTab { action: .Close })
+            tab_button(mut v, "new", "新建标签", action_width, dark, false, .Api { action: .New })
+            tab_button(mut v, "close", "关闭标签", action_width, dark, false, .WorkTab { action: .Close })
         }
     })
 }

@@ -1,20 +1,26 @@
 namespace cliptools.ui
 
 // Mirror only programmatic changes to preserve native selection, IME composition and undo.
+pub struct JsonPane {
+    pub slot: u32 = cliptools.SOURCE_EDITOR
+    pub text: Option<str> = .None
+    pub error: str = ""
+}
+
 pub struct Editors {
     pub body: Option<str> = .None
     pub body_error: str = ""
-    pub source: Option<str> = .None
+    pub source: JsonPane = JsonPane {}
+    pub saved_source: Option<JsonPane> = .None
     pub diff: Option<str> = .None
     pub diff_error: str = ""
     pub preview: Option<str> = .None
     pub reading: bool = false
     pub secret: Option<str> = .None
     pub basic: bool = false
-    pub error: str = ""
 }
 
-pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { cliptools.Win } {
+pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { cliptools.Platform } {
     if cliptools.editor_input(cliptools.SECRET_EDITOR) is .Some(value) {
         if s.reset_body { panes.secret = .None; return true }
         panes.secret = .Some(value.clone())
@@ -41,9 +47,9 @@ pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { clip
         update(mut s, .JsonDiffRightChanged { value: text }, mut commands)
         return true
     }
-    if cliptools.editor_input(cliptools.SOURCE_EDITOR) is .Some(text) {
+    if cliptools.editor_input(panes.source.slot) is .Some(text) {
         if s.reset_source { return true }
-        panes.source = .Some(text.clone())
+        panes.source.text = .Some(text.clone())
         let commands = ui.Cmds.new<Msg>()
         update(mut s, .JsonTextChanged { value: text }, mut commands)
         return true
@@ -51,12 +57,12 @@ pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { clip
     false
 }
 
-priv fn reveal_change(index: u32, text: str, path: str) needs { cliptools.Win } fails { cliptools.json.Error } {
+priv fn reveal_change(index: u32, text: str, path: str) needs { cliptools.Platform } fails { cliptools.json.Error } {
     let at = cliptools.json.diff_offset(text, path)?
-    cliptools.Win.editor_reveal(index, std.bytes.of_str(text[0u64..at]))
+    cliptools.Platform.editor_reveal(index, std.bytes.of_str(text[0u64..at]))
 }
 
-priv fn reveal_diff(mut s: State) needs { cliptools.Win } {
+priv fn reveal_diff(mut s: State) needs { cliptools.Platform } {
     s.json_diff_reveal = false
     if s.json_diff_report is .Some(report) && s.json_diff_selected < report.items.len() {
         let item = report.items[s.json_diff_selected]
@@ -67,50 +73,80 @@ priv fn reveal_diff(mut s: State) needs { cliptools.Win } {
     }
 }
 
-priv fn show_editor(index: u32, box: Option<ui.Rect>, text: str, mut last: Option<str>, focus: bool) -> bool needs { cliptools.Win } {
+priv fn show_editor(index: u32, box: Option<ui.Rect>, text: str, mut last: Option<str>, focus: bool) -> bool needs { cliptools.Platform } {
     if box is .Some(r) {
         if r.w > 64.0 && r.h > 10.0 {
-            let ok = cliptools.Win.editor_show(index, r.x, r.y, r.w, r.h, if focus { 1u32 } else { 0u32 })
+            let ok = cliptools.Platform.editor_show(index, r.x, r.y, r.w, r.h, if focus { 1u32 } else { 0u32 })
             if ok == 0u32 { return false }
             if last is .Some(prev) && prev == text { return true }
-            cliptools.Win.editor_set(index, if last is .None { 1u32 } else { 0u32 }, std.bytes.of_str(text))
+            cliptools.Platform.editor_set(index, if last is .None { 1u32 } else { 0u32 }, std.bytes.of_str(text))
             last = .Some(text.clone())
             return true
         }
     }
-    cliptools.Win.editor_hide(index)
+    cliptools.Platform.editor_hide(index)
     false
 }
 
-pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { cliptools.Win } {
+// A visit borrows a second native document. On return the previous
+// document keeps its selection, scroll offset and undo stack. Accepting a
+// visit as the new draft instead promotes the current document in place.
+pub fn Editors.switch_source(mut panes: Editors, visiting: bool, reset: bool) -> Option<u32> {
+    if visiting {
+        if panes.saved_source is .None {
+            let old = panes.source.slot
+            let slot = if old == cliptools.SOURCE_EDITOR { cliptools.VISIT_EDITOR } else { cliptools.SOURCE_EDITOR }
+            panes.saved_source = .Some(std.mem.replace(mut panes.source, JsonPane { slot }))
+            return .Some(old)
+        }
+        if reset {
+            panes.source.text = .None
+            panes.source.error = ""
+        }
+    } else if std.mem.take(mut panes.saved_source) is .Some(saved) {
+        if !reset { return .Some(saved.slot) }
+        let old = panes.source.slot
+        panes.source = saved
+        return .Some(old)
+    }
+    .None
+}
+
+pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { cliptools.Platform } {
     let ix = runner.find_slot(ui.app.MAIN) ?? return false
     let leased = runner.take_slot(ix)
     if move leased is .Some(lw) {
         defer runner.restore_slot(ix, move lw)
+        let visiting = s.json_visit is .Some(_)
+        if panes.switch_source(visiting, s.reset_source) is .Some(old) {
+            cliptools.Platform.editor_hide(old)
+            if !visiting { cliptools.Platform.editor_set(old, 1u32, []) }
+        }
+        s.reset_source = false
         let root = ui.key("root").child("json_view")
         let changed = false
-        let slot = cliptools.Win.quick_slot()
+        let slot = cliptools.Platform.quick_slot()
         let diff = s.feature == FEATURE_JSON && s.json_diff_open
         let paired = diff && s.json_diff_mode == DIFF_EDIT
         // Keep the source's native selection and undo history while comparing.
-        if !paired || !s.visible || s.help_open { cliptools.Win.editor_hide(cliptools.DIFF_EDITOR) }
+        if !paired || !s.visible || s.help_open { cliptools.Platform.editor_hide(cliptools.DIFF_EDITOR) }
         if !diff && panes.diff is .Some(_) {
             panes.diff = .None
             panes.diff_error = ""
-            cliptools.Win.editor_diff_marks([])
+            cliptools.Platform.editor_diff_marks([])
         }
         if panes.reading != s.text_view {
             panes.reading = s.text_view
             panes.preview = .None
-            cliptools.Win.editor_reading(if panes.reading { 1u32 } else { 0u32 })
+            cliptools.Platform.editor_reading(if panes.reading { 1u32 } else { 0u32 })
         }
         if !s.visible || s.help_open || s.image_view is .Some(_) || s.text_view {
-            let _ = cliptools.Win.panel_wheel(0.0, 0.0, 0.0, 0.0)
-            cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
-            cliptools.Win.editor_hide(cliptools.BODY_EDITOR)
-            cliptools.Win.editor_hide(cliptools.SECRET_EDITOR)
+            let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
+            cliptools.Platform.editor_hide(panes.source.slot)
+            cliptools.Platform.editor_hide(cliptools.BODY_EDITOR)
+            cliptools.Platform.editor_hide(cliptools.SECRET_EDITOR)
             if !s.visible || s.help_open || !s.text_view {
-                cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR)
+                cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR)
                 return false
             }
             let slot = ui.key("viewer_root").child("text_viewer").child("text_viewer_sheet").child("text_body")
@@ -123,8 +159,10 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             } else { false }
             if shown && s.text_find_next {
                 s.text_find_next = false
-                let found = cliptools.Win.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.text_find_text)) != 0u32
-                s.text_find_miss = !found
+                let found = cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.text_find_text)) != 0u32
+                // List search can match just the source application.
+                s.text_find_miss = s.text_find_open && !found
+                if !s.text_find_open && !found { s.text_find_text = "" }
                 changed = true
             }
             return changed
@@ -142,13 +180,13 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 update(mut s, .QuickPaste { index: slot.to_u64() - 1u64 }, mut commands)
                 changed = true
             }
-            let lines = cliptools.Win.panel_wheel(r.x, r.y, r.w, r.h)
+            let lines = cliptools.Platform.panel_wheel(r.x, r.y, r.w, r.h)
             if lines != 0i32 {
                 scroll_history(mut s, lines.to_i64())
                 changed = true
             }
         } else {
-            let _ = cliptools.Win.panel_wheel(0.0, 0.0, 0.0, 0.0)
+            let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
         }
         let http = http_view_id()
         if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
@@ -169,12 +207,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             let value = if panes.basic { s.http_auth_pass.clone() } else { s.http_auth_token.clone() }
             let _ = show_editor(cliptools.SECRET_EDITOR, lw.session.scene.rect_of(slot), value, mut panes.secret, false)
         } else {
-            cliptools.Win.editor_hide(cliptools.SECRET_EDITOR)
-        }
-        if s.reset_source {
-            panes.source = .None
-            panes.error = ""
-            s.reset_source = false
+            cliptools.Platform.editor_hide(cliptools.SECRET_EDITOR)
         }
         if s.reset_body {
             panes.body = .None
@@ -187,27 +220,27 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 s.focus_body = false
                 if s.body_error != panes.body_error {
                     panes.body_error = s.body_error.clone()
-                    cliptools.Win.editor_error(cliptools.BODY_EDITOR, std.bytes.of_str(panes.body_error))
+                    cliptools.Platform.editor_error(cliptools.BODY_EDITOR, std.bytes.of_str(panes.body_error))
                 }
                 if s.body_find_next {
                     s.body_find_next = false
-                    let found = cliptools.Win.editor_find(cliptools.BODY_EDITOR, std.bytes.of_str(s.body_find_text)) != 0u32
+                    let found = cliptools.Platform.editor_find(cliptools.BODY_EDITOR, std.bytes.of_str(s.body_find_text)) != 0u32
                     s.http_message = if found { "" } else { "未找到匹配项" }
                     changed = true
                 }
             }
         } else {
-            cliptools.Win.editor_hide(cliptools.BODY_EDITOR)
+            cliptools.Platform.editor_hide(cliptools.BODY_EDITOR)
         }
         if diff {
-            cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
+            cliptools.Platform.editor_hide(panes.source.slot)
             let view = ui.key("root").child("json_diff_view")
             if paired {
                 let cols = view.child("diff_side")
                 let left = cols.child("diff_left_col").child("diff_left_editor")
                 let right = cols.child("diff_right_col").child("diff_right_editor")
                 if show_editor(cliptools.PREVIEW_EDITOR, lw.session.scene.rect_of(left), s.json_diff_left, mut panes.preview, false) {
-                    cliptools.Win.editor_diff_marks(s.json_diff_removed)
+                    cliptools.Platform.editor_diff_marks(s.json_diff_removed)
                 }
                 if show_editor(cliptools.DIFF_EDITOR, lw.session.scene.rect_of(right), s.json_diff_right, mut panes.diff, s.focus_field_ticks > 0u64) {
                     s.focus_field_ticks = 0u64
@@ -217,11 +250,11 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                     }
                     if s.json_diff_error != panes.diff_error {
                         panes.diff_error = s.json_diff_error.clone()
-                        cliptools.Win.editor_error(cliptools.DIFF_EDITOR, std.bytes.of_str(panes.diff_error))
+                        cliptools.Platform.editor_error(cliptools.DIFF_EDITOR, std.bytes.of_str(panes.diff_error))
                     }
                 }
             } else {
-                cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR)
+                cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR)
                 let rows = view.child("diff_table").child("diff_rows")
                 if lw.session.scene.rect_of(rows) is .Some(r) {
                     let count = visible_rows(r.h, DIFF_ROW_HEIGHT)
@@ -236,17 +269,17 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             let box = lw.session.scene.rect_of(root.child("editor"))
             let focus = s.focus_field_ticks > 0u64 && !s.finding
             let live = if s.json_original is .Some(source) {
-                show_editor(cliptools.SOURCE_EDITOR, box, source, mut panes.source, focus)
-            } else { show_editor(cliptools.SOURCE_EDITOR, box, s.json_text, mut panes.source, focus) }
+                show_editor(panes.source.slot, box, source, mut panes.source.text, focus)
+            } else { show_editor(panes.source.slot, box, s.json_text, mut panes.source.text, focus) }
             if live {
                 if !s.finding { s.focus_field_ticks = 0u64 }
-                if s.json_error != panes.error {
-                    panes.error = s.json_error.clone()
-                    cliptools.Win.editor_error(cliptools.SOURCE_EDITOR, std.bytes.of_str(panes.error))
+                if s.json_error != panes.source.error {
+                    panes.source.error = s.json_error.clone()
+                    cliptools.Platform.editor_error(panes.source.slot, std.bytes.of_str(panes.source.error))
                 }
                 if s.find_next {
                     s.find_next = false
-                    let found = cliptools.Win.editor_find(cliptools.SOURCE_EDITOR, std.bytes.of_str(s.find_text)) != 0u32
+                    let found = cliptools.Platform.editor_find(panes.source.slot, std.bytes.of_str(s.find_text)) != 0u32
                     s.json_message = if found { "" } else { "未找到匹配项" }
                     changed = true
                 }
@@ -258,7 +291,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 let _ = show_editor(cliptools.PREVIEW_EDITOR, preview, s.json_text, mut panes.preview, false)
             }
         } else {
-            cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
+            cliptools.Platform.editor_hide(panes.source.slot)
             if s.feature == FEATURE_HTTP && s.api.page == .Tests && s.suite.inspect is .Some(index) {
                 let slot = ui.key("root").child("api_page").child("snapshot").child("response")
                 let box = lw.session.scene.rect_of(slot)
@@ -273,10 +306,10 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 } else {
                     let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response.body, mut panes.preview, false)
                 }
-            } else { cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR) }
+            } else { cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR) }
             if s.http_response is .Some(_) && s.feature == FEATURE_HTTP && s.resp_find_next {
                 s.resp_find_next = false
-                let found = cliptools.Win.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32
+                let found = cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32
                 s.http_error = if found { "" } else { "响应中未找到匹配项" }
                 changed = true
             }

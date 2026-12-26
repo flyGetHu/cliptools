@@ -43,7 +43,7 @@ test "request json round trip keeps every field" {
 }
 
 test "legacy history and favorites get protected together without modifying data on open" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-legacy-http")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -67,7 +67,7 @@ test "legacy history and favorites get protected together without modifying data
 }
 
 test "history dedupes, keeps favorites and enforces the limit" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-http-history")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -104,7 +104,7 @@ test "history dedupes, keeps favorites and enforces the limit" {
 }
 
 test "history compares structured requests even when form fields contain separators" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-http-identity")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let store = cliptools.http.HttpStore.open(std.r#test.TempDir.path(tmp))?
@@ -121,7 +121,7 @@ test "history compares structured requests even when form fields contain separat
 }
 
 test "failed HTTP history edits cannot leak into the next successful write" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-http-rollback")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()

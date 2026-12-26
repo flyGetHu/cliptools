@@ -69,3 +69,17 @@ test "closing a changed tab requires a separate discard, and cancel keeps it ope
     assert cliptools.ui.apply_work_tab(mut s)
     assert !s.tabs.confirm_close && !s.api.dirty && s.http_url.is_empty()
 }
+
+test "reselecting request options keeps a saved request clean and its result valid" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP, http_method: "GET", http_method_open: true }
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 200u32, body: "ok" })
+    s.api.result = "通过"
+    s.api.expect_status = "200"
+    dispatch(mut s, .HttpChooseMethod { value: "GET" })
+    dispatch(mut s, .HttpBodyTypePicked { index: cliptools.ui.BODY_NONE })
+    dispatch(mut s, .HttpAuthPicked { index: cliptools.ui.AUTH_NONE })
+    assert !s.http_method_open && !s.api.dirty && !s.http_draft_dirty
+    assert s.api.result == "通过" && s.api.expect_status == "200" && s.http_response is .Some(_)
+    dispatch(mut s, .HttpChooseMethod { value: "POST" })
+    assert s.api.dirty && s.http_draft_dirty && s.http_response is .None && s.api.expect_status.is_empty()
+}
