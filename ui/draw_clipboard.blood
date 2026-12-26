@@ -28,7 +28,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
         else { counts[1u64] += 1u64 }
     }
     let saved = s.settings.settings
-    v.col("clip", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 9.0) }, { mut v =>
+    v.col("clip", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 8.0) }, { mut v =>
         let spec = field_spec(mut v, t, .Fill)
         v.row("clip_search_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             icon(mut v, .Search, t.muted)
@@ -116,7 +116,7 @@ priv const EXPANDED_EXTRA: f32 = 76.0
 
 pub fn visible_clip_rows(height: f32, expanded: bool) -> u64 {
     let room = if expanded { height - EXPANDED_EXTRA } else { height }
-    visible_rows(room, CLIP_ROW_HEIGHT, CLIP_WINDOW)
+    visible_rows(room, CLIP_ROW_HEIGHT)
 }
 
 pub fn clip_footer(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
@@ -253,15 +253,20 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
         })
         if entry.pinned { icon(mut v, .Star, accent_ink(s.dark_mode)) }
         let slot = index - s.clip_window_start + 1u64
-        let cap = v.style(ui.Style {
-            bg: .Some(if active { primary_fill(s.dark_mode) } else { t.bg })
-            radius: 5.0
-            squircle: true
-        })
-        v.col("slot", ui.Box { w: .Fixed { pt: 23.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: cap }, { mut v =>
-            let ink = text_style(mut v, if active { ui.Color.from_rgb(0xFFFFFFu32, 1.0) } else { t.muted }, 12.0, ui.FACE_SEMIBOLD)
-            v.text("index", "${slot}", ink)
-        })
+        if slot <= QUICK_PASTE_SLOTS {
+            let cap = v.style(ui.Style {
+                bg: .Some(if active { primary_fill(s.dark_mode) } else { t.bg })
+                radius: 5.0
+                squircle: true
+            })
+            v.col("slot", ui.Box { w: .Fixed { pt: 23.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: cap }, { mut v =>
+                let ink = text_style(mut v, if active { ui.Color.from_rgb(0xFFFFFFu32, 1.0) } else { t.muted }, 12.0, ui.FACE_SEMIBOLD)
+                v.text("index", "${slot}", ink)
+            })
+        } else if entry.pinned {
+            // Keep the star aligned with the numbered rows.
+            v.spacer("slot", .Fixed { pt: 23.0 }, .Fixed { pt: 1.0 })
+        }
     })
     v.on_input(|move e| {
         if e.mods.shift && e.kind is .Down { button, .. } && button is .Left {

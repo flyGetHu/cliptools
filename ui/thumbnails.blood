@@ -66,8 +66,9 @@ pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: St
             }
         }
     }
-    // Missing files must obey the same cache bound as successful decodes.
-    if s.image_thumbs.len() >= 32u64 {
+    // Keep at least a full page, including missing files. Evicting visible
+    // entries would restart decoding indefinitely on tall displays.
+    if s.image_thumbs.len() >= std.num.max(32u64, s.clip_rows) {
         let old = s.image_thumbs.remove(0u64) ?? ImageThumb {}
         if old.image is .Some(old_id) {
             let _ = runner.with_window(ui.app.MAIN, |mut win| { win.release_image(old_id) })
