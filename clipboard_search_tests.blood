@@ -1,0 +1,13 @@
+namespace cliptools.store_tests
+
+test "source search includes files and counts matches before category filtering" {
+    let store = cliptools.Store { entries: [
+        cliptools.ClipboardEntry { id: 1i64, source: "Code.exe", text: .Some("alpha") },
+        cliptools.ClipboardEntry { id: 2i64, source: "code.exe", kind: .Files, files: ["a.txt"], pinned: true },
+        cliptools.ClipboardEntry { id: 3i64, source: "notepad.exe", text: .Some("beta") }
+    ] }
+    let page = store.history_page(10i64, 0i64, "  CODE ", .Text)
+    assert page.total == 1i64 && page.entries[0].id == 1i64
+    assert page.counts == [2u64, 1u64, 0u64, 1u64, 1u64]
+    assert store.history_page(10i64, 0i64, "alpha", .All).entries[0].source == "Code.exe"
+}

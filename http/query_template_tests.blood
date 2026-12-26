@@ -1,0 +1,79 @@
+namespace cliptools.http
+
+test "query snapshots survive encrypted history and library without sending disabled rows" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-query-editor")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let rows = query_pairs("{{base}}/items?q=one&q=two")
+        assert query_snapshot(rows).is_empty()
+        rows.push(Pair.new("", "unfinished"))
+        assert query_snapshot(rows) == rows
+        rows[0].enabled = false
+        rows[0].value = "{{disabled}}"
+        let request = HttpRequest { url: with_query("{{base}}/items", rows), query: query_snapshot(rows) }
+        assert request.url == "{{base}}/items?q=two"
+        let lib = Library { entries: [SavedRequest { path: "项目/请求", request: request.clone() }] }
+        save_library(dir, mut lib)?
+        let saved = load_library(dir)?
+        assert saved.entries[0].request.query == rows
+        let history = HttpStore.open(dir)?
+        let _ = history.record(request, HttpContext {}, 1i64, "now")?
+        let back = HttpStore.open(dir)?
+        assert back.entries[0].request == request
+        let resolved = resolve_request(request, [Pair.new("base", "https://example.org")])?
+        assert build_request(resolved)?.url == "https://example.org/items?q=two"
+    }
+}
+
+test "query variables are encoded once without changing URI separators or literal escapes" {
+    let vars: Vec<Pair> = [
+        Pair.new("base", "https://example.org/api"),
+        Pair.new("key", "a=b"),
+        Pair.new("词", "A&B#C +%20 李")
+    ]
+    let request = HttpRequest {
+        url: "{{base}}/v1?sig=%2B+x&{{key}}=pre-{{ 词 }}&q={{词}}#part"
+        body_type: .Raw, body: "{{词}}"
+    }
+    let resolved = resolve_request(request, vars)?
+    let encoded = "A%26B%23C+%2B%2520+%E6%9D%8E"
+    let expected = "https://example.org/api/v1?sig=%2B+x&a%3Db=pre-${encoded}&q=${encoded}#part"
+    assert resolved.url == expected && build_request(resolved)?.url == expected
+    assert resolved.body == "A&B#C +%20 李"
+    assert query_pairs(resolved.url).len() == 3u64
+    assert with_query("{{base}}", [Pair.new("q", "a {{ 词 }} + {{词}}")]) == "{{base}}?q=a+{{ 词 }}+%2B+{{词}}"
+}
+
+test "cURL copies variables as templates and reimports a form without substituting secrets" {
+    let request = HttpRequest {
+        url: "{{baseUrl}}/orders?q={{ 搜索 }}"
+        method: "POST"
+        body_type: .Form
+        form: [Pair.new("search", "q + {{搜索}}")]
+        headers: [Pair.new("Authorization", "Bearer {{token}}")]
+    }
+    let command = export_curl(request)
+    assert command.contains("'{{baseUrl}}/orders?q={{ 搜索 }}'") && !command.contains("http://{{")
+    assert command.contains("q+%2B+{{搜索}}") && command.contains("Bearer {{token}}")
+    let restored = import_curl(command)?
+    assert restored.url == request.url && restored.body_type is .Form && restored.form == request.form
+    let vars: Vec<Pair> = [
+        Pair.new("baseUrl", "https://example.org"),
+        Pair.new("搜索", "x&y"),
+        Pair.new("token", "resolved-only-at-send")
+    ]
+    let built = build_request(resolve_request(restored, vars)?)?
+    assert built.url == "https://example.org/orders?q=x%26y"
+    assert built.body == "search=q+%2B+x%26y"
+    assert !command.contains("resolved-only-at-send")
+}
+
+test "multipart file field expands only for a file request" {
+    let template = HttpRequest { body_type: .Multipart, file_field: "attachment_{{field}}" }
+    let resolved = resolve_request(template, [Pair.new("field", "photo")])?
+    assert resolved.file_field == "attachment_photo" && template.file_field == "attachment_{{field}}"
+    assert (try { let _ = resolve_request(template, [])?; false } catch { HttpError { .. } => true })
+    template.body_type = .Raw
+    assert resolve_request(template, [])?.file_field == template.file_field
+}

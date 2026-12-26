@@ -1,0 +1,98 @@
+namespace cliptools.http
+
+// Store references only, inside the protected library. Replacing a case moves
+// it to its new batch so one path can never run twice from the same list.
+@derive(Eq)
+pub struct AgentUpdate {
+    pub path: str
+    pub group: str
+    pub created: bool
+    pub at_ms: u64
+    pub batch: u64
+}
+
+priv const AUTO_BATCH_GAP_MS: u64 = 600000u64
+
+pub fn valid_group(group: str) -> bool {
+    if group.is_empty() || group.len > 128u64 || group.trim() != group { return false }
+    for c in group.chars() {
+        if c < 32u32 || c == 127u32 { return false }
+    }
+    true
+}
+
+pub fn record_update(mut library: Library, path: str, group: str, created: bool, now: u64) {
+    let batch = 0u64
+    if group.is_empty() {
+        batch = now
+        let project = path[0u64..(path.find("/") ?? path.len)]
+        for update in library.updates {
+            if !update.path.starts_with("${project}/") { continue }
+            if update.group.is_empty() && now >= update.at_ms && now - update.at_ms <= AUTO_BATCH_GAP_MS {
+                batch = update.batch
+            }
+            break
+        }
+    }
+    let rows: Vec<AgentUpdate> = [AgentUpdate { path: path.clone(), group: group.clone(), created, at_ms: now, batch }]
+    let previous = std.mem.take(mut library.updates)
+    for update in move previous {
+        if update.path != path { rows.push(update) }
+    }
+    library.updates = rows
+}
+
+pub fn remap_updates(mut library: Library, old: str, next: str) {
+    let prefix = "${old}/"
+    let previous = std.mem.take(mut library.updates)
+    for update in move previous {
+        if update.path == old || update.path.starts_with(prefix) {
+            if next.is_empty() { continue }
+            let path = "${next}${update.path[old.len..update.path.len]}"
+            update.path = path
+        }
+        library.updates.push(update)
+    }
+}
+
+priv fn validate_updates(updates: [AgentUpdate], paths: Set<str>) fails { HttpStoreError } {
+    let seen = Set.new<str>()
+    for update in updates {
+        if !paths.contains(update.path) || !seen.insert(update.path.clone()) ||
+            update.at_ms == 0u64 || update.at_ms > std.i64.MAX.to_u64() { fail invalid_library() }
+        if update.group.is_empty() {
+            if update.batch == 0u64 || update.batch > update.at_ms { fail invalid_library() }
+        } else if update.batch != 0u64 || !valid_group(update.group) { fail invalid_library() }
+    }
+}
+
+priv fn append_updates(mut out: str, updates: [AgentUpdate]) {
+    if updates.is_empty() { return }
+    out.push(",\"updates\":[")
+    for i in 0u64..updates.len() {
+        if i > 0u64 { out.push(",") }
+        let row = updates[i]
+        let created = if row.created { "true" } else { "false" }
+        out.push("{\"path\":")
+        out.push(cliptools.json_quote(row.path))
+        out.push(",\"group\":")
+        out.push(cliptools.json_quote(row.group))
+        out.push(",\"created\":${created},\"at\":${row.at_ms},\"batch\":${row.batch}}")
+    }
+    out.push("]")
+}
+
+priv fn decode_updates(value: cliptools.json.Value) -> Vec<AgentUpdate> fails { HttpStoreError } {
+    let .Array { items } = value else { fail invalid_library() }
+    let rows: Vec<AgentUpdate> = []
+    for row in items {
+        rows.push(AgentUpdate {
+            path: str_of(row.object_get("path") ?? fail invalid_library()) ?? fail invalid_library()
+            group: str_of(row.object_get("group") ?? fail invalid_library()) ?? fail invalid_library()
+            created: bool_of(row.object_get("created") ?? fail invalid_library()) ?? fail invalid_library()
+            at_ms: u64_of(row.object_get("at") ?? fail invalid_library()) ?? fail invalid_library()
+            batch: u64_of(row.object_get("batch") ?? fail invalid_library()) ?? fail invalid_library()
+        })
+    }
+    rows
+}

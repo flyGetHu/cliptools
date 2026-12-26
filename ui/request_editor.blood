@@ -1,0 +1,87 @@
+namespace cliptools.ui
+
+priv fn invalidate_response(mut s: State) {
+    if s.api.ws_state != WS_IDLE || s.http_sending { return }
+    s.http_response = .None
+    s.http_pretty = .None
+    s.http_request_expanded = false
+    s.http_show_headers = false
+    s.resp_finding = false
+    s.api.result = ""
+    s.http_error = ""
+}
+
+priv fn copy_response(mut s: State) {
+    if s.http_response is .Some(resp) {
+        if s.http_show_headers {
+            s.pending_copy_text = .Some(response_headers(resp))
+            s.http_message = "已复制响应头"
+        } else if !resp.is_binary && resp.body.len > 0u64 {
+            s.pending_copy_text = .Some(resp.body.clone())
+            s.http_message = "已复制响应正文"
+        }
+    }
+}
+
+priv fn choose_method(mut s: State, move value: str) {
+    s.http_method_open = false
+    if s.http_method != value {
+        invalidate_response(mut s)
+        s.api.expect_status = ""
+        if value == "WS" { s.api.json_check = cliptools.http.JsonCheck {} }
+        s.api.upload = .None
+    }
+    s.http_method = value
+    if s.http_method == "WS" || s.http_method == "GRPC" {
+        s.http_body_type = BODY_RAW
+        s.http_tab = TAB_BODY
+    }
+    s.http_error = ""
+    mark_http_draft(mut s)
+}
+
+priv fn edit_address(mut s: State, move value: str) {
+    s.http_method_open = false
+    s.http_error = ""
+    let input = value.trim()
+    let added = if value.len > s.http_url.len { value.len - s.http_url.len } else { 0u64 }
+    if curl_command_start(input) is .Some(offset) {
+        if added > 4u64 || (offset == 0u64 && input.len > 6u64) {
+            http_import_curl(mut s, input[offset..input.len()])
+            return
+        }
+    }
+    mark_http_draft(mut s)
+    let scheme = cliptools.http.scheme_lower(input)
+    let changed_scheme = scheme != cliptools.http.scheme_lower(s.http_url)
+    if s.http_url != value {
+        invalidate_response(mut s)
+        s.api.upload = .None
+    }
+    s.http_url = value
+    let query = cliptools.http.query_pairs(s.http_url)
+    for row in s.api.query {
+        if !row.enabled || row.name.is_empty() { query.push(row.clone()) }
+    }
+    s.api.query = query
+    if changed_scheme {
+        if scheme == "ws" || scheme == "wss" { choose_method(mut s, "WS") }
+        if scheme == "grpc" || scheme == "grpcs" { choose_method(mut s, "GRPC") }
+    }
+}
+
+priv fn queue_request(mut s: State) {
+    if s.http_sending || s.api.page != .Editor || s.suite.active || s.pending_import_curl || s.http_pending_load != 0i64 { return }
+    if s.api.ws_state == WS_CONNECTING || s.api.ws_state == WS_CLOSING { return }
+    s.http_method_open = false
+    s.http_show_headers = false
+    s.http_pending_send = true
+    s.http_error = ""
+    s.http_message = ""
+    if s.api.ws_state != WS_OPEN { s.http_response = .None; s.api.result = "" }
+    s.http_cancel_requested = false
+    s.http_list_mode = HTTP_LIST_RESPONSE
+    s.http_clear_confirm = false
+    s.http_request_expanded = false
+    s.resp_finding = false
+}

@@ -17,6 +17,7 @@ static const char ct_subsystem_directive[] = "-subsystem:windows -entry:mainCRTS
 #include <stdio.h>
 #include <math.h>
 #include "cliptools_icon.h"
+#include "win_panel.h"
 
 static void *ct_alloc(size_t n) { return malloc(n ? n : 1); }
 
@@ -761,17 +762,22 @@ static void allow_instance_foreground(void) {
 uint32_t ct_single_instance(const uint8_t *key, uint64_t len) {
     if (g_instance_mutex) return 1;
     uint64_t h = fnv1a_bytes(key, (size_t)len);
+    const wchar_t *workspace = ct_workspace_init(h);
     wchar_t mname[96];
-    _snwprintf(mname, 96, L"Local\\cliptools_mutex_%016llx", (unsigned long long)h);
-    _snwprintf(g_activation_name, ARRAYSIZE(g_activation_name), L"Local\\cliptools_activate_%016llx", (unsigned long long)h);
+    swprintf_s(mname, ARRAYSIZE(mname), L"Local\\cliptools_mutex_%ls%016llx",
+               workspace ? L"http_" : L"", (unsigned long long)h);
+    if (workspace) wcscpy_s(g_activation_name, ARRAYSIZE(g_activation_name), workspace);
+    else swprintf_s(g_activation_name, ARRAYSIZE(g_activation_name),
+                    L"Local\\cliptools_activate_%016llx", (unsigned long long)h);
     HANDLE m = CreateMutexW(NULL, TRUE, mname);
-    if (!m) return 1;
+    if (!m) return workspace ? 0u : 1u;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(m);
         for (int i = 0; i < 30; i++) {
             HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, g_activation_name);
             if (ev) {
-                allow_instance_foreground();
+                if (workspace) ct_workspace_allow_foreground();
+                else allow_instance_foreground();
                 SetEvent(ev);
                 CloseHandle(ev);
                 break;
@@ -782,12 +788,13 @@ uint32_t ct_single_instance(const uint8_t *key, uint64_t len) {
     }
     g_instance_mutex = m;
     g_activate_event = CreateEventW(NULL, FALSE, FALSE, g_activation_name);
-    return 1;
+    return !workspace || g_activate_event != NULL;
 }
 
 uint32_t ct_instance_activate_poll(void) {
-    if (!g_activate_event) return 0;
-    return WaitForSingleObject(g_activate_event, 0u) == WAIT_OBJECT_0 ? 1u : 0u;
+    BOOL activated = g_activate_event && WaitForSingleObject(g_activate_event, 0u) == WAIT_OBJECT_0;
+    ct_workspace_pump(activated);
+    return activated;
 }
 
 // ---------- command line flags and per-user autostart ----------
@@ -1047,7 +1054,9 @@ static int foreground_attach_and_set(HWND panel) {
 uint32_t ct_focus_own_window(uint32_t width_pt, uint32_t height_pt) {
     HWND panel = ct_panel_window();
     if (!panel || !width_pt || !height_pt || width_pt > INT_MAX || height_pt > INT_MAX) return 0;
-    if (!IsWindowVisible(panel)) {
+    if (ct_is_workspace()) {
+        ct_workspace_reveal(panel);
+    } else if (!IsWindowVisible(panel)) {
         position_panel(panel, (int)width_pt, (int)height_pt);
         ShowWindow(panel, SW_SHOW);
     }

@@ -1,0 +1,79 @@
+namespace cliptools.http
+
+// Only expand the original template. A value containing {{...}} is literal data.
+pub fn interpolate(template: str, vars: [Pair]) -> str fails { HttpError } {
+    expand(template, vars, false)?
+}
+
+priv fn expand(template: str, vars: [Pair], url: bool) -> str fails { HttpError } {
+    let query = if url { template.find("?") ?? template.len } else { template.len }
+    let fragment = if url { template.find("#") ?? template.len } else { template.len }
+    let out = ""
+    let start = 0u64
+    loop {
+        let open = template.find_from("{{", start) ?? break
+        let close = template.find_from("}}", open + 2u64) ?? break
+        let key = template[open + 2u64..close].trim()
+        let found = for row in vars {
+            if row.enabled && row.name.trim() == key && !key.is_empty() {
+                if out.len + open - start + row.value.len > MAX_HTTP_BODY {
+                    fail_http("变量展开后的内容超过 4 MB")?
+                }
+                out.push(template[start..open])
+                // Only substitutions inside the query are form data. Existing
+                // escapes, separators and a templated base URL stay untouched.
+                if open > query && open < fragment { out.push(form_encode(row.value)) }
+                else { out.push(row.value) }
+                break true
+            }
+        } else { false }
+        if !found { fail_http("未定义变量「${key}」，请检查当前项目的环境")? }
+        start = close + 2u64
+    }
+    if start == 0u64 { return template.clone() }
+    if out.len + template.len - start > MAX_HTTP_BODY { fail_http("变量展开后的内容超过 4 MB")? }
+    out.push(template[start..template.len])
+    out
+}
+
+priv fn resolve_pairs(mut rows: Vec<Pair>, vars: [Pair]) fails { HttpError } {
+    let size = 0u64
+    for i in 0u64..rows.len() {
+        if !rows[i].enabled || rows[i].name.trim().is_empty() { continue }
+        let name = interpolate(rows[i].name, vars)?
+        let value = interpolate(rows[i].value, vars)?
+        size += name.len + value.len
+        if size > MAX_HTTP_BODY { fail_http("变量展开后的参数超过 4 MB")? }
+        rows[i] = Pair.new(name, value)
+    }
+}
+
+pub fn resolve_request(template: HttpRequest, vars: [Pair]) -> HttpRequest fails { HttpError } {
+    let req = template.clone()
+    req.url = expand(template.url, vars, true)?
+    resolve_pairs(mut req.headers, vars)?
+    if req.body_type is .Raw { req.body = interpolate(template.body, vars)? }
+    if req.body_type is .Form || req.body_type is .Multipart { resolve_pairs(mut req.form, vars)? }
+    if req.body_type is .Multipart { req.file_field = interpolate(template.file_field, vars)? }
+    if req.auth.kind is .Basic {
+        req.auth.username = interpolate(template.auth.username, vars)?
+        req.auth.password = interpolate(template.auth.password, vars)?
+    }
+    if req.auth.kind is .Bearer { req.auth.token = interpolate(template.auth.token, vars)? }
+    req
+}
+
+pub fn check_response(status: str, contains: str, response: HttpResponse) -> str {
+    if status.is_empty() && contains.is_empty() { return "" }
+    if !status.is_empty() && status != "${response.status}" { return "未通过 · 预期状态 ${status}，收到 ${response.status}" }
+    if !contains.is_empty() {
+        if response.is_binary { return "无法验证 · 二进制响应不支持文本匹配" }
+        if !response.body.contains(contains) {
+            if response.truncated { return "无法验证 · 正文已截断" }
+            return "未通过 · 正文没有包含预期文本"
+        }
+    }
+    if status.is_empty() { "通过 · 正文包含预期文本" }
+    else if contains.is_empty() { "通过 · 状态符合预期" }
+    else { "通过 · 状态和正文均符合预期" }
+}

@@ -92,6 +92,7 @@ pub struct HistoryPage {
     pub entries: Vec<ClipboardEntry> = []
     pub total: i64 = 0i64
     pub favorite_count: i64 = 0i64
+    pub counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
 }
 
 /// Whether a clipboard format payload tells monitors to skip this copy.

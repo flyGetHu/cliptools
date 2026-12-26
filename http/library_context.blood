@@ -1,0 +1,42 @@
+namespace cliptools.http
+
+// A request template can mean something different in each project. Keep the
+// reference and assertions with history and drafts, never the resolved values.
+@derive(Eq)
+pub struct HttpContext {
+    pub project: str = ""
+    pub path: str = ""
+    pub expect_status: str = ""
+    pub expect_text: str = ""
+    pub json_check: JsonCheck = JsonCheck {}
+}
+
+pub fn context_to_json(context: HttpContext) -> str {
+    let out = "{\"project\":"
+    out.push(cliptools.json_quote(context.project))
+    out.push(",\"path\":")
+    out.push(cliptools.json_quote(context.path))
+    out.push(",\"expectStatus\":")
+    out.push(cliptools.json_quote(context.expect_status))
+    out.push(",\"expectText\":")
+    out.push(cliptools.json_quote(context.expect_text))
+    append_json_check(mut out, context.json_check)
+    out.push("}")
+    out
+}
+
+pub fn context_from_json(value: cliptools.json.Value) -> Option<HttpContext> {
+    let item = value.object_get("context") ?? return .Some(HttpContext {})
+    let context = HttpContext {
+        project: str_of(item.object_get("project") ?? return .None) ?? return .None
+        path: str_of(item.object_get("path") ?? return .None) ?? return .None
+        expect_status: str_of(item.object_get("expectStatus") ?? return .None) ?? return .None
+        expect_text: str_of(item.object_get("expectText") ?? return .None) ?? return .None
+        json_check: json_check_from_json(item) ?? return .None
+    }
+    if !context.project.is_empty() && (!valid_library_path(context.project) || context.project.contains("/")) { return .None }
+    if !context.path.is_empty() && (!valid_library_path(context.path) || !context.path.starts_with("${context.project}/")) {
+        return .None
+    }
+    .Some(context)
+}

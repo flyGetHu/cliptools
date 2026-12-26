@@ -4,7 +4,7 @@ namespace cliptools.ui
 pub enum ClipTool {
     None
     Json { formatted: str }
-    Curl { request: cliptools.http.HttpRequest }
+    Curl { command: str }
 }
 
 pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
@@ -16,7 +16,7 @@ pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
             catch { cliptools.json.Error { .. } => .None }
     }
     if text.starts_with("curl") || text.starts_with("CURL") {
-        return try { ClipTool.Curl { request: cliptools.http.import_curl(text)? } }
+        return try { let _ = cliptools.http.import_curl(text)?; ClipTool.Curl { command: text.clone() } }
             catch { cliptools.http.CurlError { .. } => .None }
     }
     .None
@@ -105,18 +105,6 @@ pub struct JsonVisit {
     pub error: str
 }
 
-pub struct HttpVisit {
-    pub draft: cliptools.http.HttpRequest
-    pub timeout: str
-    pub tab: u64
-    pub user: str
-    pub pass: str
-    pub token: str
-    pub response: Option<cliptools.http.HttpResponse>
-    pub pretty: Option<str>
-    pub raw: bool
-}
-
 priv fn current_http_draft(s: State) -> cliptools.http.HttpRequest {
     let draft = http_request_from_state(s)
     draft.method = s.http_method.clone()
@@ -143,25 +131,7 @@ priv fn open_clip_tool(mut s: State) {
             s.finding = false
             s.feature = FEATURE_JSON
         }
-        .Curl { request } => {
-            if s.http_sending || s.http_pending_send {
-                s.clip_status = "请等当前 HTTP 请求结束后再导入"
-                return
-            }
-            if s.http_visit is .None {
-                s.http_visit = .Some(HttpVisit {
-                    draft: current_http_draft(s), timeout: s.http_timeout.clone(), tab: s.http_tab
-                    user: s.http_auth_user.clone(), pass: s.http_auth_pass.clone(), token: s.http_auth_token.clone()
-                    response: s.http_response.clone(), pretty: s.http_pretty.clone(), raw: s.http_raw
-                })
-            }
-            http_load_request(mut s, request)
-            s.http_response = .None
-            s.http_pretty = .None
-            s.http_error = ""
-            s.http_message = ""
-            s.feature = FEATURE_HTTP
-        }
+        .Curl { command } => s.work.launch = .Some(command)
     }
     s.last_click_id = 0i64
     s.focus_field_ticks = 3u64
@@ -178,19 +148,6 @@ priv fn return_to_clip(mut s: State) {
         s.json_message = ""
         s.finding = false
         s.json_visit = .None
-    } else if s.feature == FEATURE_HTTP && !s.http_sending && !s.http_pending_send && s.http_visit.clone() is .Some(old) {
-        http_load_request(mut s, old.draft)
-        s.http_timeout = old.timeout.clone()
-        s.http_tab = old.tab
-        s.http_auth_user = old.user.clone()
-        s.http_auth_pass = old.pass.clone()
-        s.http_auth_token = old.token.clone()
-        s.http_response = old.response.clone()
-        s.http_pretty = old.pretty.clone()
-        s.http_raw = old.raw
-        s.http_error = ""
-        s.http_message = ""
-        s.http_visit = .None
     } else { return }
     s.feature = FEATURE_CLIPBOARD
     s.focus_field_ticks = 3u64
@@ -201,9 +158,5 @@ priv fn keep_clip_draft(mut s: State) {
         s.json_visit = .None
         mark_json_draft(mut s)
         s.json_message = "已设为草稿"
-    } else if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) {
-        s.http_visit = .None
-        mark_http_draft(mut s)
-        s.http_message = "已设为草稿"
     }
 }

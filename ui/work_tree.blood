@@ -1,0 +1,170 @@
+namespace cliptools.ui
+
+pub struct WorkTree {
+    pub search: str = ""
+    pub updates: bool = false
+    pub collapsed: Set<str> = Set.new<str>()
+    pub cursor: u64 = 0u64
+}
+
+pub enum TreeMsg {
+    View { updates: bool }
+    Toggle { path: str }
+    Search { value: str }
+    Select { index: u64 }
+    Open { path: str }
+    New { folder: str }
+    Review { folder: str }
+    Batch { paths: Vec<str>, label: str }
+}
+
+pub fn tree_search_id() -> ui.Id {
+    ui.key("root").child("workspace").child("work_tree").child("search")
+}
+
+pub fn show_updates(mut s: State) {
+    s.api.refresh = true
+    s.tree_open = true
+    s.tree.updates = true
+    s.tree.search = ""
+    s.tree.cursor = 0u64
+}
+
+priv fn tree_busy(s: State) -> bool {
+    s.http_sending || s.http_pending_send || s.api.ws_state != WS_IDLE || s.suite.active || !s.api.load_error.is_empty()
+}
+
+priv fn reveal_folder(mut tree: WorkTree, folder: str) {
+    for i in 0u64..folder.len {
+        if folder.byte(i) == 47u8 { let _ = tree.collapsed.remove(folder[0u64..i]) }
+    }
+    let _ = tree.collapsed.remove(folder)
+}
+
+priv fn work_tree_update(mut s: State, move action: TreeMsg) {
+    s.http_method_open = false
+    // Once the tree receives input, a pending editor autofocus must not
+    // steal the next keystroke from the search field.
+    s.work.focus_tree = false
+    s.focus_field_ticks = 0u64
+    match move action {
+        .View { updates } => {
+            s.tree.updates = updates
+            s.tree.search = ""
+            s.tree.cursor = 0u64
+            s.api.refresh = true
+        }
+        .Toggle { path } => {
+            if !s.tree.collapsed.remove(path) { let _ = s.tree.collapsed.insert(path) }
+        }
+        .Search { value } => {
+            s.tree.search = value
+            s.tree.cursor = 0u64
+        }
+        .Select { index } => s.tree.cursor = index
+        .Open { path } => {
+            if tree_busy(s) { return }
+            reveal_folder(mut s.tree, parent_folder(path))
+            s.tree.search = ""
+            s.tree.cursor = 0u64
+            begin_load(mut s, path)
+            s.tree_open = false
+        }
+        .New { folder } => {
+            if tree_busy(s) { return }
+            reveal_folder(mut s.tree, folder)
+            s.tree_open = false
+            work_tab_update(mut s, .New { folder })
+        }
+        .Review { folder } => {
+            if tree_busy(s) { return }
+            s.tree_open = false
+            api_update(mut s, .Review { path: folder })
+        }
+        .Batch { paths, label } => {
+            if tree_busy(s) || paths.is_empty() { return }
+            s.tree_open = false
+            review_paths(mut s, paths, label)
+        }
+    }
+}
+
+priv struct TreeFolder {
+    prefix: str
+    depth: u64
+    entries: Vec<u64> = []
+    count: u64 = 0u64
+    collapsed: bool = false
+}
+
+// Include inferred folders as well as empty folders and environment-only
+// projects. A trailing slash keeps e.g. "v1/" and its children next to each
+// other even when a sibling project is named "v1.1".
+priv fn add_branch(mut rows: Vec<TreeFolder>, mut positions: Map<str, u64>, tree: WorkTree, folder: str, entry: Option<u64>) {
+    let prefix = "${folder}/"
+    let depth = 0u64
+    for i in 0u64..prefix.len {
+        if prefix.byte(i) != 47u8 { continue }
+        let branch = prefix[0u64..i + 1u64]
+        let at = if positions.lookup(branch) is .Some(index) { index } else {
+            let index = rows.len()
+            positions.insert(branch.clone(), index)
+            rows.push(TreeFolder { prefix: branch.clone(), depth, collapsed: tree.collapsed.contains(prefix[0u64..i]) })
+            index
+        }
+        if entry is .Some(index) {
+            rows[at].count += 1u64
+            if i + 1u64 == prefix.len { rows[at].entries.push(index) }
+        }
+        if rows[at].collapsed { break }
+        depth += 1u64
+    }
+}
+
+priv fn project_tree(library: cliptools.http.Library, tree: WorkTree) -> Vec<TreeFolder> {
+    let rows: Vec<TreeFolder> = []
+    let positions = Map.new<str, u64>()
+    for folder in library.folders { add_branch(mut rows, mut positions, tree, folder, .None) }
+    for env in library.envs { add_branch(mut rows, mut positions, tree, env.project, .None) }
+    for i in 0u64..library.entries.len() {
+        add_branch(mut rows, mut positions, tree, parent_folder(library.entries[i].path), .Some(i))
+    }
+    rows.sort_by(|a,b| std.text.cmp(a.prefix, b.prefix))
+    rows
+}
+
+priv struct ChangeBatch {
+    project: str
+    group: str
+    at_ms: u64
+    entries: Vec<u64> = []
+}
+
+priv fn change_batches(library: cliptools.http.Library) -> Vec<ChangeBatch> {
+    let rows: Vec<ChangeBatch> = []
+    let positions = Map.new<str, u64>()
+    for i in 0u64..library.updates.len() {
+        let update = library.updates[i]
+        let project = project_name(update.path)
+        let key = "${project}/${update.batch}/${update.group}"
+        if positions.lookup(key) is .Some(at) { rows[at].entries.push(i) }
+        else {
+            positions.insert(key, rows.len())
+            rows.push(ChangeBatch { project, group: update.group.clone(), at_ms: update.at_ms, entries: [i] })
+        }
+    }
+    rows
+}
+
+priv fn tree_matches(library: cliptools.http.Library, query: str) -> Vec<u64> {
+    let rows: Vec<u64> = []
+    let lower = std.text.lower(query.trim())
+    if lower.is_empty() { return rows }
+    for i in 0u64..library.entries.len() {
+        let entry = library.entries[i]
+        if cliptools.match_position("${entry.path} ${entry.request.method} ${entry.request.url}", lower) is .Some(_) {
+            rows.push(i)
+        }
+    }
+    rows
+}

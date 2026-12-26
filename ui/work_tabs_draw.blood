@@ -1,0 +1,86 @@
+namespace cliptools.ui
+
+// Tab titles omit the query, fragment and userinfo. The request editor
+// remains the place to inspect or edit the full URL.
+priv fn tab_name(path: str, url: str, index: u64) -> str {
+    if !path.is_empty() { return file_basename(path) }
+    let stop = std.num.min(url.find("?") ?? url.len, url.find("#") ?? url.len)
+    let clean = url[0u64..stop]
+    let leaf = file_basename(clean)
+    if !leaf.is_empty() && !leaf.contains("@") && !leaf.ends_with(":") {
+        return one_line(leaf, 40u64)
+    }
+    "未命名 ${index + 1u64}"
+}
+
+priv fn tab_button(mut v: ui.View<Msg>, key: str, title: str, width: f32, dark: bool,
+    active: bool, move msg: Msg) {
+    let t = panel_theme(dark)
+    let tint = ui.Color.over_srgb(t.surface, t.accent, 0.13)
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
+        color: .Some(if active { accent_ink(dark) } else { t.muted })
+        bg: .Some(if active { tint } else { ui.Color.clear() })
+        hover_bg: .Some(if active { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.07) })
+        pressed_bg: .Some(t.border)
+        focus_for: v.scope_id().child(key)
+        radius: 6.0
+        squircle: true
+    })
+    let limit = ((width - 10.0) / 7.0).to_u64()
+    v.button_box(key, fit_line(title, limit), .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
+    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, title.clone())
+}
+
+priv fn draw_tab(mut v: ui.View<Msg>, s: State, index: u64, width: f32) {
+    let active = s.tabs.active == index
+    let title = if active {
+        let name = tab_name(s.api.loaded.path, s.http_url, index)
+        let prefix = if s.api.dirty { "* " } else { "" }
+        "${prefix}${s.http_method}  ${name}"
+    } else {
+        let i = if index < s.tabs.active { index } else { index - 1u64 }
+        let draft = s.tabs.others[i].draft
+        let name = tab_name(draft.context.path, draft.request.url, index)
+        let prefix = if draft.dirty { "* " } else { "" }
+        "${prefix}${draft.request.method}  ${name}"
+    }
+    tab_button(mut v, "tab_$index", title, width, s.dark_mode, active, .WorkTab { action: .Select { index } })
+}
+
+priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if s.tabs.confirm_close {
+        let name = fit_line(tab_name(s.api.loaded.path, s.http_url, s.tabs.active), 24u64)
+        danger_confirm(mut v, "work_tabs", "「${name}」尚未保存", "放弃修改并关闭", s.dark_mode,
+            .WorkTab { action: .Discard }, .WorkTab { action: .Cancel })
+        return
+    }
+    let count = s.tabs.others.len() + 1u64
+    let live = s.http_sending || s.http_pending_send || s.api.ws_state != WS_IDLE
+    let available = std.num.max(150.0f32, v.width() - 138.0)
+    let overflow = count > (available / 128.0).to_u64()
+    let room = if overflow { std.num.max(128.0f32, available - 154.0) } else { available }
+    let shown = std.num.min(count, std.num.max(1u64, (room / 128.0).to_u64()))
+    let width = std.num.min(215.0f32, room / shown.to_f32() - 4.0)
+    let start = (s.tabs.active / shown) * shown
+    let end = std.num.min(count, start + shown)
+    let dark = s.dark_mode
+    let st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(12.0, 4.0) })
+    v.row("work_tabs", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 4.0, style: st }, { mut v =>
+        for index in start..end { draw_tab(mut v, s, index, width) }
+        v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+        if overflow {
+            let before = if start == 0u64 { count - 1u64 } else { start - 1u64 }
+            let after = if end == count { 0u64 } else { end }
+            tab_button(mut v, "before", "上页", 42.0, dark, false, .WorkTab { action: .Select { index: before } })
+            small_label(mut v, "position", "${s.tabs.active + 1u64} / $count", t)
+            tab_button(mut v, "after", "下页", 42.0, dark, false, .WorkTab { action: .Select { index: after } })
+        }
+        if live {
+            small_label(mut v, "lock", if s.api.ws_state != WS_IDLE { "断开后可切换" } else { "完成后可切换" }, t)
+        } else {
+            tab_button(mut v, "new", "新建", 46.0, dark, false, .Api { action: .New })
+            tab_button(mut v, "close", "关闭", 46.0, dark, false, .WorkTab { action: .Close })
+        }
+    })
+}

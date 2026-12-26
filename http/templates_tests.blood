@@ -1,0 +1,62 @@
+namespace cliptools.http.client_tests
+
+test "resolve only enabled inputs and never mutate saved templates" {
+    let request = cliptools.http.HttpRequest {
+        method: "POST", url: "{{base}}/orders/{{id}}"
+        headers: [cliptools.http.Pair.new("X-User", "{{id}}"), cliptools.http.Pair { name: "X-Other", value: "{{none}}", enabled: false }]
+        auth: cliptools.http.Auth { kind: .Bearer, token: "{{token}}" }
+        body_type: .Raw, body: "{\"user\":{{ id }}}"
+    }
+    let vars: Vec<cliptools.http.Pair> = [
+        cliptools.http.Pair.new("base", "https://example.org"),
+        cliptools.http.Pair.new("id", "42"),
+        cliptools.http.Pair.new("token", "fixture{{no recursion}}")
+    ]
+    let req = cliptools.http.resolve_request(request, vars)?
+    assert req.url == "https://example.org/orders/42"
+    assert req.body == "{\"user\":42}"
+    assert req.headers[0].value == "42"
+    assert req.auth.token == "fixture{{no recursion}}"
+    assert request.auth.token == "{{token}}" && request.url.starts_with("{{base}}")
+    assert (try { cliptools.http.interpolate("{{missing}}", vars)?; false } catch { cliptools.http.HttpError { .. } => true })
+}
+
+test "protocol selection validates schemes and prevents literal header injection" {
+    let req = cliptools.http.HttpRequest { method: "WS", url: "wss://example.org/live" }
+    assert !cliptools.http.build_request(req)?.headers_blob.contains("Accept-Encoding")
+    req.method = "GRPC"
+    assert rejected(req)
+    req.url = "grpcs://example.org/health.Check/Get"
+    assert cliptools.http.build_request(req)?.method == "GRPC"
+    req.method = "GET"
+    req.url = "https://example.org"
+    req.auth = cliptools.http.Auth { kind: .Bearer, token: "header\r\nX-Bad: 1" }
+    assert rejected(req)
+    req.auth = cliptools.http.Auth {}
+    req.headers.push(cliptools.http.Pair.new("X-Cliptools-Proto", "example.proto"))
+    assert rejected(req)
+}
+
+priv fn rejected(request: cliptools.http.HttpRequest) -> bool {
+    try { let _ = cliptools.http.build_request(request)?; false } catch { cliptools.http.HttpError { .. } => true }
+}
+
+test "query editing keeps duplicate names fragment and environment markers" {
+    let url = "{{base}}/orders?q=a+b&q=%E6%9D%8E#test"
+    let rows = cliptools.http.query_pairs(url)
+    assert rows.len() == 2u64 && rows[0].value == "a b" && rows[1].value == "李"
+    rows[1].value = "{{id}}"
+    assert cliptools.http.with_query(url, rows) == "{{base}}/orders?q=a+b&q={{id}}#test"
+    assert cliptools.http.query_pairs("https://example.org/#?q=1").is_empty()
+}
+
+test "assertions distinguish HTTP error, unexpected body, truncated content and gRPC success" {
+    let r = cliptools.http.HttpResponse { status: 404u32, body: "not found" }
+    assert cliptools.http.check_response("404", "found", r).starts_with("通过")
+    assert cliptools.http.check_response("200", "", r).starts_with("未通过")
+    assert cliptools.http.check_response("", "missing", r).starts_with("未通过")
+    r.truncated = true
+    assert cliptools.http.check_response("", "missing", r).starts_with("无法验证")
+    r.status = 0u32
+    assert cliptools.http.check_response("0", "", r).starts_with("通过")
+}

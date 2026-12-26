@@ -1,0 +1,137 @@
+namespace cliptools.mcp
+
+test "stdio handshake gates tools and advertises schemas on one line" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let phase = Phase.Initial
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
+        assert handle(mut phase, dir, list).contains("-32600")
+        let init = r#"{"jsonrpc":"2.0","id":"会话","method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#
+        let reply = handle(mut phase, dir, init)
+        assert reply.contains("会话") && reply.contains("2025-06-18")
+        assert handle(mut phase, dir, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_empty()
+        let names = handle(mut phase, dir, list)
+        assert names.contains("save_request") && names.contains("list_requests") && !names.contains("\n")
+        assert names.contains("expectJson") && names.contains("\"group\"")
+        let _ = cliptools.json.parse(names)?
+        assert handle(mut phase, dir, "{").contains("-32700")
+        assert handle(mut phase, dir, r#"{"jsonrpc":"2.0","id":9,"method":"unknown"}"#).contains("-32601")
+    }
+}
+
+test "MCP writes tests without leaking credentials and requires a matching revision for updates" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-tests")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let library = cliptools.http.Library {}
+        library.envs.push(cliptools.http.Environment {
+            project: "示例"
+            name: "本机"
+            vars: [cliptools.http.Pair.new("token", "hidden-env-value")]
+            active: true
+        })
+        cliptools.http.save_library(dir, mut library)?
+        let phase = Phase.Ready
+        let create = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"save_request","arguments":{"path":"示例/目录/订单","expectStatus":"201","expectText":"created","request":{"method":"POST","url":"{{base}}/sensitive-path","headers":[{"name":"Authorization","value":"Bearer {{token}}"}],"body":"{\"secret\":\"private-body\"}"}}}}"#
+        let reply = handle(mut phase, dir, create)
+        assert reply.contains("\"isError\":false") && !reply.contains("private-body")
+        let saved = cliptools.http.load_library(dir)?
+        assert saved.entries.len() == 1u64 && saved.entries[0].expect_status == "201"
+        assert saved.entries[0].request.body_type is .Raw
+        assert saved.entries[0].request.headers[0].value == "Bearer {{token}}"
+        assert saved.envs == library.envs
+        assert saved.updates.len() == 1u64 && saved.updates[0].created
+        assert saved.updates[0].path == "示例/目录/订单" && saved.updates[0].group.is_empty()
+        let list = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_requests"}}"#
+        let meta = handle(mut phase, dir, list)
+        assert meta.contains("示例/目录/订单") && meta.contains("${saved.revision}")
+        for secret in ["sensitive-path", "hidden-env-value", "private-body", "Authorization", "{{token}}"] {
+            assert !meta.contains(secret)
+        }
+        assert handle(mut phase, dir, create).contains("\"isError\":true")
+        let replace = create.replace("\"expectStatus\":\"201\"", "\"expectStatus\":\"200\",\"revision\":\"${saved.revision}\"")
+        assert handle(mut phase, dir, replace).contains("\"isError\":false")
+        assert handle(mut phase, dir, replace).contains("\"isError\":true")
+        let updated = cliptools.http.load_library(dir)?
+        assert updated.entries.len() == 1u64 && updated.entries[0].expect_status == "200"
+        assert updated.updates.len() == 1u64 && !updated.updates[0].created
+        assert updated.updates[0].batch == saved.updates[0].batch
+    }
+}
+
+test "MCP group names stay local and malformed labels do not mutate the library" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-group")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let phase = Phase.Ready
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_request","arguments":{"path":"项目/查询","group":LABEL,"request":{"method":"GET","url":"{{base}}/query"}}}}"#
+        for label in ["false", "null", "\"\"", "\" 无效\"", "\"无\\n效\""] {
+            assert handle(mut phase, dir, call.replace("LABEL", label)).contains("\"isError\":true")
+        }
+        assert cliptools.http.load_library(dir)?.updates.is_empty()
+        let grouped = call.replace("LABEL", "\"新建用户联调\"")
+        assert handle(mut phase, dir, grouped).contains("\"isError\":false")
+        assert handle(mut phase, dir, grouped.replace("查询", "更新")).contains("\"isError\":false")
+        let library = cliptools.http.load_library(dir)?
+        assert library.updates.len() == 2u64 && library.updates[0].path == "项目/更新"
+        assert library.updates[1].group == "新建用户联调"
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_requests"}}"#
+        assert !handle(mut phase, dir, list).contains("新建用户联调")
+        assert !std.sys.Fs.read_text(std.path.join(dir, "http_library.json"))?.contains("新建用户联调")
+    }
+}
+
+test "MCP JSON field assertions round-trip without being exposed by list_requests" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-json")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let phase = Phase.Ready
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_request","arguments":{"path":"Svc/Ping","request":{"method":"GRPC","url":"{{base}}/ping"},"expectJson":{"path":"$.status","value":"\"ready\""}}}}"#
+        let invalid = [
+            call.replace("GRPC", "WS"),
+            call.replace("$.status", "$."),
+            call.replace("\"value\"", "\"other\""),
+            call.replace("\"value\"", "\"extra\":true,\"value\""),
+            call.replace(r#""\"ready\"""#, "true"),
+            call.replace(r#""\"ready\"""#, "\"[]\"")
+        ]
+        for message in invalid {
+            assert handle(mut phase, dir, message).contains("\"isError\":true")
+        }
+        assert cliptools.http.load_library(dir)?.entries.is_empty()
+        assert handle(mut phase, dir, call).contains("\"isError\":false")
+        let saved = cliptools.http.load_library(dir)?
+        assert saved.entries[0].json_check.value == "\"ready\"" && saved.entries[0].json_check.path == "$.status"
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_requests"}}"#
+        let reply = handle(mut phase, dir, list)
+        assert reply.contains("Svc/Ping") && !reply.contains("ready") && !reply.contains("$.status")
+    }
+}
+
+test "Agent cannot disable TLS validation, set local proto files or smuggle unsafe headers" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-mcp-invalid")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let phase = Phase.Ready
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_request","arguments":{"path":"项目/请求","request":{"method":"GET","url":"{{base}}/path",EXTRA}}}}"#
+        let invalid = [
+            r#""insecure":true"#,
+            r#""headers":[{"name":"X-ClipTools-Proto","value":"local.proto"}]"#,
+            r#""headers":[{"name":"X-Test","value":"a\r\nb"}]"#,
+            r#""headers":[{"name":"Authorization","value":"Bearer literal"}]"#,
+            r#""auth":{"kind":"bearer","token":"literal"}"#,
+            r#""timeoutMs":0"#
+        ]
+        for extra in invalid {
+            let reply = handle(mut phase, dir, call.replace("EXTRA", extra))
+            assert reply.contains("\"isError\":true")
+        }
+        assert cliptools.http.load_library(dir)?.entries.is_empty()
+    }
+}

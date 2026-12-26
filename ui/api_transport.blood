@@ -1,0 +1,184 @@
+namespace cliptools.ui
+
+priv const HTTP_DONE: i32 = 2i32
+priv const HTTP_FAILED: i32 = 3i32
+priv const SWITCHED: u32 = 101u32
+priv const WS_LOG_LIMIT: u64 = 1048576u64
+
+priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs { std.sys.Fs, cliptools.Win } {
+    let now = cliptools.epoch_ms()
+    let saved_at = cliptools.format_local_time(now)
+    if s.http_store.path.is_empty() { open_http_history(mut s) }
+    if !s.http_store.path.is_empty() {
+        s.persist_error = try {
+            let _ = s.http_store.record(request, api_context(s.api), now.to_i64(), saved_at)?
+            ""
+        } catch { cliptools.http.HttpStoreError { message } => message }
+        refresh_http_list(mut s)
+    }
+}
+
+priv fn send_request(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpError } {
+    let template = http_request_from_state(s)
+    if !cliptools.http.valid_expect_status(template.method, s.api.expect_status.trim()) {
+        fail cliptools.http.HttpError { message: "预期状态码无效，请检查「测试」" }
+    }
+    cliptools.http.validate_json_check(template.method, s.api.json_check)?
+    let vars = if s.api.load_error.is_empty() { active_vars(s.api) } else { [] }
+    if s.api.ws_state == WS_OPEN {
+        let text = cliptools.http.interpolate(template.body, s.api.ws_vars)?
+        if cliptools.Win.ws_send(text) == 0i32 {
+            fail cliptools.http.HttpError { message: "消息发送失败，请检查连接和消息大小（上限 4 MiB）" }
+        }
+        return
+    }
+    if s.api.ws_state != WS_IDLE { return }
+    if !s.api.load_error.is_empty() && (!s.api.loaded.path.is_empty() || !s.api.project.is_empty()) {
+        fail cliptools.http.HttpError { message: s.api.load_error.clone() }
+    }
+    if !s.work.conflict.is_empty() { fail cliptools.http.HttpError { message: "发送前请选择要使用的版本" } }
+    if !cliptools.http.missing_variables(template, vars).is_empty() {
+        fail cliptools.http.HttpError { message: "请先补齐环境变量" }
+    }
+    let request = cliptools.http.resolve_request(template, vars)?
+    let req = cliptools.http.build_request(request)?
+    s.api.sent_status = s.api.expect_status.trim()
+    s.api.sent_text = s.api.expect_text.clone()
+    s.api.sent_json = s.api.json_check.clone()
+    s.http_send_start_ms = s.clock_ms
+    if req.method == "WS" {
+        if cliptools.Win.ws_connect(req.url, req.headers_blob, req.timeout_ms.to_u32(), if req.insecure { 1u32 } else { 0u32 }) != 1i32 {
+            fail cliptools.http.HttpError { message: "无法开始连接，请检查 WebSocket 地址和请求头" }
+        }
+        s.api.ws_vars = vars
+        s.api.ws_state = WS_CONNECTING
+        s.api.ws_count = 0u64
+        s.http_pretty = .None
+        s.http_raw = true
+    } else {
+        let started = if request.body_type is .Multipart {
+            let .Some(upload) = s.api.upload else {
+                fail cliptools.http.HttpError { message: "请在「请求体」选择本次要上传的文件" }
+            }
+            cliptools.http.start_multipart(req, request.form, request.file_field, upload)?
+        } else { cliptools.http.start_request(req) }
+        if !started {
+            fail cliptools.http.HttpError { message: "已有请求正在发送，请先取消" }
+        }
+        s.work.changed_in_flight = false
+        s.http_sending = true
+    }
+    record_template(mut s, template)
+}
+
+priv fn socket_event(mut s: State, event: str) {
+    if event.is_empty() { return }
+    let kind = event[0u64..1u64].clone()
+    let text = event[1u64..event.len].clone()
+    if kind == "E" { s.http_error = text.clone() }
+    if kind == "O" {
+        let elapsed = std.num.max(0i64, s.clock_ms - s.http_send_start_ms).to_u64()
+        s.http_response = .Some(cliptools.http.HttpResponse { status: SWITCHED, url: s.http_url.clone(), duration_ms: elapsed })
+        if !s.api.sent_text.is_empty() { s.api.result = "等待接收匹配的消息" }
+        else if !s.api.sent_status.is_empty() { s.api.result = "通过 · 握手成功" }
+    }
+    let .Some(row) = std.mem.take(mut s.http_response) else { return }
+    let label = if kind == "R" { "接收" } else if kind == "S" { "发送" } else { "连接" }
+    if kind == "R" || kind == "S" { s.api.ws_count += 1u64 }
+    if kind == "R" {
+        row.size += text.len
+        if !s.api.sent_text.is_empty() && text.contains(s.api.sent_text) { s.api.result = "通过 · 收到预期消息" }
+    }
+    if (kind == "C" || kind == "E") && s.api.result.starts_with("等待") {
+        s.api.result = "未通过 · 断开前未收到预期消息"
+    }
+    // Keep the most recent frames visible without forcing a scroll after every send.
+    let history = "${label}    ${text}\n\n"
+    history.push(row.body)
+    if history.len > WS_LOG_LIMIT {
+        let end = history.floor_char_boundary(WS_LOG_LIMIT)
+        row.body = history[0u64..end].clone()
+        row.body.push("\n… 更早的消息已省略")
+    } else { row.body = history }
+    s.http_response = .Some(row)
+}
+
+priv fn socket_effects(mut s: State) -> bool needs { cliptools.Win } {
+    if s.api.ws_state == WS_IDLE { return false }
+    if s.api.ws_close {
+        s.api.ws_close = false
+        cliptools.Win.ws_close()
+    }
+    let changed = false
+    let state = cliptools.Win.ws_status()
+    for _ in 0u64..16u64 {
+        let len = cliptools.Win.ws_event_len()
+        if len == 0u64 { break }
+        let raw = std.bytes.Bytes.zeroed(len)
+        let dst: [u8] = raw.slice_mut(0u64, len)
+        let got = cliptools.Win.ws_event_read(mut dst)
+        if got == 0u64 { break }
+        raw.truncate(got)
+        socket_event(mut s, raw.into_str_lossy())
+        changed = true
+    }
+    if state != s.api.ws_state && (state != WS_IDLE || cliptools.Win.ws_event_len() == 0u64) {
+        if state == WS_IDLE { s.api.ws_vars = [] }
+        s.api.ws_state = state
+        changed = true
+    }
+    changed
+}
+
+priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+    let changed = false
+    if s.api.pick_file {
+        s.api.pick_file = false
+        try {
+            if cliptools.http.pick_file()? is .Some(file) {
+                s.api.upload = .Some(file)
+                s.http_error = ""
+            }
+        } catch { cliptools.http.HttpError { message } => { s.api.upload = .None; s.http_error = message } }
+        changed = true
+    }
+    if s.api.export {
+        s.api.export = false
+        if s.http_response is .Some(r) && !r.truncated {
+            let rc = if r.original.is_empty() { cliptools.Win.response_save(r.body) } else { cliptools.Win.response_save(r.original) }
+            if rc == 1i32 { s.http_message = "已保存响应正文" }
+            else if rc < 0i32 { s.http_error = "保存失败，请检查文件权限和磁盘空间" }
+        }
+        changed = true
+    }
+    if s.http_pending_send {
+        s.http_pending_send = false
+        if !s.http_sending {
+            try { send_request(mut s)? } catch { cliptools.http.HttpError { message } => s.http_error = message }
+            changed = true
+        }
+    }
+    if socket_effects(mut s) { changed = true }
+    if !s.http_sending { return changed }
+    if s.http_cancel_requested { cliptools.http_cancel() }
+    let poll = cliptools.http_poll_state()
+    if poll == HTTP_DONE {
+        let raw = cliptools.http_take_result()
+        if cliptools.http.decode_response(raw) is .Some(resp) {
+            s.api.result = if s.work.changed_in_flight { "请求已修改 · 以下为发送时的响应" }
+                else { display_check(s.api.sent_status, s.api.sent_text, s.api.sent_json, resp) }
+            s.http_pretty = response_preview(resp)
+            s.http_raw = false
+            s.http_response = .Some(resp)
+            s.http_error = ""
+        } else { s.http_error = "响应解析失败" }
+    } else if poll == HTTP_FAILED {
+        let code = cliptools.http_code()
+        let detail = cliptools.http_take_error()
+        s.http_error = cliptools.http.http_error_message(code, detail)
+        s.http_response = .None
+    } else { return changed }
+    s.http_sending = false
+    s.http_cancel_requested = false
+    true
+}

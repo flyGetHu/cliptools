@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include "win_grpc.h"
 
 #define CT_HTTP_MAX_BODY (4u * 1024u * 1024u)
 
@@ -32,7 +33,8 @@ static Buf g_result = {0};
 static Buf g_error = {0};
 static CRITICAL_SECTION g_lock;
 static int g_lock_ready = 0;
-static volatile LONG g_state = 0; // 0 idle, 1 running, 2 ok, 3 error
+enum { HTTP_IDLE, HTTP_RUNNING, HTTP_DONE, HTTP_FAILED };
+static volatile LONG g_state = HTTP_IDLE;
 static volatile LONG g_cancelled = 0;
 static volatile LONG g_timed_out = 0;
 static int32_t g_code = 0;
@@ -53,8 +55,20 @@ static void set_error(int32_t code, const char *fmt, ...) {
     if (n > 0) (void)buf_append(&g_error, temp, (size_t)n < sizeof(temp) ? (size_t)n : sizeof(temp) - 1);
     g_code = code;
     unlock();
-    InterlockedExchange(&g_state, 3);
 }
+
+// The next send reuses all globals. Never publish an error until the old
+// worker and its watchdog have stopped touching them.
+static void finish_job(HttpJob *job) {
+    if (job) {
+        free(job->method); free(job->url); free(job->headers); free(job->body);
+        free(job);
+    }
+    InterlockedExchange(&g_state, g_code ? HTTP_FAILED : HTTP_DONE);
+}
+
+int32_t ct_http_poll(void) { return (int32_t)InterlockedCompareExchange(&g_state, HTTP_IDLE, HTTP_IDLE); }
+uint32_t ct_http_busy(void) { return ct_http_poll() == HTTP_RUNNING; }
 
 static wchar_t *widen(const uint8_t *s, size_t len) {
     int n = MultiByteToWideChar(CP_UTF8, 0, (const char *)(s ? s : (const uint8_t *)""), (int)len, NULL, 0);
@@ -141,17 +155,6 @@ static int decode_body(const uint8_t *raw, size_t len, uint32_t cp, Buf *out) {
     return r;
 }
 
-typedef struct {
-    uint8_t *method; size_t method_len;
-    uint8_t *url; size_t url_len;
-    uint8_t *headers; size_t headers_len;
-    uint8_t *body; size_t body_len;
-    uint32_t has_body;
-    uint32_t timeout_ms;
-    uint32_t follow_redirects;
-    uint32_t insecure;
-} HttpJob;
-
 static int32_t classify_error(DWORD err) {
     if (err == ERROR_WINHTTP_TIMEOUT) return -2;
     if (err == ERROR_WINHTTP_NAME_NOT_RESOLVED || err == ERROR_WINHTTP_CANNOT_CONNECT || err == ERROR_WINHTTP_CONNECTION_ERROR) return -3;
@@ -215,7 +218,7 @@ typedef struct {
 static DWORD WINAPI timeout_watchdog(LPVOID param) {
     WatchdogCtx *ctx = (WatchdogCtx *)param;
     DWORD wait = WaitForSingleObject(ctx->done_event, ctx->timeout_ms);
-    if (wait == WAIT_TIMEOUT && InterlockedCompareExchange(&g_state, 0, 0) == 1) {
+    if (wait == WAIT_TIMEOUT && ct_http_busy()) {
         InterlockedExchange(&g_timed_out, 1);
         lock();
         if (g_request && InterlockedCompareExchange(&g_req_closed, 1, 0) == 0) {
@@ -229,9 +232,26 @@ static DWORD WINAPI timeout_watchdog(LPVOID param) {
 
 static DWORD WINAPI http_worker(LPVOID param) {
     HttpJob *job = (HttpJob *)param;
+    if (job->method_len == 4 && memcmp(job->method, "GRPC", 4) == 0) {
+        Buf reply = {0};
+        const char *error = ct_grpc_run(job, &g_cancelled, &reply.data, &reply.len);
+        if (InterlockedCompareExchange(&g_cancelled, 0, 0)) {
+            buf_free(&reply);
+            set_error(-7, "request cancelled");
+        } else if (error) {
+            set_error(-1, "%s", error);
+        } else {
+            reply.cap = reply.len;
+            lock();
+            g_result = reply;
+            unlock();
+        }
+        finish_job(job);
+        return 0;
+    }
     wchar_t *methodw = NULL, *urlw = NULL, *headersw = NULL;
     wchar_t *hostw = NULL, *pathw = NULL;
-    Buf body_decoded = {0};
+    Buf raw = {0}, body_decoded = {0};
     Buf header_blob = {0};
     Buf final_url = {0};
     HINTERNET session = NULL, connect = NULL, request = NULL;
@@ -239,7 +259,6 @@ static DWORD WINAPI http_worker(LPVOID param) {
     uint64_t duration_ms = 0;
     uint64_t size_bytes = 0;
     int truncated = 0, is_binary = 0;
-    int success = 0;
     HANDLE done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     HANDLE watchdog_thread = NULL;
     WatchdogCtx watchdog_ctx;
@@ -282,7 +301,7 @@ static DWORD WINAPI http_worker(LPVOID param) {
         if (uc.dwExtraInfoLength > 0) { memcpy(pathw + at, uc.lpszExtraInfo, (size_t)uc.dwExtraInfoLength * sizeof(wchar_t)); at += uc.dwExtraInfoLength; }
         pathw[at] = 0;
     }
-    if (job->method_len == 0) { success = 0; set_error(-1, "empty method"); goto done; }
+    if (job->method_len == 0) { set_error(-1, "empty method"); goto done; }
 
     session = WinHttpOpen(L"cliptools/0.1", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) { winhttp_fail(job, "open"); goto done; }
@@ -323,9 +342,6 @@ static DWORD WINAPI http_worker(LPVOID param) {
             job->has_body ? (DWORD)job->body_len : 0, 0);
     if (!sent) { winhttp_fail(job, "send"); goto done; }
     if (!WinHttpReceiveResponse(request, NULL)) { winhttp_fail(job, "receive"); goto done; }
-    QueryPerformanceCounter(&t1);
-    duration_ms = (uint64_t)(((double)(t1.QuadPart - t0.QuadPart) * 1000.0) / (double)freq.QuadPart);
-
     DWORD status_code = 0; DWORD status_len = sizeof(status_code);
     WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
         &status_code, &status_len, WINHTTP_NO_HEADER_INDEX);
@@ -377,38 +393,43 @@ static DWORD WINAPI http_worker(LPVOID param) {
     }
 
     // Body up to the 4 MiB cap.
-    Buf raw = {0};
     for (;;) {
         DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(request, &avail)) { winhttp_fail(job, "read"); buf_free(&raw); goto done; }
+        if (!WinHttpQueryDataAvailable(request, &avail)) { winhttp_fail(job, "read"); goto done; }
         if (avail == 0) break;
         if (raw.len >= CT_HTTP_MAX_BODY) { truncated = 1; break; }
         size_t remain = CT_HTTP_MAX_BODY - raw.len;
         DWORD want = avail < remain ? avail : (DWORD)remain;
         if (want == 0) { truncated = 1; break; }
-        if (!buf_reserve(&raw, want)) { winhttp_fail(job, "allocate"); buf_free(&raw); goto done; }
+        if (!buf_reserve(&raw, want)) { winhttp_fail(job, "allocate"); goto done; }
         DWORD got = 0;
-        if (!WinHttpReadData(request, raw.data + raw.len, want, &got)) { winhttp_fail(job, "read"); buf_free(&raw); goto done; }
+        if (!WinHttpReadData(request, raw.data + raw.len, want, &got)) { winhttp_fail(job, "read"); goto done; }
         if (got == 0) break;
         raw.len += got;
-        if (got < want) {
-            // Continue; WinHttpQueryDataAvailable reports remaining bytes.
-        }
     }
+    QueryPerformanceCounter(&t1);
+    duration_ms = (uint64_t)(((double)(t1.QuadPart - t0.QuadPart) * 1000.0) / (double)freq.QuadPart);
     size_bytes = raw.len;
     for (size_t i = 0; i < raw.len; i++) { if (raw.data[i] == 0) { is_binary = 1; break; } }
     Buf content_type = {0};
     if (header_value(header_blob.data, header_blob.len, "content-type", &content_type)) {
-        if (ascii_contains_ci(content_type.data, content_type.len, "image/") ||
+        if (ascii_contains_ci(content_type.data, content_type.len, "application/octet-stream") ||
+            ascii_contains_ci(content_type.data, content_type.len, "application/pdf") ||
+            ascii_contains_ci(content_type.data, content_type.len, "application/zip") ||
+            ascii_contains_ci(content_type.data, content_type.len, "image/") ||
             ascii_contains_ci(content_type.data, content_type.len, "audio/") ||
             ascii_contains_ci(content_type.data, content_type.len, "video/")) is_binary = 1;
     }
     if (!is_binary) {
         uint32_t cp = charset_codepage(content_type.data, content_type.len);
-        if (!decode_body(raw.data, raw.len, cp, &body_decoded)) { buf_free(&raw); buf_free(&content_type); winhttp_fail(job, "decode"); goto done; }
+        if (!decode_body(raw.data, raw.len, cp, &body_decoded)) { buf_free(&content_type); winhttp_fail(job, "decode"); goto done; }
     }
-    buf_free(&raw);
     buf_free(&content_type);
+    // WinHTTP already removed transfer/content encoding. Preserve the entity
+    // before character conversion only when the displayed UTF-8 would differ.
+    size_t saved_len = raw.len;
+    if (!is_binary && raw.len == body_decoded.len &&
+        (!raw.len || !memcmp(raw.data, body_decoded.data, raw.len))) saved_len = 0;
 
     // Final URL after redirects.
     DWORD url_bytes = 0;
@@ -426,6 +447,10 @@ static DWORD WINAPI http_worker(LPVOID param) {
 
     // Encode the result blob.
     Buf out = {0};
+    if (!buf_reserve(&out, 48 + final_url.len + header_blob.len + body_decoded.len + saved_len)) {
+        winhttp_fail(job, "allocate");
+        goto done;
+    }
     buf_u32(&out, (uint32_t)status);
     buf_u32(&out, (uint32_t)is_binary);
     buf_u32(&out, (uint32_t)truncated);
@@ -435,17 +460,17 @@ static DWORD WINAPI http_worker(LPVOID param) {
     buf_u32(&out, (uint32_t)final_url.len);
     buf_u32(&out, (uint32_t)header_blob.len);
     buf_u32(&out, (uint32_t)(is_binary ? 0 : body_decoded.len));
-    buf_u32(&out, 0u);
+    buf_u32(&out, (uint32_t)saved_len);
     buf_append(&out, final_url.data, final_url.len);
     buf_append(&out, header_blob.data, header_blob.len);
     if (!is_binary) buf_append(&out, body_decoded.data, body_decoded.len);
+    buf_append(&out, raw.data, saved_len);
 
     lock();
     buf_free(&g_result);
     g_result = out;
     g_code = 0;
     unlock();
-    success = 1;
 
 done:
     if (done_event) {
@@ -466,19 +491,11 @@ done:
     if (connect) WinHttpCloseHandle(connect);
     if (session) WinHttpCloseHandle(session);
     free(methodw); free(urlw); free(headersw); free(hostw); free(pathw);
-    buf_free(&body_decoded); buf_free(&header_blob); buf_free(&final_url);
-    if (success) {
-        InterlockedExchange(&g_state, 2);
-    } else if (InterlockedCompareExchange(&g_state, 3, 3) != 3) {
-        set_error(-1, "request failed");
-    }
-    free(job->method); free(job->url); free(job->headers); free(job->body);
-    free(job);
+    buf_free(&raw); buf_free(&body_decoded); buf_free(&header_blob); buf_free(&final_url);
+    finish_job(job);
     return 0;
 }
 
-uint32_t ct_http_busy(void) { return InterlockedCompareExchange(&g_state, 0, 0) == 1 ? 1u : 0u; }
-int32_t ct_http_poll(void) { return (int32_t)InterlockedCompareExchange(&g_state, 0, 0); }
 int32_t ct_http_code(void) { return g_code; }
 
 int32_t ct_http_start(const uint8_t *method, uint64_t method_len, const uint8_t *url, uint64_t url_len,
@@ -486,24 +503,25 @@ int32_t ct_http_start(const uint8_t *method, uint64_t method_len, const uint8_t 
     uint32_t timeout_ms, uint32_t follow_redirects, uint32_t insecure) {
     if (!g_lock_ready) { InitializeCriticalSection(&g_lock); g_lock_ready = 1; }
     lock();
-    if (InterlockedCompareExchange(&g_state, 0, 0) == 1) { unlock(); return -1; }
+    if (ct_http_busy()) { unlock(); return -1; }
     buf_free(&g_result); buf_free(&g_error);
     g_code = 0;
     InterlockedExchange(&g_cancelled, 0);
     InterlockedExchange(&g_timed_out, 0);
     InterlockedExchange(&g_req_closed, 0);
-    InterlockedExchange(&g_state, 1);
+    InterlockedExchange(&g_state, HTTP_RUNNING);
     unlock();
     HttpJob *job = (HttpJob *)calloc(1, sizeof(HttpJob));
-    if (!job) { set_error(-1, "allocation failed"); return 0; }
+    if (!job) { set_error(-1, "allocation failed"); finish_job(NULL); return 0; }
     job->method_len = (size_t)method_len; job->url_len = (size_t)url_len; job->headers_len = (size_t)headers_len; job->body_len = (size_t)body_len;
     job->method = (uint8_t *)malloc((size_t)method_len ? (size_t)method_len : 1);
     job->url = (uint8_t *)malloc((size_t)url_len ? (size_t)url_len : 1);
     job->headers = (uint8_t *)malloc((size_t)headers_len ? (size_t)headers_len : 1);
     job->body = (uint8_t *)malloc((size_t)body_len ? (size_t)body_len : 1);
     if (!job->method || !job->url || !job->headers || !job->body) {
-        free(job->method); free(job->url); free(job->headers); free(job->body); free(job);
-        set_error(-1, "allocation failed"); return 0;
+        set_error(-1, "allocation failed");
+        finish_job(job);
+        return 0;
     }
     memcpy(job->method, method, (size_t)method_len);
     memcpy(job->url, url, (size_t)url_len);
@@ -511,13 +529,17 @@ int32_t ct_http_start(const uint8_t *method, uint64_t method_len, const uint8_t 
     memcpy(job->body, body, (size_t)body_len);
     job->has_body = has_body; job->timeout_ms = timeout_ms; job->follow_redirects = follow_redirects; job->insecure = insecure;
     HANDLE th = CreateThread(NULL, 0, http_worker, job, 0, NULL);
-    if (!th) { free(job->method); free(job->url); free(job->headers); free(job->body); free(job); set_error(-1, "thread failed"); return 0; }
+    if (!th) {
+        set_error(-1, "thread failed");
+        finish_job(job);
+        return 0;
+    }
     CloseHandle(th);
     return 0;
 }
 
 void ct_http_cancel(void) {
-    if (InterlockedCompareExchange(&g_state, 0, 0) != 1) return;
+    if (!ct_http_busy()) return;
     InterlockedExchange(&g_cancelled, 1);
     lock();
     if (g_request && InterlockedCompareExchange(&g_req_closed, 1, 0) == 0) {
@@ -525,6 +547,12 @@ void ct_http_cancel(void) {
         g_request = NULL;
     }
     unlock();
+}
+
+void ct_http_shutdown(void) {
+    ct_http_cancel();
+    ULONGLONG start = GetTickCount64();
+    while (ct_http_busy() && GetTickCount64() - start < 1000) Sleep(10);
 }
 
 uint64_t ct_http_result_len(void) { return (uint64_t)g_result.len; }

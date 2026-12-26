@@ -321,17 +321,15 @@ test "history tools are offered only for usable text and never overwrite a draft
     assert s.json_draft_dirty && s.json_visit is .None
 }
 
-test "temporary curl import preserves unsaved HTTP fields and waits for send" {
+test "clipboard curl passes the whole command to the dedicated workspace without clipboard writes or sending" {
     let entry = cliptools.ClipboardEntry { text: .Some("curl https://example.org --data-raw 'sample'") }
     let s = cliptools.ui.State {
         clip_tool: cliptools.ui.clip_tool(entry), http_url: "  unfinished", http_timeout: "0."
         http_body: "old", http_body_type: cliptools.ui.BODY_FORM, http_draft_dirty: true
     }
     dispatch(mut s, .OpenClipTool)
-    assert s.feature == cliptools.ui.FEATURE_HTTP && s.http_body == "sample"
+    assert s.feature == cliptools.ui.FEATURE_CLIPBOARD && s.work.launch == entry.text
     assert !s.http_pending_send && !s.http_sending && s.pending_copy_text is .None
-    dispatch(mut s, .HttpBodyChanged { value: "temp" })
-    dispatch(mut s, .ReturnToClip)
     assert s.http_body == "old" && s.http_timeout == "0." && s.http_url == "  unfinished"
     assert s.http_draft_dirty && s.http_body_type == cliptools.ui.BODY_FORM
     assert cliptools.ui.http_request_from_state(s).body == ""
@@ -359,7 +357,7 @@ test "switching tools keeps the current monitor and the original foreground targ
     assert s.visible && s.focus_pending && s.feature == cliptools.ui.FEATURE_JSON
     s.focus_pending = false
     dispatch(mut s, .HotkeyActivated { id: 3u32 })
-    assert s.visible && !s.focus_pending && s.feature == cliptools.ui.FEATURE_HTTP
+    assert s.visible && !s.focus_pending && s.feature == cliptools.ui.FEATURE_JSON && s.work.launch == .Some("")
     dispatch(mut s, .FeaturePicked { feature: cliptools.ui.FEATURE_CLIPBOARD })
     assert s.visible && !s.focus_pending
     dispatch(mut s, .HotkeyActivated { id: 1u32 })

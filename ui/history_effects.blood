@@ -18,7 +18,7 @@ pub fn open_history(mut s: State) needs { std.sys.Fs } {
 
 // An unreadable history must never turn into a writable empty replacement.
 // The next send retries the read without resending any request.
-priv fn open_http_history(mut s: State) needs { std.sys.Fs } {
+priv fn open_http_history(mut s: State) needs { std.sys.Fs, cliptools.Win } {
     s.http_store = try { cliptools.http.HttpStore.open(s.data_dir)? } catch {
         cliptools.http.HttpStoreError { .. } => {
             s.persist_error = "无法读取 HTTP 历史，已保留原文件。下次发送时重试读取。"

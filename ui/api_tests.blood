@@ -1,0 +1,71 @@
+namespace cliptools.ui_tests
+
+test "project request opens without sending and reuses its edited tab" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
+    let saved = cliptools.http.SavedRequest {
+        path: "商城/订单/创建"
+        request: cliptools.http.HttpRequest { url: "{{baseUrl}}/orders?draft=true", method: "POST" }
+        expect_status: "201", expect_text: "created"
+    }
+    s.api.library.entries.push(saved.clone())
+    dispatch(mut s, .Api { action: .Browse })
+    dispatch(mut s, .Api { action: .Open { path: saved.path.clone() } })
+    assert cliptools.ui.apply_work_tab(mut s)
+    assert s.api.page == .Editor && s.api.project == "商城" && s.api.folder == "商城/订单"
+    assert !s.http_pending_send && s.http_method == "POST" && s.api.expect_status == "201"
+    assert s.api.query.len() == 1u64
+    dispatch(mut s, .Api { action: .QueryValue { index: 0u64, value: "false" } })
+    assert s.http_url.ends_with("?draft=false")
+    dispatch(mut s, .Api { action: .New })
+    assert cliptools.ui.apply_work_tab(mut s)
+    assert s.http_url.is_empty() && s.api.page == .Editor && s.api.expect_status.is_empty()
+    dispatch(mut s, .Api { action: .Open { path: saved.path.clone() } })
+    assert cliptools.ui.apply_work_tab(mut s)
+    assert s.tabs.others.len() == 1u64 && s.tabs.active == 0u64
+    assert s.api.dirty && s.http_url.ends_with("?draft=false") && s.api.expect_status == "201"
+    assert s.api.loaded == saved && !s.http_pending_send
+}
+
+test "API editors and live connections never send from a different screen" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
+    dispatch(mut s, .Api { action: .Environment })
+    dispatch(mut s, .HttpSend)
+    assert !s.http_pending_send
+    dispatch(mut s, .Escape)
+    dispatch(mut s, .HttpChooseMethod { value: "WS" })
+    assert s.http_body_type == cliptools.ui.BODY_RAW
+    s.api.ws_state = cliptools.ui.WS_OPEN
+    dispatch(mut s, .HttpHistoryLoad { id: 1i64 })
+    assert s.http_pending_load == 0i64
+    dispatch(mut s, .Api { action: .New })
+    assert s.http_method == "WS"
+}
+
+test "changing an API destination clears stale verdicts and retains incomplete query edits" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 200u32 })
+    s.api.result = "通过"
+    s.api.query = [cliptools.http.Pair.new("", "draft"), cliptools.http.Pair { name: "debug", enabled: false }]
+    dispatch(mut s, .HttpUrlChanged { value: "https://example.org?q=one" })
+    assert s.http_response is .None && s.api.result.is_empty()
+    assert s.api.query.len() == 3u64 && s.api.query[1].value == "draft" && !s.api.query[2].enabled
+    dispatch(mut s, .HttpUrlChanged { value: "ws:/" })
+    dispatch(mut s, .HttpUrlChanged { value: "ws://" })
+    assert s.http_method == "WS" && !s.http_pending_send
+}
+
+test "closing a changed tab requires a separate discard, and cancel keeps it open" {
+    let s = cliptools.ui.State { feature: cliptools.ui.FEATURE_HTTP }
+    dispatch(mut s, .HttpUrlChanged { value: "https://example.org" })
+    dispatch(mut s, .WorkTab { action: .Close })
+    assert cliptools.ui.apply_work_tab(mut s)
+    assert s.tabs.confirm_close && s.api.dirty
+    dispatch(mut s, .WorkTab { action: .Cancel })
+    assert cliptools.ui.apply_work_tab(mut s)
+    assert !s.tabs.confirm_close && s.api.dirty && s.http_url == "https://example.org"
+    dispatch(mut s, .WorkTab { action: .Close })
+    assert cliptools.ui.apply_work_tab(mut s)
+    dispatch(mut s, .WorkTab { action: .Discard })
+    assert cliptools.ui.apply_work_tab(mut s)
+    assert !s.tabs.confirm_close && !s.api.dirty && s.http_url.is_empty()
+}

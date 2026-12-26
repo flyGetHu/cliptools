@@ -1,0 +1,43 @@
+namespace cliptools.http
+
+priv fn collect_keys(text: str, mut seen: Set<str>, mut names: Vec<str>) {
+    let start = 0u64
+    loop {
+        let begin = text.find_from("{{", start) ?? break
+        let end = text.find_from("}}", begin + 2u64) ?? break
+        let key = text[begin + 2u64..end].trim()
+        if !key.is_empty() && !key.contains("{") && !key.contains("}") && seen.insert(key.clone()) {
+            names.push(key)
+        }
+        start = end + 2u64
+    }
+}
+
+priv fn collect_pair_keys(rows: [Pair], mut seen: Set<str>, mut names: Vec<str>) {
+    for row in rows {
+        if !row.enabled || row.name.trim().is_empty() { continue }
+        collect_keys(row.name, mut seen, mut names)
+        collect_keys(row.value, mut seen, mut names)
+    }
+}
+
+// Match resolve_request: inactive auth, disabled pairs and hidden body
+// formats must not require credentials. Never inspect expanded values.
+pub fn missing_variables(req: HttpRequest, vars: [Pair]) -> Vec<str> {
+    let seen = Set.new<str>()
+    let names: Vec<str> = []
+    for pair in vars {
+        if pair.enabled && !pair.value.trim().is_empty() { let _ = seen.insert(pair.name.trim()) }
+    }
+    collect_keys(req.url, mut seen, mut names)
+    collect_pair_keys(req.headers, mut seen, mut names)
+    if req.auth.kind is .Basic {
+        collect_keys(req.auth.username, mut seen, mut names)
+        collect_keys(req.auth.password, mut seen, mut names)
+    }
+    if req.auth.kind is .Bearer { collect_keys(req.auth.token, mut seen, mut names) }
+    if req.body_type is .Raw { collect_keys(req.body, mut seen, mut names) }
+    if req.body_type is .Form || req.body_type is .Multipart { collect_pair_keys(req.form, mut seen, mut names) }
+    if req.body_type is .Multipart { collect_keys(req.file_field, mut seen, mut names) }
+    names
+}

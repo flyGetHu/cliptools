@@ -1,0 +1,111 @@
+namespace cliptools.ui
+
+priv fn workspace_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+    let changed = false
+    s.clock_ms = cliptools.epoch_ms().to_i64()
+    if s.work.minimize {
+        s.work.minimize = false
+        cliptools.Win.workspace_minimize()
+    }
+    if s.work.import_curl.is_empty() {
+        s.work.import_curl = cliptools.take_workspace_curl()
+        if !s.work.import_curl.is_empty() { changed = true }
+    }
+    if !s.work.import_curl.is_empty() && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
+        !s.api.commit && !s.work.run_pending && !s.suite.active && (s.api.page == .Editor || s.api.page == .Tests || s.api.page == .Library) {
+        if s.api.page == .Tests && !s.suite.started { restore_result(mut s) }
+        let command = std.mem.take(mut s.work.import_curl)
+        http_import_curl(mut s, command)
+        s.tree_open = false
+        s.work.conflict = ""
+        changed = true
+    }
+    if library_effects(mut s) { changed = true }
+    if transport_effects(mut s) { changed = true }
+    if suite_effects(mut s) { changed = true }
+    changed
+}
+
+priv fn http_view_id() -> ui.Id {
+    ui.key("root").child("workspace").child("http_view")
+}
+
+priv fn workspace_keys(mut v: ui.View<Msg>, s: State) {
+    v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, .Api { action: .New })
+    v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods { cmd: true }, .WorkTab { action: .Close })
+    v.key(ui.KeyIn.Tab, ui.Mods { cmd: true }, .WorkTab { action: .Next })
+    v.key(ui.KeyIn.Tab, ui.Mods { cmd: true, shift: true }, .WorkTab { action: .Previous })
+    if s.http_list_mode == HTTP_LIST_RESPONSE {
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .Work { action: .Search })
+    }
+}
+
+priv fn sidebar_width(s: State, width: f32) -> f32 {
+    if width < 900.0 { return if s.tree_open { width } else { 0.0 } }
+    if s.work.collapsed { return 0.0 }
+    std.num.min(s.work.sidebar, width - 662.0)
+}
+
+priv fn editor_width(s: State, width: f32) -> f32 {
+    width - sidebar_width(s, width)
+}
+
+// Tab strip, project row and vertical insets above the divider.
+priv const REQUEST_TOP: f32 = 89.0
+priv const WORK_CHROME: f32 = 120.0
+
+priv fn workspace_divider(mut v: ui.View<Msg>, t: ui.Theme, sidebar: bool) {
+    let track = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.bg, t.accent, 0.14)), radius: 3.0 })
+    let grip = v.style(ui.Style { bg: .Some(t.muted), radius: 1.5 })
+    let height = v.height()
+    let w: ui.Sizing = if sidebar { .Fixed { pt: 7.0 } } else { .Fill }
+    let h: ui.Sizing = if sidebar { .Fill } else { .Fixed { pt: 7.0 } }
+    v.row("splitter", ui.Box { w, h, style: track, align: .Center }, { mut v =>
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if !(ev.kind is .Move) { return .None }
+            if sidebar { return .Some(.Work { action: .Sidebar { width: ev.rect.x + ev.dx } }) }
+            .Some(.Work { action: .Resize { fraction: (ev.rect.y + ev.dy - REQUEST_TOP) / (height - WORK_CHROME) } })
+        })
+        v.spacer("before", .Fill, .Fixed { pt: 1.0 })
+        v.rect("grip", ui.Box { w: .Fixed { pt: if sidebar { 3.0 } else { 40.0 } }, h: .Fixed { pt: if sidebar { 40.0 } else { 3.0 } }, style: grip })
+        v.spacer("after", .Fill, .Fixed { pt: 1.0 })
+    })
+}
+
+priv fn draw_workspace(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if s.api.page != .Editor {
+        draw_library_page(mut v, s)
+        return
+    }
+    draw_work_tabs(mut v, s, t)
+    if !s.work.import_curl.is_empty() { small_label(mut v, "queued", "已收到 cURL，当前请求或连接结束后将自动导入", t) }
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.spacer_styled("divider", .Fill, .Fixed { pt: 1.0 }, rule)
+    let width = sidebar_width(s, v.width())
+    let overlay = width >= v.width()
+    if overlay {
+        v.row("compact", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0), align: .Center }, { mut v =>
+            section_label(mut v, "hint", "项目库", t)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            action_button(mut v, "return", "返回请求", .Secondary, false, .Work { action: .ToggleTree { overlay: true } }, s.dark_mode)
+        })
+    }
+    v.row("workspace", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        if width > 0.0 {
+            draw_work_tree(mut v, s, t, width)
+            if !overlay { workspace_divider(mut v, t, true) }
+        }
+        if !overlay { draw_http(s, mut v) }
+    })
+    if v.height() >= 620.0 {
+        v.spacer_styled("foot_divider", .Fill, .Fixed { pt: 1.0 }, rule)
+        v.row("work_status", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center }, { mut v =>
+            let count = s.api.library.updates.len()
+            action_button(mut v, "updates", if count == 0u64 { "Agent 更新" } else { "Agent 更新  ${count}" }, .Ghost, false, .Work { action: .Updates }, s.dark_mode)
+            api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, s.dark_mode)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            small_label(mut v, "keys", "Ctrl+P  找请求      Ctrl+Tab  切换      Ctrl+S  保存", t)
+            action_button(mut v, "help", "快捷键  F1", .Ghost, false, .ToggleHelp, s.dark_mode)
+        })
+    }
+}

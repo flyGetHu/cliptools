@@ -14,17 +14,23 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // After creation Win32 owns the frame. Reapplying its outer size here as
     // client dimensions would grow the window by another border on each drag.
     let spec = ui.app.WindowSpec {
-        kind: ui.app.WindowKind.FloatingPanel {
+        kind: if s.workspace {
+            ui.app.WindowKind.Standard {
+                initial_size: s.initial_size
+                min: .Some(ui.app.Size { w: 740.0, h: 500.0 })
+                visible: s.visible && !s.focus_pending
+            }
+        } else { ui.app.WindowKind.FloatingPanel {
             size: s.initial_size
             min: .Some(ui.app.Size { w: 560.0, h: 480.0 })
             focus: ui.PanelFocus.Activating
             // The first reveal waits for native placement on the cursor monitor.
             visible: s.visible && !s.focus_pending
-        }
+        } }
         theme: if s.dark_mode { .Dark } else { .Light }
         capacity: 512u64
     }
-    sh.window_with(ui.app.MAIN, "cliptools", spec)
+    sh.window_with(ui.app.MAIN, if s.workspace { "cliptools · API" } else { "cliptools" }, spec)
     // Window-manager close (Alt+F4, installer/upgrade, taskbar close) exits the tray app cleanly.
     sh.on_close(.QuitApp)
     // Only retry focus while the receiving field is being mounted. Normal polling
@@ -35,7 +41,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     }
 }
 
-priv fn data_directory() -> str needs { std.sys.Env } {
+pub fn data_directory() -> str needs { std.sys.Env } {
     let custom = std.sys.Env.var("CLIPTOOLS_DATA_DIR")
     if custom is .Some(path) && path.len > 0u64 {
         return path
@@ -52,23 +58,32 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     if !cliptools.single_instance(data_dir) {
         return 0u8
     }
-    cliptools.Win.log_start(std.bytes.of_str(data_dir))
+    let workspace = cliptools.has_arg("--http-window")
+    let log_dir = if workspace { std.path.join(data_dir, "http-window") } else { data_dir.clone() }
+    cliptools.Win.log_start(std.bytes.of_str(log_dir))
+    defer cliptools.Win.workspace_close()
     defer cliptools.Win.log_stop()
     cliptools.Win.panel_size_init(std.bytes.of_str(data_dir))
     let _ = cliptools.Win.fonts_prepare(std.bytes.of_str(data_dir))
     let settings = cliptools.SettingsStore.open(data_dir)
     let state = new_state(cliptools.Store {}, move settings)
     state.data_dir = data_dir.clone()
+    state.api.app_path = app_path()
+    state.api.custom_data = !(std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").is_empty()
     state.initial_size = panel_size()
-    open_history(mut state)
-    open_http_history(mut state)
+    state.workspace = workspace
+    if workspace {
+        state.feature = FEATURE_HTTP
+        open_http_history(mut state)
+        let _ = library_effects(mut state)
+    } else { open_history(mut state) }
     load_drafts(mut state)
-    refresh_http_list(mut state)
+    if workspace { refresh_http_list(mut state); tab_activated(mut state) }
     state.clipboard_seq = cliptools.clip_sequence()
     state.dark_mode = cliptools.system_dark()
     cliptools.editor_theme(state.dark_mode)
     state.launch_at_startup = cliptools.autostart_enabled()
-    if state.launch_at_startup && (std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").len == 0u64 {
+    if !workspace && state.launch_at_startup && (std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").len == 0u64 {
         // Refresh the registered command path after updates/moves.
         let _ = cliptools.autostart_set(true)
     }
@@ -76,9 +91,11 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     state.visible = !background_launch
     state.focus_pending = !background_launch
     log_event(if background_launch { .Background } else { .Launch })
-    let _ = cliptools.tray_start()
+    if !workspace { let _ = cliptools.tray_start() }
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
+    defer cliptools.Win.ws_shutdown()
+    defer cliptools.Win.http_shutdown()
     defer cliptools.tray_stop()
     let panes = Editors {}
     let feedback = Feedback {}
@@ -86,12 +103,14 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     let last_feature: Option<u64> = .None
     let was_visible = false
     while !state.quit {
-        runner.set_idle_wait_ms(if state.http_sending { 16u64 } else { POLL_MS })
+        runner.set_idle_wait_ms(if state.http_sending || state.suite.active { 16u64 } else { POLL_MS })
         let previous_viewer = state.image_view.clone()
         let keep = runner.next(mut state, shell, draw, update)
         let prior_tick = state.tick_count
         state.tick_count = runner.now_ns() / (POLL_MS * 1000000u64)
-        let edited = panes.read_input(mut state)
+        let edited = false
+        while panes.read_input(mut state) { edited = true }
+        if apply_work_tab(mut state) { edited = true }
         if !keep {
             log_event(.RunnerStop)
             let _ = save_drafts(mut state, true)
@@ -280,9 +299,10 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         changed = true
     }
 
-    if history_effects(mut s) { changed = true }
-
-    if settings_effects(mut s, handle) { changed = true }
+    if !s.workspace {
+        if history_effects(mut s) { changed = true }
+        if settings_effects(mut s, handle) { changed = true }
+    }
 
     // JSON / cURL import from the system clipboard.
     if s.pending_json_import {
@@ -312,7 +332,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         let id = s.http_pending_load
         s.http_pending_load = 0i64
         if s.http_store.get(id) is .Some(entry) {
-            http_load_request(mut s, entry.request)
+            load_http_entry(mut s, entry)
             s.http_response = .None
             s.resp_finding = false
             s.http_error = ""
@@ -364,78 +384,21 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         changed = true
     }
 
-    // HTTP request lifecycle.
-    if s.http_pending_send {
-        s.http_pending_send = false
-        if !s.http_sending {
-            let request = http_request_from_state(s)
-            let built = try { Option.Some(cliptools.http.build_request(request)?) } catch { cliptools.http.HttpError { message } => failed_http_start(mut s, message) }
-            if built is .Some(req) {
-                if cliptools.http.start_request(req) {
-                    s.http_sending = true
-                    s.http_response = .None
-                    s.http_error = ""
-                    s.http_cancel_requested = false
-                    s.http_send_start_ms = s.clock_ms
-                    let now = cliptools.epoch_ms()
-                    let saved_at = cliptools.format_local_time(now)
-                    if s.http_store.path.is_empty() { open_http_history(mut s) }
-                    if !s.http_store.path.is_empty() {
-                        s.persist_error = try {
-                            let _ = s.http_store.record(request, now.to_i64(), saved_at)?
-                            ""
-                        } catch { cliptools.http.HttpStoreError { message } => message }
-                        refresh_http_list(mut s)
-                    }
-                } else {
-                    s.http_error = "已有请求正在发送，请先取消"
-                }
-            }
-            changed = true
-        }
-    }
-    if s.http_sending {
-        if s.http_cancel_requested {
-            cliptools.http_cancel()
-        }
-        let poll = cliptools.http_poll_state()
-        if poll == 2i32 {
-            let raw = cliptools.http_take_result()
-            let parsed = cliptools.http.decode_response(raw)
-            if parsed is .Some(resp) {
-                s.http_pretty = response_preview(resp)
-                s.http_raw = false
-                s.http_response = .Some(resp)
-                s.http_error = ""
-            } else {
-                s.http_error = "响应解析失败"
-            }
-            s.http_sending = false
-            s.http_cancel_requested = false
-            changed = true
-        } else if poll == 3i32 {
-            let code = cliptools.http_code()
-            let detail = cliptools.http_take_error()
-            s.http_error = cliptools.http.http_error_message(code, detail)
-            s.http_response = .None
-            s.http_sending = false
-            s.http_cancel_requested = false
-            changed = true
-        }
-    }
+    if s.workspace && workspace_effects(mut s) { changed = true }
 
     // Another launch for the same data directory woke this instance.
     let activated = cliptools.instance_activate_poll()
     if activated {
         log_event(.RepeatLaunch)
-        if s.visible { prepare_clipboard_show(mut s) }
-        show_feature(mut s, FEATURE_CLIPBOARD)
-        s.http_request_expanded = false
+        if !s.workspace {
+            if s.visible { prepare_clipboard_show(mut s) }
+            show_feature(mut s, FEATURE_CLIPBOARD)
+        }
         changed = true
     }
 
     // Tray menu actions.
-    let tray_cmd = cliptools.tray_poll()
+    let tray_cmd = if s.workspace { 0i32 } else { cliptools.tray_poll() }
     let tray_show = tray_cmd >= 1i32 && tray_cmd <= 3i32
     if tray_show {
         log_event(.Tray)
@@ -446,6 +409,18 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.quit = true
         let _ = save_drafts(mut s, true)
         return true
+    }
+
+    if std.mem.take(mut s.work.launch) is .Some(curl) {
+        if cliptools.open_workspace(curl) {
+            s.visible = false
+            s.focus_pending = false
+            cliptools.clear_foreground()
+        } else {
+            s.clip_error = "无法打开 API 窗口，请重试"
+            show_feature(mut s, FEATURE_CLIPBOARD)
+        }
+        changed = true
     }
 
     // Show/focus/hide reconciliation.
@@ -470,7 +445,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     if s.visible && handle != 0u64 {
         let focused = cliptools.foreground_is_ours()
         if focused && !s.had_foreground { log_event(.Focused); changed = true }
-        if panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
+        if !s.workspace && panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
             s.visible = false
             s.confirm_clear = false
             s.http_clear_confirm = false
@@ -487,9 +462,4 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
 
     let saved = save_drafts(mut s, s.quit)
     changed || saved
-}
-
-priv fn failed_http_start(mut s: State, message: str) -> Option<cliptools.http.BuiltRequest> {
-    s.http_error = message.clone()
-    .None
 }

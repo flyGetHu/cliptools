@@ -16,6 +16,7 @@ pub struct HttpResponse {
     pub size: u64 = 0u64
     pub headers: Vec<Pair> = []
     pub body: str = ""
+    pub original: Vec<u8> = []
     pub is_binary: bool = false
     pub truncated: bool = false
 }
@@ -98,7 +99,7 @@ priv fn is_token_char(b: u8) -> bool {
         || b == 45u8 || b == 46u8 || b == 94u8 || b == 95u8 || b == 96u8 || b == 124u8 || b == 126u8
 }
 
-priv fn valid_header_name(name: str) -> bool {
+pub fn valid_header_name(name: str) -> bool {
     if name.len() == 0u64 { return false }
     let i = 0u64
     while i < name.len() {
@@ -108,7 +109,7 @@ priv fn valid_header_name(name: str) -> bool {
     true
 }
 
-priv fn valid_header_value(value: str) -> bool {
+pub fn valid_header_value(value: str) -> bool {
     let i = 0u64
     while i < value.len() {
         let b = value.byte(i)
@@ -120,7 +121,7 @@ priv fn valid_header_value(value: str) -> bool {
 
 priv fn valid_url(url: str) -> bool {
     let scheme = scheme_lower(url)
-    if scheme != "http" && scheme != "https" { return false }
+    if scheme.is_empty() { return false }
     let off = scheme.len() + 3u64
     if off >= url.len() { return false }
     let rest = url[off..url.len()].clone()
@@ -144,7 +145,18 @@ priv fn valid_url(url: str) -> bool {
 
 pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
     let url = encode_url(request_url(request.url))
-    if !valid_url(url) {
+    let scheme = scheme_lower(url)
+    let ws = request.method == "WS"
+    let grpc = request.method == "GRPC"
+    if ws {
+        if !valid_url(url) || (scheme != "ws" && scheme != "wss") {
+            fail_http("WebSocket 地址须以 ws:// 或 wss:// 开头")?
+        }
+    } else if grpc {
+        if !valid_url(url) || (scheme != "grpc" && scheme != "grpcs") {
+            fail_http("请输入 grpc:// 或 grpcs:// 地址，可加 /包名.服务/方法")?
+        }
+    } else if !valid_url(url) || (scheme != "http" && scheme != "https") {
         fail_http("URL 无效，请输入完整的 http:// 或 https:// 地址")?
     }
     if request.timeout_ms < 100u64 || request.timeout_ms > 300000u64 {
@@ -177,6 +189,7 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
                 fail_http("请求头值无效: ${pair.name}")?
             }
             let lower = std.text.ascii_lower_str(name)
+            if lower == "x-cliptools-proto" && !grpc { fail_http("请先移除仅供 gRPC 使用的 X-Cliptools-Proto 请求头")? }
             if lower != "content-length" && lower != "transfer-encoding" {
                 headers.push(Pair.new(name, value))
             }
@@ -194,6 +207,7 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
         let encoded = base64_encode(std.bytes.of_str(credentials))
         headers.push(Pair.new("Authorization", "Basic ${encoded}"))
     } else if request.auth.kind is .Bearer {
+        if !valid_header_value(request.auth.token) { fail_http("Bearer Token 含无效字符")? }
         headers.push(Pair.new("Authorization", "Bearer ${request.auth.token}"))
     }
     let has_accept_encoding = false
@@ -230,12 +244,15 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
         if !has_content_type {
             headers.push(Pair.new("Content-Type", "application/x-www-form-urlencoded"))
         }
+    } else if request.body_type is .Multipart {
+        if has_content_type { fail_http("文件上传会自动设置 Content-Type，请移除手动填写的同名请求头")? }
+        if ws || grpc { fail_http("文件上传仅支持 HTTP")? }
     } else if request.body_type is .None {
         has_body = false
     } else {
         fail_http("不支持的请求体类型")?
     }
-    if !has_accept_encoding {
+    if !has_accept_encoding && !ws && !grpc {
         headers.push(Pair.new("Accept-Encoding", "gzip, deflate"))
     }
     let blob = ""
@@ -283,7 +300,8 @@ pub fn decode_response(raw: Vec<u8>) -> Option<HttpResponse> {
     let url_len = std.bytes.load_u32_le(bytes, 32u64).to_u64()
     let headers_len = std.bytes.load_u32_le(bytes, 36u64).to_u64()
     let body_len = std.bytes.load_u32_le(bytes, 40u64).to_u64()
-    if 48u64 + url_len + headers_len + body_len > raw.len() { return .None }
+    let original_len = std.bytes.load_u32_le(bytes, 44u64).to_u64()
+    if 48u64 + url_len + headers_len + body_len + original_len > raw.len() { return .None }
     let url = std.text.from_utf8_lossy(bytes[48u64..48u64 + url_len])
     let hstart = 48u64 + url_len
     let headers: Vec<Pair> = []
@@ -312,6 +330,7 @@ pub fn decode_response(raw: Vec<u8>) -> Option<HttpResponse> {
         size
         headers
         body
+        original: raw.slice(bstart + body_len, bstart + body_len + original_len)
         is_binary
         truncated
     })

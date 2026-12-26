@@ -150,7 +150,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         } else {
             let _ = cliptools.Win.panel_wheel(0.0, 0.0, 0.0, 0.0)
         }
-        let http = ui.key("root").child("http_view")
+        let http = http_view_id()
         if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
             let list = http.child("http_history_card").child("http_hist_list")
             if lw.session.scene.rect_of(list) is .Some(r) {
@@ -162,6 +162,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 }
             }
         }
+        if s.reset_body { panes.secret = .None }
         if s.feature == FEATURE_HTTP && s.http_auth_kind != AUTH_NONE && s.http_tab == TAB_AUTH {
             let slot = http.child("http_request_card").child("auth").child("credential").child("secret")
             panes.basic = s.http_auth_kind == AUTH_BASIC
@@ -258,10 +259,16 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             }
         } else {
             cliptools.Win.editor_hide(cliptools.SOURCE_EDITOR)
-            if s.feature == FEATURE_HTTP && s.http_response is .Some(response) {
+            if s.feature == FEATURE_HTTP && s.api.page == .Tests && s.suite.inspect is .Some(index) {
+                let slot = ui.key("root").child("api_page").child("snapshot").child("response")
+                let box = lw.session.scene.rect_of(slot)
+                let _ = show_editor(cliptools.PREVIEW_EDITOR, box, s.suite.rows[index].preview, mut panes.preview, false)
+            } else if s.feature == FEATURE_HTTP && s.http_response is .Some(response) {
                 let slot = http.child("http_response_card").child("http_resp_body")
                 let box = lw.session.scene.rect_of(slot)
-                if !s.http_raw && s.http_pretty is .Some(pretty) {
+                if s.http_show_headers {
+                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response_headers(response), mut panes.preview, false)
+                } else if !s.http_raw && s.http_pretty is .Some(pretty) {
                     let _ = show_editor(cliptools.PREVIEW_EDITOR, box, pretty, mut panes.preview, false)
                 } else {
                     let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response.body, mut panes.preview, false)

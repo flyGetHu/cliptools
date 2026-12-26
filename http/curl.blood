@@ -315,6 +315,13 @@ priv fn valid_http_url(url: str) -> bool {
     let i: u64 = 0u64
     while i < url.len() {
         let b = url.byte(i)
+        if b == 123u8 && i + 1u64 < url.len && url.byte(i + 1u64) == 123u8 {
+            let close = url.find_from("}}", i + 2u64) ?? return false
+            let key = url[i + 2u64..close]
+            if key.trim().is_empty() || !valid_header_value(key) { return false }
+            i = close + 2u64
+            continue
+        }
         if b <= 32u8 || b == 127u8 { return false }
         i += 1u64
     }
@@ -461,10 +468,11 @@ pub fn import_curl(source: str) -> HttpRequest fails { CurlError } {
     if request.url.len() == 0u64 {
         fail_curl("cURL 缺少 URL")?
     }
-    request.url = request_url(request.url)
-    if !valid_http_url(request.url) {
+    let normalized = request_url(request.url)
+    if !valid_http_url(normalized) {
         fail_curl("cURL 中的 URL 无效，仅支持 HTTP / HTTPS")?
     }
+    if !request.url.starts_with("{{") { request.url = normalized }
     let join_data = if json_body { "" } else { "&" }
     if explicit_method.len() > 0u64 {
         request.method = explicit_method
@@ -489,6 +497,12 @@ pub fn import_curl(source: str) -> HttpRequest fails { CurlError } {
             di += 1u64
         }
         request.body = joined
+        // A form template must still encode the resolved value after reimport.
+        if request.body.contains("{{") && std.text.ascii_lower_str(content_type).starts_with("application/x-www-form-urlencoded") {
+            request.form = parse_form_pairs(request.body)
+            request.body_type = .Form
+            request.body = ""
+        }
         if content_type.len() == 0u64 {
             request.headers.push(Pair.new("Content-Type", if json_body { "application/json" } else { "application/x-www-form-urlencoded" }))
         }
@@ -556,7 +570,8 @@ priv fn format_seconds_ms(ms: u64) -> str {
 
 pub fn export_curl(request: HttpRequest) -> str {
     let parts: Vec<str> = []
-    parts.push("curl ${single_quote(encode_url(request_url(request.url)))}")
+    let url = if request.url.contains("{{") { request.url.trim() } else { encode_url(request_url(request.url)) }
+    parts.push("curl ${single_quote(url)}")
     parts.push("--request ${single_quote(request.method)}")
     if request.follow_redirects { parts.push("--location") }
     if request.insecure { parts.push("--insecure") }
@@ -582,9 +597,9 @@ pub fn export_curl(request: HttpRequest) -> str {
         for row in request.form {
             if row.enabled && row.name.len() > 0u64 {
                 if count > 0u64 { encoded.push("&") }
-                encoded.push(form_encode(row.name))
+                encoded.push(form_template(row.name))
                 encoded.push("=")
-                encoded.push(form_encode(row.value))
+                encoded.push(form_template(row.value))
                 count += 1u64
             }
         }

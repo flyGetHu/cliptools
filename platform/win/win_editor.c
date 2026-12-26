@@ -156,14 +156,14 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
             return SendMessageW(h,key=='Y'||down(VK_SHIFT)?EM_REDO:EM_UNDO,0,0);
         }
         if (key==VK_ESCAPE || key==VK_F1 || (down(VK_CONTROL) && ((key>='1' && key<='3') || key==VK_OEM_COMMA ||
-            key==VK_RETURN || key=='F' || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'||key=='E'))))) {
+            key==VK_RETURN || key==VK_TAB || key=='N' || key=='W' || key=='P' || key=='F' || (key=='S' && !down(VK_SHIFT)) || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'||key=='E'))))) {
             if (key=='F' && !down(VK_SHIFT)) SetForegroundWindow(panel);
             return SendMessageW(panel,msg,key,lp);
         }
     }
     if (p==&panes[SECRET] && msg==WM_CHAR && key==1) return 0;
     if (msg==WM_CHAR && (key==VK_ESCAPE || key=='\n' || (down(VK_CONTROL) &&
-        (key==6 || (down(VK_SHIFT) && (key==3 || key==5 || key==26 || key=='M' || key=='m')))))) return 0;
+        (key==6 || key==9 || key==14 || key==16 || key==23 || (down(VK_SHIFT) && (key==3 || key==5 || key==26 || key=='M' || key=='m')))))) return 0;
     if (document && !p->composing) {
         if (p->fold_end && (msg==WM_CHAR || msg==WM_KEYDOWN || msg==WM_CUT || msg==WM_PASTE))
             fold(p,0,0);

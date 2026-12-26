@@ -1,0 +1,112 @@
+namespace cliptools.ui
+
+priv fn display_check(status: str, contains: str, check: cliptools.http.JsonCheck, response: cliptools.http.HttpResponse) -> str {
+    if check.path.is_empty() || check.path == "$" || sensitive_name(check.path) {
+        return cliptools.http.check_result(status, contains, check, response)
+    }
+    cliptools.http.check_with_display(status, contains, check, response, true)
+}
+
+priv fn toggle_case_preview(mut suite: Suite, index: u64) {
+    if suite.active || index >= suite.rows.len() { return }
+    if suite.expanded == .Some(index) {
+        suite.expanded = .None
+        suite.request_summary = ""
+        return
+    }
+    let row = suite.rows[index]
+    let item = suite.snapshot.entries[row.index]
+    let env = if project_env(suite.snapshot, project_name(item.path)) is .Some(i) { suite.snapshot.envs[i].name.clone() } else { "无环境" }
+    suite.request_summary = request_summary(item, env)
+    suite.expanded = .Some(index)
+}
+
+priv fn mask_json(move value: cliptools.json.Value) -> cliptools.json.Value {
+    match move value {
+        .Object { fields } => {
+            let masked: Vec<cliptools.json.Field> = []
+            for field in move fields {
+                if sensitive_name(field.key) { field.value = .Str { value: "••••" } }
+                else { field.value = mask_json(move field.value) }
+                masked.push(field)
+            }
+            .Object { fields: masked }
+        }
+        .Array { items } => {
+            let masked: Vec<cliptools.json.Value> = []
+            for item in move items { masked.push(mask_json(item)) }
+            .Array { items: masked }
+        }
+        other => other
+    }
+}
+
+priv fn pair_summary(label: str, pairs: [cliptools.http.Pair]) -> str {
+    let text = ""
+    for pair in pairs {
+        if !pair.enabled || pair.name.trim().is_empty() { continue }
+        if !text.is_empty() { text.push("    ") }
+        let value = if sensitive_name(pair.name) { "••••" } else { one_line(pair.value, 80u64) }
+        text.push("${one_line(pair.name, 48u64)}=${value}")
+        if text.len > 512u64 { text.push(" …"); break }
+    }
+    if text.is_empty() { "" } else { "\n${label}    ${text}" }
+}
+
+// Keep variable references literal. Never interpolate secrets for a preview,
+// show auth values, or echo an unstructured payload that cannot be redacted.
+priv fn request_summary(item: cliptools.http.SavedRequest, environment: str) -> str {
+    let req = item.request
+    let text = "环境    ${one_line(environment, 48u64)}"
+    if req.auth.kind is .Bearer { text.push("    ·    Bearer") }
+    if req.auth.kind is .Basic { text.push("    ·    Basic") }
+    let headers = ""
+    for header in req.headers {
+        if !header.enabled || header.name.trim().is_empty() { continue }
+        if !headers.is_empty() { headers.push("、") }
+        headers.push(one_line(header.name, 64u64))
+        if headers.len > 200u64 { headers.push("…"); break }
+    }
+    if !headers.is_empty() { text.push("\n请求头  ${headers}") }
+    text.push(pair_summary("参数", cliptools.http.query_pairs(req.url)))
+    if req.body_type is .Form || req.body_type is .Multipart { text.push(pair_summary("表单", req.form)) }
+    if req.body_type is .Raw && !req.body.is_empty() {
+        let body = "已隐藏非结构化正文或大文件"
+        if req.body.len <= 65536u64 {
+            let json = try { cliptools.json.parse(req.body)? } catch { cliptools.json.Error { .. } => cliptools.json.Value.Null }
+            if json is .Object { .. } || json is .Array { .. } {
+                body = one_line(cliptools.json.format_compact(mask_json(move json)), 540u64)
+            }
+        }
+        text.push("\n正文    ${body}")
+    }
+    if !item.expect_status.is_empty() { text.push("\n状态    ${item.expect_status}") }
+    if !item.expect_text.is_empty() { text.push("\n包含    ${one_line(item.expect_text, 80u64)}") }
+    if !item.json_check.path.is_empty() {
+        let path = one_line(item.json_check.path, 100u64)
+        let value = if sensitive_name(item.json_check.path) { "••••" } else { one_line(item.json_check.value, 80u64) }
+        text.push("\n断言    ${path}  =  ${value}")
+    }
+    text
+}
+
+test "request preview distinguishes payloads without interpolating or exposing common secrets" {
+    let item = cliptools.http.SavedRequest {
+        path: "App/order"
+        request: cliptools.http.HttpRequest {
+            url: "{{host}}/orders?id=42&token=hidden"
+            auth: cliptools.http.Auth { kind: .Bearer, token: "hidden" }
+            headers: [cliptools.http.Pair.new("X-Api-Key", "hidden")]
+            body_type: .Raw, body: r#"{"items":[{"password":"hidden","count":3}],"name":"测试"}"#
+        }
+        json_check: cliptools.http.JsonCheck { path: "$.status", value: "\"created\"" }
+    }
+    let preview = request_summary(item, "local")
+    assert preview.contains("id=42") && preview.contains("测试") && preview.contains("created") && !preview.contains("hidden")
+    let resp = cliptools.http.HttpResponse { body: r#"{"status":"pending","secret":"hidden"}"# }
+    let diff = display_check("", "", item.json_check, resp)
+    assert diff.contains("$.status") && diff.contains("\"created\"") && diff.contains("\"pending\"")
+    item.json_check.path = "$.secret"
+    let masked = display_check("", "", item.json_check, resp)
+    assert !masked.contains("hidden") && !masked.contains("created")
+}

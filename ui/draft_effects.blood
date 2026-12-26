@@ -8,12 +8,80 @@ priv fn pending_dir(s: State) -> str {
     std.path.join(s.data_dir, "pending")
 }
 
-pub fn load_drafts(mut s: State) needs { std.sys.Fs } {
+pub fn api_context(api: ApiPanel) -> cliptools.http.HttpContext {
+    cliptools.http.HttpContext {
+        project: api.project.clone()
+        path: api.loaded.path.clone()
+        expect_status: api.expect_status.clone()
+        expect_text: api.expect_text.clone()
+        json_check: api.json_check.clone()
+    }
+}
+
+priv fn restore_api(mut s: State, request: cliptools.http.HttpRequest, context: cliptools.http.HttpContext) {
+    http_load_request(mut s, request)
+    s.api.project = context.project.clone()
+    s.api.folder = if context.path.is_empty() { context.project.clone() } else { parent_folder(context.path) }
+    s.api.expect_status = context.expect_status.clone()
+    s.api.expect_text = context.expect_text.clone()
+    s.api.json_check = context.json_check.clone()
+    if !context.path.is_empty() {
+        s.api.loaded = cliptools.http.SavedRequest {
+            path: context.path.clone(), request: request.clone()
+            expect_status: context.expect_status.clone(), expect_text: context.expect_text.clone()
+            json_check: context.json_check.clone()
+        }
+    }
+}
+
+pub fn load_http_entry(mut s: State, entry: cliptools.http.HttpHistoryEntry) {
+    prepare_import_tab(mut s)
+    restore_api(mut s, entry.request, entry.context)
+    // Replaying an older version must not overwrite an open edit or silently
+    // upgrade to the current project version at the next library refresh.
+    if !entry.context.path.is_empty() {
+        let current = for saved in s.api.library.entries {
+            if saved.path == entry.context.path { break saved == s.api.loaded }
+        } else { false }
+        let open = for tab in s.tabs.others {
+            if tab.draft.context.path == entry.context.path { break true }
+        } else { false }
+        if !current || open {
+            s.api.loaded = cliptools.http.SavedRequest {}
+            s.api.dirty = true
+        }
+    }
+}
+
+priv fn restore_draft(mut s: State, draft: cliptools.HttpDraft) {
+    restore_api(mut s, draft.request, draft.context)
+    if draft.baseline is .Some(saved) { s.api.loaded = saved.clone() }
+    s.api.dirty = draft.dirty
+    if draft.timeout is .Some(text) { s.http_timeout = text.clone() }
+    if draft.selected is .Some(index) && index <= TAB_TEST { s.http_tab = index }
+    if draft.folder is .Some(folder) && project_name(folder) == draft.context.project {
+        s.api.folder = folder.clone()
+    }
+}
+
+priv fn restore_work(mut s: State, work: cliptools.HttpWorkDraft) {
+    s.tabs = WorkTabs { active: work.active }
+    for tab in work.others {
+        s.tabs.others.push(WorkTab { draft: tab.clone() })
+    }
+    restore_draft(mut s, work.current)
+}
+
+priv fn read_http_draft(mut s: State, dir: str) -> Option<cliptools.HttpWorkDraft> needs { std.sys.Fs, cliptools.Win } {
+    try { cliptools.load_http_work(dir)? } catch { cliptools.DraftError { message } => {
+        s.http_draft_blocked = "HTTP 草稿暂停保存。$message"
+        .None
+    } }
+}
+
+pub fn load_drafts(mut s: State) needs { std.sys.Fs, cliptools.Win } {
     let recovery = pending_dir(s)
-    let http = cliptools.load_http_draft(recovery)
-    s.http_recovering = http is .Some(_)
-    if !s.http_recovering { http = cliptools.load_http_draft(s.data_dir) }
-    if http is .Some(request) { http_load_request(mut s, request) }
+    if s.workspace { load_work_drafts(mut s, recovery); return }
     let json = cliptools.load_json_draft(recovery)
     s.json_recovering = json is .Some(_)
     if !s.json_recovering { json = cliptools.load_json_draft(s.data_dir) }
@@ -24,8 +92,18 @@ pub fn load_drafts(mut s: State) needs { std.sys.Fs } {
         if json_filter_active(s) { json_apply_filter(mut s) }
         else { validate_json_live(mut s) }
     }
-    s.http_draft_dirty = s.http_recovering
     s.json_draft_dirty = s.json_recovering
+}
+
+priv fn load_work_drafts(mut s: State, recovery: str) needs { std.sys.Fs, cliptools.Win } {
+    // Validate both files before allowing recovery to replace the primary.
+    let data_dir = s.data_dir.clone()
+    let pending = read_http_draft(mut s, recovery)
+    let primary = read_http_draft(mut s, data_dir)
+    s.http_recovering = pending is .Some(_)
+    if pending is .Some(work) { restore_work(mut s, work) }
+    else if primary is .Some(work) { restore_work(mut s, work) }
+    s.http_draft_dirty = s.http_recovering
 }
 
 priv fn due(s: State, deadline: u64, retry: u64, closing: bool) -> bool {
@@ -34,9 +112,29 @@ priv fn due(s: State, deadline: u64, retry: u64, closing: bool) -> bool {
     !s.visible || s.tick_count >= deadline
 }
 
-priv fn write_http(s: State, dir: str) -> bool needs { std.sys.Fs } {
-    let draft = if s.http_visit is .Some(old) { old.draft.clone() } else { current_http_draft(s) }
-    try { cliptools.save_http_draft(dir, draft)?; true }
+priv fn editor_draft(s: State) -> cliptools.HttpDraft {
+    let api = s.api
+    let draft = cliptools.HttpDraft {
+        request: current_http_draft(s), context: api_context(api), dirty: api.dirty
+        timeout: .Some(s.http_timeout.clone()), selected: .Some(s.http_tab)
+    }
+    if api.loaded.path.is_empty() && !api.folder.is_empty() && project_name(api.folder) == api.project {
+        draft.folder = .Some(api.folder.clone())
+    }
+    // Preserve the snapshot the user opened, even if an Agent changed the
+    // project while the editor was dirty. Clean drafts need no duplicate body.
+    if !api.loaded.path.is_empty() && (api.loaded.request != draft.request ||
+        api.loaded.expect_status != api.expect_status || api.loaded.expect_text != api.expect_text ||
+        api.loaded.json_check != api.json_check) {
+        draft.baseline = .Some(api.loaded.clone())
+    }
+    draft
+}
+
+priv fn write_http(s: State, dir: str) -> bool needs { std.sys.Fs, cliptools.Win } {
+    let work = cliptools.HttpWorkDraft { current: editor_draft(s), active: s.tabs.active }
+    for tab in s.tabs.others { work.others.push(tab.draft.clone()) }
+    try { cliptools.save_http_work(dir, work)?; true }
     catch { cliptools.DraftError { .. } => false }
 }
 
@@ -52,9 +150,10 @@ priv fn finish_recovery(s: State, file: str) -> bool needs { std.sys.Fs } {
     catch { std.sys.IoError { .. } => false }
 }
 
-pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs } {
+pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs, cliptools.Win } {
     let changed = false
-    if s.http_draft_dirty && due(s, s.http_draft_due, s.http_retry_at, closing) {
+    if s.workspace && s.http_draft_blocked.is_empty() &&
+        s.http_draft_dirty && due(s, s.http_draft_due, s.http_retry_at, closing) {
         // Update an existing recovery copy before the main file, so a failed
         // cleanup can never cause older content to win on the next launch.
         let staged = !s.http_recovering || write_http(s, pending_dir(s))
@@ -66,7 +165,7 @@ pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs } {
         else if closing && !s.http_recovering { s.http_recovering = write_http(s, pending_dir(s)) }
         changed = true
     }
-    if s.json_draft_dirty && due(s, s.json_draft_due, s.json_retry_at, closing) {
+    if !s.workspace && s.json_draft_dirty && due(s, s.json_draft_due, s.json_retry_at, closing) {
         let staged = !s.json_recovering || write_json(s, pending_dir(s))
         let saved = staged && write_json(s, s.data_dir)
         let done = saved && (!s.json_recovering || finish_recovery(s, "json_draft.json"))

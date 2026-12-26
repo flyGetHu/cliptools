@@ -1,0 +1,251 @@
+namespace cliptools.ui
+
+priv fn remap_path(path: str, old: str, next: str) -> str {
+    if path == old { return next.clone() }
+    if path.starts_with("${old}/") { return "${next}${path[old.len..path.len]}" }
+    path.clone()
+}
+
+priv fn library_error(message: str) fails { cliptools.http.HttpStoreError } {
+    fail cliptools.http.HttpStoreError { message: message.clone() }
+}
+
+priv fn write_entry(s: State, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
+    let path = s.api.path.trim()
+    let request = http_request_from_state(s)
+    if !path.contains("/") { library_error("请填写项目和请求名，例如 商城/订单/查询详情")? }
+    if (s.http_sending || s.http_pending_send) && project_name(path) != s.api.project {
+        library_error("请等当前请求完成后再另存到其他项目")?
+    }
+    if s.api.ws_state != WS_IDLE && project_name(path) != s.api.project {
+        library_error("请断开 WebSocket 后再另存到其他项目")?
+    }
+    if request.timeout_ms == 0u64 { library_error("请返回选项，设置 0.1–300 秒的超时")? }
+    let saved = cliptools.http.SavedRequest {
+        path: path.clone(), request, expect_status: s.api.expect_status.trim(), expect_text: s.api.expect_text.clone()
+        json_check: s.api.json_check.clone()
+    }
+    for i in 0u64..lib.entries.len() {
+        if lib.entries[i].path != path { continue }
+        if path != s.api.loaded.path { library_error("该路径已有请求，请修改名称或打开原请求编辑")? }
+        if lib.entries[i] != s.api.loaded { library_error("请求已被更新，请换个名称另存或重新打开")? }
+        lib.entries[i] = saved
+        return
+    }
+    if path == s.api.loaded.path { library_error("原请求已被移除，请换个名称另存")? }
+    lib.entries.push(saved)
+}
+
+priv fn folder_change(api: ApiPanel, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
+    let path = api.path.trim()
+    let old = api.original.clone()
+    if !cliptools.http.valid_library_path(path) { library_error("路径不能为空，请用 / 分隔项目和子文件夹")? }
+    if path == old { return }
+    for folder in lib.folders {
+        if folder == path || folder.starts_with("${path}/") { library_error("该文件夹已存在")? }
+    }
+    for env in lib.envs {
+        if env.project == path { library_error("目标项目已有环境，请换个名称")? }
+    }
+    for entry in lib.entries {
+        if entry.path.starts_with("${path}/") { library_error("该文件夹已存在")? }
+    }
+    if old.is_empty() { lib.folders.push(path); return }
+    if old.contains("/") != path.contains("/") || (old.contains("/") && project_name(old) != project_name(path)) ||
+        path.starts_with("${old}/") {
+        library_error("请在同一项目内移动文件夹，项目名不含 /")?
+    }
+    cliptools.http.remap_updates(mut lib, old, path)
+    for entry in mut lib.entries {
+        let updated = remap_path(entry.path, old, path)
+        entry.path = updated
+    }
+    for folder in mut lib.folders {
+        let updated = remap_path(folder, old, path)
+        folder = updated
+    }
+    for i in 0u64..lib.envs.len() {
+        if lib.envs[i].project == old { lib.envs[i].project = path.clone() }
+    }
+}
+
+priv fn remove_item(api: ApiPanel, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
+    let path = api.path.clone()
+    if api.delete_env {
+        for i in 0u64..lib.envs.len() {
+            if "${lib.envs[i].project}/${lib.envs[i].name}" == path {
+                let _ = lib.envs.remove(i) ?? cliptools.http.Environment {}
+                return
+            }
+        }
+    } else {
+        for i in 0u64..lib.entries.len() {
+            if lib.entries[i].path == path {
+                cliptools.http.remap_updates(mut lib, path, "")
+                let _ = lib.entries.remove(i) ?? cliptools.http.SavedRequest {}
+                return
+            }
+        }
+        for entry in lib.entries {
+            if entry.path.starts_with("${path}/") { library_error("请先移出文件夹中的请求")? }
+        }
+        for folder in lib.folders {
+            if folder.starts_with("${path}/") { library_error("请先移出子文件夹")? }
+        }
+        for env in lib.envs {
+            if env.project == path { library_error("请先移除项目中的环境")? }
+        }
+        for i in 0u64..lib.folders.len() {
+            if lib.folders[i] == path {
+                let _ = lib.folders.remove(i) ?? ""
+                return
+            }
+        }
+    }
+    library_error("项目库已变化，请重新选择")?
+}
+
+priv fn set_environment(api: ApiPanel, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
+    let env = api.env.clone()
+    env.name = env.name.trim()
+    env.project = env.project.trim()
+    if !api.env_owner.is_empty() && api.env_owner != env.project {
+        library_error("请选择当前请求所属项目的环境")?
+    }
+    let editing = api.page == .EditEnv
+    if editing {
+        if env.name.is_empty() || env.project.is_empty() { library_error("请填写项目和环境名")? }
+        for i in 0u64..env.vars.len() {
+            let key = env.vars[i].name.trim()
+            if key.is_empty() || key.contains("{") || key.contains("}") { library_error("变量名不能为空或含大括号")? }
+            env.vars[i].name = key
+        }
+    }
+    for i in 0u64..lib.envs.len() {
+        if lib.envs[i].project == env.project {
+            lib.envs[i].active = !editing && lib.envs[i].name == env.name
+        }
+    }
+    if !editing { return }
+    env.active = true
+    if !api.original.is_empty() {
+        for i in 0u64..lib.envs.len() {
+            if "${lib.envs[i].project}/${lib.envs[i].name}" == api.original {
+                lib.envs[i] = env
+                return
+            }
+        }
+        library_error("环境已被移除，请重新选择")?
+    }
+    lib.envs.push(env)
+}
+
+priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpStoreError } {
+    if !s.api.load_error.is_empty() { library_error(s.api.load_error)? }
+    let lib = s.api.library.clone()
+    let page = s.api.page
+    match page {
+        .Save => write_entry(s, mut lib)?
+        .Folder => folder_change(s.api, mut lib)?
+        .Environment => set_environment(s.api, mut lib)?
+        .EditEnv => set_environment(s.api, mut lib)?
+        .Remove => remove_item(s.api, mut lib)?
+        _ => return
+    }
+    cliptools.http.save_library(s.data_dir, mut lib)?
+    s.api.library = lib
+    let path = s.api.path.trim()
+    let old_project = s.api.project.clone()
+    s.api.page = .Editor
+    s.api.error = ""
+    mark_results(mut s)
+    if page == .Save {
+        for entry in s.api.library.entries {
+            if entry.path == path { s.api.loaded = entry.clone(); break }
+        }
+        s.work.conflict = ""
+        s.api.folder = parent_folder(path)
+        s.api.project = project_name(path)
+        s.api.expect_status = s.api.loaded.expect_status.clone()
+        s.api.dirty = false
+        s.http_message = "已保存到项目库"
+    } else if page == .Folder {
+        let old = s.api.original.clone()
+        if !old.is_empty() {
+            remap_tabs(mut s, old, path)
+            let updated = remap_path(s.api.loaded.path, old, path)
+            s.api.loaded.path = updated
+            if s.api.project == old { s.api.project = path.clone() }
+        }
+        s.api.folder = path
+        s.api.search = ""
+        s.api.page = .Library
+    } else if page == .Remove {
+        if !s.api.delete_env && s.api.loaded.path == path {
+            s.work.conflict = ""
+            s.api.loaded = cliptools.http.SavedRequest {}
+            s.api.dirty = true
+        }
+        s.api.page = if s.api.delete_env { .Environment } else { .Library }
+        s.api.delete_env = false
+    } else if s.work.env_return {
+        s.api.page = .Tests
+        s.work.env_return = false
+        refresh_review(mut s)
+        s.api.error = "已切换环境，请核对发送目标并重新勾选写入类请求"
+    } else {
+        s.api.project = s.api.env.project.trim()
+        if project_name(s.api.folder) != s.api.project { s.api.folder = s.api.project.clone() }
+        s.http_message = if s.api.env.name.is_empty() { "已停用环境" } else { "已切换环境" }
+    }
+    if page == .EditEnv || page == .Environment || (page == .Remove && s.api.page == .Environment) ||
+        (page == .Save && old_project != s.api.project) {
+        invalidate_response(mut s)
+        s.api.upload = .None
+    }
+    schedule_http_draft(mut s)
+    s.api.env = cliptools.http.Environment {}
+    s.focus_field_ticks = 2u64
+}
+
+priv fn library_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+    if s.api.commit {
+        s.api.commit = false
+        try { commit_api(mut s)? } catch { cliptools.http.HttpStoreError { message } => {
+            s.api.error = message
+            if s.api.page == .EditEnv || s.api.page == .Save {
+                // Preserve the form when an Agent updated unrelated requests.
+                let fresh = cliptools.http.load_library(s.data_dir) ?? return true
+                if fresh.envs == s.api.library.envs && fresh.revision != s.api.library.revision {
+                    s.work.deferred = true
+                    s.api.library = fresh
+                    s.api.error = "项目库已更新，已保留填写内容，请再次保存"
+                }
+            }
+        } }
+        return true
+    }
+    let checking = s.work.run_pending || s.http_pending_send
+    let deferred = s.work.deferred && s.api.page == .Editor && !s.http_sending && s.api.ws_state == WS_IDLE
+    if deferred { sync_active_request(mut s) }
+    if !s.api.refresh && !checking && (!s.visible || s.feature != FEATURE_HTTP ||
+        (s.api.page != .Library && s.api.page != .Editor && s.api.page != .Tests)) { return deferred }
+    let stamp = cliptools.Win.library_stamp(std.bytes.of_str(std.path.join(s.data_dir, "http_library.json")))
+    if !checking && !s.api.refresh && stamp == s.api.stamp { return deferred }
+    s.api.refresh = false
+    s.api.stamp = stamp
+    try {
+        let lib = cliptools.http.load_library(s.data_dir)?
+        s.api.library = lib
+        s.api.load_error = ""
+        mark_results(mut s)
+        sync_active_request(mut s)
+    } catch { cliptools.http.HttpStoreError { message } => s.api.load_error = message }
+    check_review(mut s)
+    true
+}
+
+priv fn mark_results(mut s: State) {
+    if s.suite.started && s.suite.snapshot.revision != s.api.library.revision { s.suite.edited = true }
+    if s.work.previous.started && s.work.previous.snapshot.revision != s.api.library.revision { s.work.previous.edited = true }
+}

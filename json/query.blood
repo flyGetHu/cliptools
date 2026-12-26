@@ -26,6 +26,41 @@ pub fn select(value: Value, expression: str) -> Value fails { Error } {
     apply(value.clone(), move steps)?
 }
 
+/// A field path identifies a stored value, without evaluating transformations.
+pub fn parse_field_path(expression: str) -> Vec<Step> fails { Error } {
+    let path = expression.trim()
+    if path.is_empty() || path.len > 4096u64 { fail Error { message: "字段路径为空或过长" } }
+    if path.starts_with("$") { path = path[1u64..path.len].clone() }
+    let steps = parse_steps(path, 0u64)?
+    for step in steps {
+        if step is .Map { .. } || step is .Filter { .. } {
+            fail Error { message: "字段路径只支持字段名和数组下标" }
+        }
+    }
+    steps
+}
+
+/// Consume the document to avoid cloning each subtree on a long path.
+pub fn field_at(move value: Value, steps: [Step]) -> Option<Value> {
+    let current = value
+    for step in steps {
+        current = match move current {
+            .Object { fields } => {
+                let .Key { key } = step else { return .None }
+                for field in move fields {
+                    if field.key == key { break field.value }
+                } else { return .None }
+            }
+            .Array { items } => {
+                let .Index { index } = step else { return .None }
+                items.remove(index) ?? return .None
+            }
+            _ => return .None
+        }
+    }
+    .Some(current)
+}
+
 priv fn is_ident_byte(b: u8) -> bool {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
         || b == 95u8 || b == 36u8 || b >= 128u8

@@ -2,7 +2,10 @@ namespace cliptools.ui
 
 @derive(Copy)
 pub enum Icon {
+    ChevronDown
+    ChevronRight
     Search
+    Folder
     Settings
     Star
     Copy
@@ -15,6 +18,19 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c| {
         let pen = ui.canvas.StrokeStyle { width: 1.4, ink: color, caps: ui.CAP_ROUND }
         match shape {
+            .ChevronDown => {
+                c.line(ui.canvas.Pt.new(4.0, 6.0), ui.canvas.Pt.new(8.0, 10.0), pen)
+                c.line(ui.canvas.Pt.new(8.0, 10.0), ui.canvas.Pt.new(12.0, 6.0), pen)
+            }
+            .ChevronRight => {
+                c.line(ui.canvas.Pt.new(6.0, 4.0), ui.canvas.Pt.new(10.0, 8.0), pen)
+                c.line(ui.canvas.Pt.new(10.0, 8.0), ui.canvas.Pt.new(6.0, 12.0), pen)
+            }
+            .Folder => {
+                let points = [ui.canvas.Pt.new(1.0, 3.0), ui.canvas.Pt.new(6.0, 3.0), ui.canvas.Pt.new(8.0, 5.0),
+                    ui.canvas.Pt.new(14.5, 5.0), ui.canvas.Pt.new(14.5, 13.0), ui.canvas.Pt.new(1.0, 13.0), ui.canvas.Pt.new(1.0, 3.0)]
+                for i in 1u64..7u64 { c.line(points[i - 1u64], points[i], pen) }
+            }
             .Search => {
                 c.ring(ui.canvas.Pt.new(6.8, 6.8), 4.8, -3.14, 3.14, 1.0, pen)
                 c.line(ui.canvas.Pt.new(10.4, 10.4), ui.canvas.Pt.new(14.0, 14.0), pen)

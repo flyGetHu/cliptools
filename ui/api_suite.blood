@@ -1,0 +1,319 @@
+namespace cliptools.ui
+
+@derive(Copy, Eq)
+pub enum CaseState { Ready, Running, Passed, Failed, Manual, Stopped }
+
+pub struct ApiCase {
+    pub index: u64
+    pub target: str
+    pub selected: bool
+    pub state: CaseState = .Ready
+    pub detail: str = ""
+    pub preview: str = ""
+    pub missing: Vec<str> = []
+}
+
+@derive(Default)
+pub struct Suite {
+    pub snapshot: cliptools.http.Library = cliptools.http.Library {}
+    pub paths: Vec<str> = []
+    pub folder: str = ""
+    pub environment: str = ""
+    pub rows: Vec<ApiCase> = []
+    pub active: bool = false
+    pub started: bool = false
+    pub stop: bool = false
+    pub failed_only: bool = false
+    pub next: u64 = 0u64
+    pub inspect: Option<u64> = .None
+    pub expanded: Option<u64> = .None
+    pub request_summary: str = ""
+    pub retained: u64 = 0u64
+    pub edited: bool = false
+    pub retrying: bool = false
+}
+
+priv fn project_env(library: cliptools.http.Library, project: str) -> Option<u64> {
+    for i in 0u64..library.envs.len() {
+        if library.envs[i].active && library.envs[i].project == project { return .Some(i) }
+    }
+    .None
+}
+
+// Never show expanded query parameters or URL credentials in the preview.
+pub fn target_origin(template: str, vars: [cliptools.http.Pair]) -> str {
+    let base = template[0u64..(template.find("?") ?? template.len)].clone()
+    let url = try { cliptools.http.request_url(cliptools.http.interpolate(base, vars)?) }
+        catch { cliptools.http.HttpError { .. } => return "变量未配置" }
+    let scheme = cliptools.http.scheme_lower(url)
+    let start = scheme.len + 3u64
+    if scheme.is_empty() || start >= url.len { return "地址不完整" }
+    let tail = url[start..url.len].clone()
+    let last = tail.len
+    for sep in ["/", "?", "#"] { last = std.num.min(last, tail.find(sep) ?? tail.len) }
+    let host = tail[0u64..last].clone()
+    if host.is_empty() || host.contains("@") { return "地址无效" }
+    "${scheme}://${host}"
+}
+
+// Keep path variables as placeholders. Query values and URL fragments are private.
+pub fn case_target(template: str, vars: [cliptools.http.Pair]) -> str {
+    let origin = target_origin(template, vars)
+    if !origin.contains("://") { return origin }
+    let url = cliptools.http.request_url(template)
+    let scheme = cliptools.http.scheme_lower(url)
+    let start = scheme.len + 3u64
+    let end = std.num.min(url.find("?") ?? url.len, url.find("#") ?? url.len)
+    if start >= end { return origin }
+    let slash = url.find_from("/", start) ?? end
+    if slash >= end { return origin }
+    let path = url[slash..end].clone()
+    if template.starts_with("{{") {
+        let prefix = template[0u64..(template.find("/") ?? template.len)].clone()
+        let base = cliptools.http.interpolate(prefix, vars) ?? return "变量未配置"
+        if base.starts_with(origin) && !base.contains("?") && !base.contains("#") { return "${base}${path}" }
+    }
+    "${origin}${path}"
+}
+
+pub fn review_failures(library: cliptools.http.Library, previous: Suite) -> Suite {
+    let paths: Vec<str> = []
+    for row in previous.rows {
+        if row.state == .Failed { paths.push(previous.snapshot.entries[row.index].path.clone()) }
+    }
+    let suite = prepare_selection(library, previous.folder, paths)
+    suite.retrying = true
+    suite
+}
+
+pub fn prepare_suite(library: cliptools.http.Library, folder: str) -> Suite {
+    prepare_selection(library, folder, [])
+}
+
+priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [str]) -> Suite {
+    let suite = Suite { folder: folder.clone(), snapshot: library.clone() }
+    let selected = Set.new<str>()
+    for path in paths {
+        suite.paths.push(path.clone())
+        let _ = selected.insert(path.clone())
+    }
+    let project = ""
+    for i in 0u64..library.entries.len() {
+        let item = library.entries[i]
+        if !paths.is_empty() {
+            if !selected.contains(item.path) { continue }
+        } else if !item.path.starts_with("${folder}/") { continue }
+        let owner = project_name(item.path)
+        let vars: Vec<cliptools.http.Pair> = []
+        let env = ""
+        if project_env(library, owner) is .Some(j) {
+            vars = library.envs[j].vars.clone()
+            env = library.envs[j].name.clone()
+        }
+        if project.is_empty() { project = owner.clone(); suite.environment = env.clone() }
+        else if owner != project { suite.environment = "各项目当前环境" }
+        let method = item.request.method
+        let manual = if method == "WS" { "需手动连接" }
+            else if item.request.body_type is .Multipart { "需手动选文件" }
+            else if item.expect_status.is_empty() && item.expect_text.is_empty() && item.json_check.path.is_empty() { "未设置断言" }
+            else if item.request.insecure { "已关闭证书校验，请单独发送" }
+            else { "" }
+        let safe = method == "GET" || method == "HEAD" || method == "OPTIONS"
+        suite.rows.push(ApiCase {
+            index: i, target: case_target(item.request.url, vars)
+            missing: cliptools.http.missing_variables(item.request, vars)
+            selected: safe && manual.is_empty()
+            state: if manual.is_empty() { .Ready } else { .Manual }
+            detail: manual
+        })
+    }
+    suite
+}
+
+priv fn run_next_case(item: cliptools.http.SavedRequest, library: cliptools.http.Library) -> bool needs { cliptools.Win } fails { cliptools.http.HttpError } {
+    let vars: Vec<cliptools.http.Pair> = []
+    if project_env(library, project_name(item.path)) is .Some(i) { vars = library.envs[i].vars.clone() }
+    if !cliptools.http.missing_variables(item.request, vars).is_empty() {
+        fail cliptools.http.HttpError { message: "请先补齐环境变量" }
+    }
+    let request = cliptools.http.resolve_request(item.request, vars)?
+    let built = cliptools.http.build_request(request)?
+    cliptools.http.start_request(built)
+}
+
+// Inspecting an intermittent failure must never repeat a potentially mutating call.
+// Keep only a bounded, in-memory excerpt, with its original assertions, for the last two runs.
+pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
+    if limit == 0u64 { return "" }
+    let text = if response.is_binary { "二进制响应，无法预览" }
+        else if response.body.is_empty() { "响应正文为空" }
+        else { response_preview(response) ?? response.body.clone() }
+    if text.len < limit && !response.headers.is_empty() {
+        text.push("\n\n—— 响应头 ——\n")
+        text.push(response_headers(response))
+    }
+    if text.len > limit || response.truncated {
+        let end = text.floor_char_boundary(std.num.min(text.len, limit))
+        let excerpt = text[0u64..end].clone()
+        excerpt.push("\n… 仅显示部分内容")
+        return excerpt
+    }
+    text
+}
+
+priv fn suite_effects(mut s: State) -> bool needs { cliptools.Win } {
+    if !s.suite.active { return false }
+    let i = s.suite.next
+    if i >= s.suite.rows.len() { s.suite.active = false; return true }
+    if !s.suite.rows[i].selected { s.suite.next += 1u64; return true }
+    let item = s.suite.snapshot.entries[s.suite.rows[i].index]
+    if s.suite.rows[i].state == .Running {
+        if s.suite.stop { cliptools.http_cancel() }
+        let poll = cliptools.http_poll_state()
+        if poll == HTTP_DONE {
+            let raw = cliptools.http_take_result()
+            if cliptools.http.decode_response(raw) is .Some(r) {
+                let result = display_check(item.expect_status, item.expect_text, item.json_check, r)
+                let budget = 8388608u64
+                if s.suite.retained < budget {
+                    let preview = case_preview(r, std.num.min(budget - s.suite.retained, 65536u64))
+                    s.suite.retained += preview.len
+                    s.suite.rows[i].preview = preview
+                }
+                s.suite.rows[i].state = if result.starts_with("通过") { .Passed } else { .Failed }
+                s.suite.rows[i].detail = "${r.status} · ${r.duration_ms} ms   ${result}"
+            } else {
+                s.suite.rows[i].state = .Failed
+                s.suite.rows[i].detail = "响应解析失败"
+            }
+        } else if poll == HTTP_FAILED {
+            let code = cliptools.http_code()
+            let detail = cliptools.http_take_error()
+            s.suite.rows[i].state = if s.suite.stop { .Stopped } else { .Failed }
+            s.suite.rows[i].detail = cliptools.http.http_error_message(code, detail)
+        } else { return false }
+    } else if !s.suite.stop {
+        let started = try { run_next_case(item, s.suite.snapshot)? }
+            catch { cliptools.http.HttpError { message } => { s.suite.rows[i].detail = message; false } }
+        if started { s.suite.rows[i].state = .Running; return true }
+        s.suite.rows[i].state = .Failed
+        if s.suite.rows[i].detail.is_empty() { s.suite.rows[i].detail = "未能发送" }
+    }
+    if s.suite.stop {
+        for j in i..s.suite.rows.len() {
+            if s.suite.rows[j].state == .Ready && s.suite.rows[j].selected {
+                s.suite.rows[j].state = .Stopped
+                s.suite.rows[j].detail = "未发送"
+            }
+        }
+        s.suite.active = false
+    }
+    s.suite.next += 1u64
+    true
+}
+
+priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let suite = s.suite
+    if suite.inspect is .Some(index) {
+        let row = suite.rows[index]
+        let item = s.suite.snapshot.entries[row.index]
+        v.row("current", ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
+            section_label(mut v, "name", fit_line(item.path, if v.width() < COMPACT_WIDTH { 27u64 } else { 56u64 }), t)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            api_button(mut v, "edit", if suite.edited { "打开当前请求" } else { "编辑请求" }, .Secondary, .Open { path: item.path.clone() }, s.dark_mode)
+        })
+        let ink = status_ink(s.dark_mode, row.state == .Failed, false)
+        let st = text_style(mut v, ink, 13.0, ui.FACE_SEMIBOLD)
+        v.text("detail", fit_line(row.detail, ((v.width() - 50.0) / 7.0).to_u64()), st)
+        small_label(mut v, "target", "${item.request.method}    ${row.target}", t)
+        let panel = panel_style(mut v, t, 10.0)
+        v.col("snapshot", ui.Box { w: .Fill, h: .Fill, style: panel }, { mut v =>
+            v.spacer("response", .Fill, .Fill)
+        })
+        return
+    }
+    let chosen = 0u64
+    let passed = 0u64
+    let failed = 0u64
+    let missing = false
+    for row in suite.rows {
+        if row.selected && !row.missing.is_empty() { missing = true }
+        if row.selected { chosen += 1u64 }
+        if row.state == .Passed { passed += 1u64 }
+        if row.state == .Failed { failed += 1u64 }
+    }
+    v.row("summary", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+        let env = if suite.environment.is_empty() { "无环境" } else { suite.environment.clone() }
+        let width = ((v.width() - (if suite.started { 390.0 } else { 170.0 })) / 7.5).to_u64()
+        section_label(mut v, "folder", fit_line("${suite.folder}   ·   ${env}", width), t)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if suite.active {
+            small_label(mut v, "running", "已完成 ${passed + failed} / ${chosen}", t)
+            api_button(mut v, "stop", "停止", .Danger, .Stop, s.dark_mode)
+        } else if suite.started {
+            section_label(mut v, "score", "${passed} 通过    ${failed} 失败", t)
+            if failed > 0u64 { api_button(mut v, "filter", if suite.failed_only { "显示全部" } else { "只看失败" }, .Ghost, .Failures, s.dark_mode) }
+            if failed > 0u64 { api_button(mut v, "retry", "复测失败项", .Secondary, .Retry, s.dark_mode) }
+            action_button(mut v, "again", "重新选择", .Secondary, false, .Work { action: .Repeat }, s.dark_mode)
+        } else if chosen == 0u64 {
+            small_label(mut v, "select_hint", "请先选择要运行的请求", t)
+        } else if missing {
+            small_label(mut v, "missing_hint", "已选 ${chosen} 项，补齐变量后可运行", t)
+        } else {
+            api_button(mut v, "start", "运行 ${chosen} 项", .Primary, .Run, s.dark_mode)
+        }
+    })
+    if !suite.active && s.work.previous.started {
+        action_button(mut v, "last", if suite.started { "切换上次结果" } else { "返回上次结果" }, .Ghost, false, .Work { action: .Previous }, s.dark_mode)
+    }
+    if !suite.started { draw_suite_variables(mut v, s, t) }
+    if s.api.dirty { small_label(mut v, "draft", "有未保存的修改。批量运行只使用已保存的请求。", t) }
+    if suite.edited && suite.started { small_label(mut v, "previous", "项目库已有更新。这里保留运行时的结果，复测会使用最新保存的版本。", t) }
+    if suite.retrying && !suite.started { section_label(mut v, "retry", "复测上次失败的请求", t) }
+    if !suite.started {
+        small_label(mut v, "note", "将依次发送勾选的请求。默认仅选 GET、HEAD 和 OPTIONS，请核对目标和写入影响。", t)
+    }
+    let panel = panel_style(mut v, t, 8.0)
+    v.scroll("cases", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: panel }, { mut v =>
+        if suite.rows.is_empty() { small_label(mut v, "none", "没有可用的请求，请检查是否已改名或移除。", t) }
+        for i in 0u64..suite.rows.len() {
+            let row = suite.rows[i]
+            if suite.failed_only && row.state != .Failed { continue }
+            let item = s.suite.snapshot.entries[row.index]
+            v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                let label = method_label(item.request.method)
+                let method = text_style(mut v, method_ink(s.dark_mode, item.request.method), 12.0, ui.FACE_SEMIBOLD)
+                v.text_box("method", label, .Fixed { pt: 65.0 }, .Hug, method)
+                v.col("request", ui.Box { w: .Fill, gap: 3.0 }, { mut v =>
+                    if !suite.active { v.on_click(.Api { action: .Preview { index: i } }) }
+                    let width = ((v.width() - 285.0) / 7.5).to_u64()
+                    section_label(mut v, "name", fit_line(item.path, width), t)
+                    small_label(mut v, "host", fit_line(row.target, width), t)
+                    if !row.detail.is_empty() || row.state == .Running {
+                        let color = if row.state == .Failed || row.state == .Passed { status_ink(s.dark_mode, row.state == .Failed, false) } else { t.muted }
+                        let st = text_style(mut v, color, 12.0, ui.FACE_MEDIUM)
+                        v.text("detail", if row.state == .Running { "发送中…" } else { fit_line(row.detail, width) }, st)
+                    }
+                })
+                if !suite.active {
+                    let expanded = suite.expanded == .Some(i)
+                    api_button(mut v, "preview", if expanded { "收起" } else { "查看请求" }, .Ghost, .Preview { index: i }, s.dark_mode)
+                }
+                if !suite.started && row.state == .Ready {
+                    api_button(mut v, "select", if row.selected { "已选" } else { "选择" }, if row.selected { .Secondary } else { .Ghost }, .SelectCase { index: i }, s.dark_mode)
+                } else if !suite.active && !row.preview.is_empty() {
+                    api_button(mut v, "inspect", "查看响应", .Secondary, .Inspect { index: i }, s.dark_mode)
+                } else if !suite.active {
+                    api_button(mut v, "open", "打开", .Secondary, .Open { path: item.path.clone() }, s.dark_mode)
+                }
+            })
+            if !suite.active && suite.expanded == .Some(i) {
+                let width = ((v.width() - 110.0) / 9.0).to_u64()
+                let surface = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(14.0, 10.0), radius: 8.0 })
+                v.col("request_${i}", ui.Box { w: .Fill, gap: 4.0, style: surface }, { mut v =>
+                    draw_text_lines(mut v, "detail", suite.request_summary, t.text, 12.5, s.mono_face, 18u64, width)
+                })
+            }
+        }
+    })
+}
