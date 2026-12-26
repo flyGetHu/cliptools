@@ -154,7 +154,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
             let list = http.child("http_history_card").child("http_hist_list")
             if lw.session.scene.rect_of(list) is .Some(r) {
-                let rows = visible_rows(r.h, HTTP_ROW_HEIGHT, HTTP_HISTORY_WINDOW)
+                let rows = visible_rows(r.h, HTTP_ROW_HEIGHT)
                 if rows != s.http_rows {
                     s.http_rows = rows
                     ensure_http_list_visible(mut s)
@@ -223,7 +223,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 cliptools.Win.editor_hide(cliptools.PREVIEW_EDITOR)
                 let rows = view.child("diff_table").child("diff_rows")
                 if lw.session.scene.rect_of(rows) is .Some(r) {
-                    let count = visible_rows(r.h, DIFF_ROW_HEIGHT, JSON_DIFF_WINDOW)
+                    let count = visible_rows(r.h, DIFF_ROW_HEIGHT)
                     if count != s.json_diff_rows {
                         s.json_diff_rows = count
                         ensure_diff_visible(mut s)

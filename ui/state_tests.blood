@@ -383,6 +383,27 @@ test "an activated panel tolerates a brief focus transition while opening" {
     assert cliptools.ui.panel_lost_focus(mut s, false, 600u32)
 }
 
+test "large clipboard pages show all complete rows but only nine quick paste slots" {
+    let s = cliptools.ui.State { clip_rows: cliptools.ui.visible_clip_rows(693.0, false) }
+    assert s.clip_rows == 14u64
+    assert cliptools.ui.visible_clip_rows(693.0, true) == 12u64
+    assert cliptools.ui.visible_clip_rows(685.0, false) == 13u64
+    for i in 1i64..107i64 { s.clip_entries.push(cliptools.ClipboardEntry { id: i }) }
+    s.clip_selected = 1i64
+    dispatch(mut s, .ClipPage { delta: 1i64 })
+    assert s.clip_window_start == 14u64 && s.clip_selected == 15i64
+    dispatch(mut s, .QuickPaste { index: 8u64 })
+    assert s.pending_paste_entry == 23i64
+    s.pending_paste_entry = 0i64
+    dispatch(mut s, .QuickPaste { index: 9u64 })
+    assert s.pending_paste_entry == 0i64
+    dispatch(mut s, .MoveSelection { delta: 13i64 })
+    dispatch(mut s, .PasteSelected)
+    assert s.pending_paste_entry == 28i64
+    dispatch(mut s, .MoveSelectionEdge { end: true })
+    assert s.clip_window_start == 92u64 && s.clip_selected == 106i64
+}
+
 test "paging and wheel follow the measured rows including a short last page" {
     let s = cliptools.ui.State { clip_rows: cliptools.ui.visible_clip_rows(248.0, false) }
     assert s.clip_rows == 5u64

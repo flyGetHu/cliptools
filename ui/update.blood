@@ -131,7 +131,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .QuickPaste { index } => {
             let pos = s.clip_window_start + index
-            if index < s.clip_rows && pos < s.clip_entries.len() {
+            if index < QUICK_PASTE_SLOTS && index < s.clip_rows && pos < s.clip_entries.len() {
                 s.pending_paste_entry = s.clip_entries[pos].id
             }
         }
