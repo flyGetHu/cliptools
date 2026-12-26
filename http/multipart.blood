@@ -1,0 +1,83 @@
+/// A file is an in-memory snapshot. It is intentionally separate from HttpRequest,
+/// so history, project templates and MCP never acquire a local file path.
+namespace cliptools.http
+
+pub struct Upload {
+    pub name: str
+    pub data: Vec<u8>
+}
+
+priv const PICK_CANCELLED: i64 = 0i64
+priv const PICK_TOO_LARGE: i64 = -2i64
+priv const NAME_CAP: u64 = 1024u64
+priv const BOUNDARY_BYTES: u64 = 32u64
+
+pub fn pick_file() -> Option<Upload> needs { cliptools.Win } fails { HttpError } {
+    let name = std.bytes.Bytes.zeroed(NAME_CAP)
+    let data = std.bytes.Bytes.zeroed(MAX_HTTP_BODY)
+    let name_out: [u8] = name.slice_mut(0u64, NAME_CAP)
+    let data_out: [u8] = data.slice_mut(0u64, MAX_HTTP_BODY)
+    let packed = cliptools.Win.upload_pick(mut name_out, mut data_out)
+    if packed == PICK_CANCELLED { return .None }
+    if packed == PICK_TOO_LARGE { fail HttpError { message: "文件超过 4 MiB，请选择较小的文件" } }
+    if packed < 0i64 { fail HttpError { message: "无法读取文件，请检查文件权限或占用情况" } }
+    let name_len = packed.to_u64() >> 32u64
+    let size = packed.to_u64() & 0xFFFFFFFFu64
+    if name_len == 0u64 || name_len > NAME_CAP || size > MAX_HTTP_BODY {
+        fail HttpError { message: "文件读取不完整，请重新选择" }
+    }
+    name.truncate(name_len)
+    data.truncate(size)
+    .Some(Upload { name: name.into_str_lossy(), data: std.bytes.Bytes.into_vec(move data) })
+}
+
+priv fn valid_part_name(name: str) -> bool {
+    valid_header_value(name) && !name.trim().is_empty() && !name.contains("\"") && !name.contains("\\")
+}
+
+priv fn check_multipart_size(size: u64) fails { HttpError } {
+    if size > MAX_HTTP_BODY {
+        fail HttpError { message: "文件、表单字段和分隔符合计超过 4 MiB，请缩小文件或减少字段" }
+    }
+}
+
+priv fn multipart_body(boundary: str, fields: [Pair], field_name: str, upload: Upload) -> Vec<u8> fails { HttpError } {
+    if !valid_part_name(field_name) {
+        fail HttpError { message: "请填写有效的文件字段名，不能包含双引号、反斜杠或换行" }
+    }
+    if !valid_part_name(upload.name) || upload.name.contains("/") {
+        fail HttpError { message: "文件名无效，请重新选择" }
+    }
+    check_multipart_size(upload.data.len() + upload.name.len + field_name.len)?
+    let body = std.bytes.Bytes.new()
+    for row in fields {
+        if !row.enabled || row.name.is_empty() { continue }
+        if !valid_part_name(row.name) {
+            fail HttpError { message: "表单字段名不能包含双引号、反斜杠或换行" }
+        }
+        check_multipart_size(body.len() + row.name.len + row.value.len + upload.data.len())?
+        body.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"${row.name}\"\r\n\r\n")
+        body.push_str(row.value)
+        body.push_str("\r\n")
+    }
+    body.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"$field_name\"; filename=\"${upload.name}\"\r\n")
+    body.push_str("Content-Type: application/octet-stream\r\n\r\n")
+    let end = "\r\n--$boundary--\r\n"
+    check_multipart_size(body.len() + upload.data.len() + end.len)?
+    body.push_bytes(upload.data)
+    body.push_str(end)
+    std.bytes.Bytes.into_vec(move body)
+}
+
+pub fn start_multipart(req: BuiltRequest, fields: [Pair], field_name: str, upload: Upload) -> bool needs { cliptools.Win } fails { HttpError } {
+    let id = std.bytes.Bytes.zeroed(BOUNDARY_BYTES)
+    let dst: [u8] = id.slice_mut(0u64, BOUNDARY_BYTES)
+    if cliptools.Win.upload_boundary(mut dst).to_u64() != BOUNDARY_BYTES {
+        fail HttpError { message: "无法生成表单分隔符，请重试" }
+    }
+    let boundary = "----cliptools${id.into_str_lossy()}"
+    let body = multipart_body(boundary, fields, field_name, upload)?
+    let headers = "${req.headers_blob}Content-Type: multipart/form-data; boundary=$boundary\r\n"
+    cliptools.Win.http_start(req.method, req.url, headers, body, 1u32, req.timeout_ms.to_u32(),
+        if req.follow_redirects { 1u32 } else { 0u32 }, if req.insecure { 1u32 } else { 0u32 }) == 0i32
+}

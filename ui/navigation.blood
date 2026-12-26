@@ -1,5 +1,17 @@
 namespace cliptools.ui
 
+pub fn primary_field_id(feature: u64) -> ui.Id {
+    if feature == FEATURE_CLIPBOARD {
+        ui.key("root").child("clip").child("clip_search_row").child("clip_search")
+    } else if feature == FEATURE_JSON {
+        ui.Id.none()
+    } else if feature == FEATURE_HTTP {
+        http_view_id().child("http_request_card").child("http_url_row").child("http_url")
+    } else {
+        ui.Id.none()
+    }
+}
+
 priv fn open_text_view(mut s: State) {
     s.text_view = true
     s.text_find_open = false
@@ -78,6 +90,10 @@ priv fn handle_escape(mut s: State) {
         }
         s.feature = s.settings_back_feature
         s.focus_field_ticks = 3u64
+    } else if s.tabs.confirm_close {
+        work_tab_update(mut s, .Cancel)
+    } else if s.api.page != .Editor {
+        leave_api_page(mut s)
     } else if s.resp_finding {
         s.resp_finding = false
     } else if s.feature == FEATURE_HTTP && s.http_method_open {
@@ -94,8 +110,13 @@ priv fn handle_escape(mut s: State) {
         s.http_list_mode = HTTP_LIST_RESPONSE
         s.http_clear_confirm = false
         s.focus_field_ticks = 3u64
-    } else if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) && !s.http_sending {
-        return_to_clip(mut s)
+    } else if s.workspace {
+        if s.tree_open || !s.tree.search.is_empty() {
+            s.tree_open = false
+            s.tree.search = ""
+            s.work.focus_tree = false
+            s.focus_field_ticks = 2u64
+        } else { s.work.minimize = true }
     } else {
         s.visible = false
     }
@@ -118,6 +139,8 @@ priv fn handle_hotkey(mut s: State, id: u32) {
 
 // Only a hidden-to-visible transition needs a new monitor and a return target.
 priv fn show_feature(mut s: State, target: u64) {
+    if s.workspace { return }
+    if target == FEATURE_HTTP { s.work.launch = .Some(""); return }
     s.image_view = .None
     s.text_view = false
     s.text_find_open = false
@@ -170,6 +193,9 @@ pub fn esc_action_label(s: State) -> str {
         if s.retention_choice is .Some(_) { return "取消清理确认" }
         return "返回功能页"
     }
+    if s.tabs.confirm_close { return "取消关闭" }
+    if s.suite.active { return "测试运行中" }
+    if s.api.page != .Editor { return "返回" }
     if s.resp_finding { return "关闭查找" }
     if s.feature == FEATURE_HTTP && s.http_method_open { return "关闭方法菜单" }
     if s.feature == FEATURE_HTTP && s.http_clear_confirm { return "取消清空" }
@@ -178,8 +204,7 @@ pub fn esc_action_label(s: State) -> str {
     if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE {
         return if s.http_response is .Some(_) { "返回响应" } else { "返回请求" }
     }
-    if s.feature == FEATURE_HTTP && s.http_visit is .Some(_) && !s.http_sending { return "返回剪贴板" }
-    "收起面板"
+    if s.workspace { if s.tree_open || !s.tree.search.is_empty() { "退出搜索" } else { "最小化" } } else { "收起面板" }
 }
 
 // A refused activation is not a blur. Wait for actual panel or editor focus.

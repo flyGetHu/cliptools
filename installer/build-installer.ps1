@@ -1,9 +1,12 @@
 # Builds build\cliptools.exe, injects platform\win\cliptools.ico and the bundled
-# JetBrains Mono fonts into PE resources, bumps the patch version in package.blood,
+# JetBrains Mono fonts and native gRPC client into PE resources, bumps the patch version in package.blood,
 # then compiles the Inno Setup installer into build\. Pass -NoBump to keep the version.
 param(
     [switch]$SkipBuild,
-    [switch]$NoBump
+    [switch]$NoBump,
+    [switch]$PortableOnly,
+    [switch]$GrpcOnly,
+    [string]$GrpcTargetPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +16,10 @@ $buildDir = Join-Path $root 'build'
 $exePath = Join-Path $buildDir 'cliptools.exe'
 $icoPath = Join-Path $root 'platform\win\cliptools.ico'
 $issPath = Join-Path $PSScriptRoot 'cliptools.iss'
+if ($GrpcTargetPath) {
+    if (-not $GrpcOnly) { throw '-GrpcTargetPath requires -GrpcOnly.' }
+    $exePath = (Resolve-Path -LiteralPath $GrpcTargetPath).Path
+}
 
 function Find-Blood {
     $cmd = Get-Command blood -ErrorAction SilentlyContinue
@@ -127,18 +134,16 @@ public class CliptoolsIconResource {
         }
     }
 
-    public static string InjectFonts(string exe, string fontDir) {
-        string[] names = { "JetBrainsMono-Regular.ttf", "JetBrainsMono-Bold.ttf", "JetBrainsMono-OFL.txt" };
-        int[] ids = { 101, 102, 103 };
+    public static string InjectResources(string exe, string sourceDir, string[] names, int firstId) {
         IntPtr h = BeginUpdateResourceW(exe, false);
         if (h == IntPtr.Zero) return "BeginUpdateResource failed: " + Marshal.GetLastWin32Error();
         try {
             for (int i = 0; i < names.Length; i++) {
-                string path = Path.Combine(fontDir, names[i]);
-                if (!File.Exists(path)) return "missing bundled resource: " + names[i];
+                string path = Path.Combine(sourceDir, names[i]);
+                if (!File.Exists(path)) throw new FileNotFoundException("missing bundled resource: " + names[i]);
                 byte[] data = File.ReadAllBytes(path);
-                if (!UpdateResourceW(h, ResId(10), ResId(ids[i]), 0, data, (uint)data.Length))
-                    return "UpdateResource RT_RCDATA " + names[i] + " failed: " + Marshal.GetLastWin32Error();
+                if (!UpdateResourceW(h, ResId(10), ResId(firstId + i), 0, data, (uint)data.Length))
+                    throw new Exception("UpdateResource RT_RCDATA " + names[i] + " failed: " + Marshal.GetLastWin32Error());
             }
             if (!EndUpdateResourceW(h, false))
                 return "EndUpdateResource failed: " + Marshal.GetLastWin32Error();
@@ -153,9 +158,9 @@ public class CliptoolsIconResource {
 }
 
 New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-$version = Get-AppVersion -NoBump:$NoBump
+if (-not $GrpcOnly) { $version = Get-AppVersion -NoBump:$NoBump }
 
-if (-not $SkipBuild) {
+if (-not $SkipBuild -and -not $GrpcOnly) {
     $blood = Find-Blood
     Push-Location $root
     try {
@@ -167,6 +172,32 @@ if (-not $SkipBuild) {
 }
 
 if (-not (Test-Path $exePath)) { throw "Missing $exePath" }
+Push-Location (Join-Path $root 'platform\grpc')
+try {
+    $grpcName = 'cliptools-grpc.exe'
+    $noticesName = 'grpc-notices.txt'
+    & go build -mod=readonly -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $buildDir $grpcName) .
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build gRPC client (requires Go 1.26 or newer).' }
+    $goRoot = & go env GOROOT
+    $modules = & go list -mod=readonly -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' .
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to list gRPC client dependencies.' }
+    $notices = @('Go', [IO.File]::ReadAllText((Join-Path $goRoot 'LICENSE')))
+    foreach ($module in ($modules | Sort-Object -Unique)) {
+        $name, $moduleDir = $module.Split('|')
+        $notices += $name
+        $notices += [IO.File]::ReadAllText((Join-Path $moduleDir 'LICENSE'))
+        foreach ($file in Get-ChildItem -LiteralPath $moduleDir -Filter 'NOTICE*' -File) {
+            $notices += [IO.File]::ReadAllText($file.FullName)
+        }
+    }
+    [IO.File]::WriteAllLines((Join-Path $buildDir $noticesName), [string[]]$notices)
+} finally {
+    Pop-Location
+}
+$grpcResult = [CliptoolsIconResource]::InjectResources($exePath, $buildDir, @($grpcName, $noticesName), 104)
+if ($grpcResult -ne 'ok') { throw "gRPC resource injection failed: $grpcResult" }
+if ($GrpcOnly) { return }
+
 if (-not (Test-Path $icoPath)) { throw "Missing $icoPath" }
 
 $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -182,7 +213,8 @@ if ($iconResult -ne 'ok') {
     throw "Icon injection failed (close cliptools.exe if it is running): $iconResult"
 }
 $fontDir = Join-Path $root 'platform\win\fonts'
-$fontResult = [CliptoolsIconResource]::InjectFonts($exePath, $fontDir)
+$fonts = @('JetBrainsMono-Regular.ttf', 'JetBrainsMono-Bold.ttf', 'JetBrainsMono-OFL.txt')
+$fontResult = [CliptoolsIconResource]::InjectResources($exePath, $fontDir, $fonts, 101)
 if ($fontResult -ne 'ok') {
     throw "Font injection failed (close cliptools.exe if it is running): $fontResult"
 }
@@ -202,6 +234,10 @@ if (-not $SkipBuild) {
     New-Item -ItemType Directory -Path $symbols -Force | Out-Null
     Copy-Item -LiteralPath $exePath, $pdb -Destination $symbols
     Write-Output "Local symbols: $symbols"
+}
+if ($PortableOnly) {
+    & (Join-Path $PSScriptRoot 'package-portable.ps1') -Version $version.Version -BloodPath (Find-Blood)
+    return
 }
 $iscc = Find-Iscc
 & $iscc "/DAppVersion=$($version.Version)" "/DAppVersionQuad=$($version.Quad)" $issPath

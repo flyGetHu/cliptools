@@ -1,0 +1,62 @@
+namespace cliptools.http
+
+priv fn invalid_document() -> HttpStoreError {
+    HttpStoreError { message: "文件格式异常，已保留原文件" }
+}
+
+pub fn read_http_file(path: str) -> Option<str> needs { std.sys.Fs } fails { HttpStoreError } {
+    try {
+        if !std.sys.Fs.exists(path)? { return .None }
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => fail HttpStoreError { message: "无法读取文件，请检查目录权限" }
+        std.Malformed { .. } => fail invalid_document()
+    }
+}
+
+pub fn protect_text(text: str) -> str needs { cliptools.Win } fails { HttpStoreError } {
+    let capacity = text.len * 4u64 / 3u64 + 4096u64
+    let raw = std.bytes.Bytes.zeroed(capacity)
+    let dst: [u8] = raw.slice_mut(0u64, capacity)
+    let required = cliptools.Win.library_protect(text, mut dst)
+    if required == 0u64 || required > capacity {
+        fail HttpStoreError { message: "Windows 数据保护失败，未写入文件" }
+    }
+    raw.truncate(required - 1u64)
+    raw.into_str_lossy()
+}
+
+pub fn unprotect_text(encoded: str) -> str needs { cliptools.Win } fails { HttpStoreError } {
+    let raw = std.bytes.Bytes.zeroed(encoded.len)
+    let dst: [u8] = raw.slice_mut(0u64, encoded.len)
+    let required = cliptools.Win.library_unprotect(encoded, mut dst)
+    if required == 0u64 || required > encoded.len {
+        fail HttpStoreError { message: "无法解密文件，请使用保存时的 Windows 账户" }
+    }
+    raw.truncate(required - 1u64)
+    try { raw.to_str()? } catch { std.Malformed { .. } => fail HttpStoreError { message: "解密内容不是 UTF-8 文本" } }
+}
+
+pub fn protect_http_document(text: str) -> str needs { cliptools.Win } fails { HttpStoreError } {
+    let sealed = protect_text(text)?
+    "{\"version\":1,\"protected\":\"$sealed\"}"
+}
+
+/// Only pre-existing history and drafts may be plaintext. If a protected
+/// document cannot be opened, never interpret any fields as plaintext.
+pub fn read_http_document(text: str, allow_plain: bool) -> cliptools.json.Value needs { cliptools.Win } fails { HttpStoreError } {
+    let outer = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
+    let .Object { fields } = outer else { fail invalid_document() }
+    if allow_plain && outer.object_get("protected") is .None {
+        if outer.object_get("version") is .Some(version) && u64_of(version) != .Some(1u64) {
+            fail invalid_document()
+        }
+        return outer
+    }
+    if fields.len() != 2u64 || u64_of(outer.object_get("version") ?? fail invalid_document()) != .Some(1u64) {
+        fail invalid_document()
+    }
+    let sealed = str_of(outer.object_get("protected") ?? fail invalid_document()) ?? fail invalid_document()
+    let plain = unprotect_text(sealed)?
+    try { cliptools.json.parse(plain)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
+}

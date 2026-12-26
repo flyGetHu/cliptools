@@ -65,35 +65,40 @@ function PostMessageW(hWnd: HWND; Msg: UINT; wParam, lParam: LongInt): BOOL;
 
 // The tray app keeps a hidden top-level window after the panel hides, so ask it
 // to exit gracefully (flushing drafts) before install/upgrade/uninstall touches its files.
-function CloseRunningApp(): Boolean;
+function CloseRunningWindow(Title: String): Boolean;
 var
   Hwnd: HWND;
   Waited: Integer;
   ResultCode: Integer;
 begin
   Result := True;
-  Hwnd := FindWindowW('BloodUiWindowClass', 'cliptools');
+  Hwnd := FindWindowW('BloodUiWindowClass', Title);
   if Hwnd = 0 then Exit;
   Log('Requesting running cliptools to close.');
   PostMessageW(Hwnd, CT_WM_CLOSE, 0, 0);
   Waited := 0;
-  while (FindWindowW('BloodUiWindowClass', 'cliptools') <> 0) and (Waited < 50) do
+  while (FindWindowW('BloodUiWindowClass', Title) <> 0) and (Waited < 50) do
   begin
     Sleep(100);
     Waited := Waited + 1;
   end;
-  if FindWindowW('BloodUiWindowClass', 'cliptools') <> 0 then
+  if FindWindowW('BloodUiWindowClass', Title) <> 0 then
   begin
     Log('cliptools did not exit within 5 seconds; terminating process.');
     Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM cliptools.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Waited := 0;
-    while (FindWindowW('BloodUiWindowClass', 'cliptools') <> 0) and (Waited < 30) do
+    while (FindWindowW('BloodUiWindowClass', Title) <> 0) and (Waited < 30) do
     begin
       Sleep(100);
       Waited := Waited + 1;
     end;
-    Result := FindWindowW('BloodUiWindowClass', 'cliptools') = 0;
+    Result := FindWindowW('BloodUiWindowClass', Title) = 0;
   end;
+end;
+
+function CloseRunningApp(): Boolean;
+begin
+  Result := CloseRunningWindow('cliptools') and CloseRunningWindow('cliptools · API');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

@@ -1,0 +1,204 @@
+namespace cliptools.ui
+
+pub enum WorkMsg {
+    Search, Updates, Latest, KeepCopy, Repeat, Previous, Minimize
+    ToggleTree { overlay: bool }
+    Configure { project: str }
+    Resize { fraction: f32 }
+    Sidebar { width: f32 }
+    Reveal { index: u64 }
+}
+
+pub struct Workbench {
+    pub launch: Option<str> = .None
+    pub import_curl: str = ""
+    pub minimize: bool = false
+    pub focus_tree: bool = false
+    pub collapsed: bool = false
+    pub sidebar: f32 = 244.0
+    pub split: f32 = 0.52
+    pub conflict: str = ""
+    pub removed: bool = false
+    pub changed_in_flight: bool = false
+    pub deferred: bool = false
+    pub previous: Suite = Suite {}
+    pub run_pending: bool = false
+    pub env_return: bool = false
+    pub reveal: Option<u64> = .None
+}
+
+priv fn work_update(mut s: State, move action: WorkMsg) {
+    match move action {
+        .Search => {
+            s.tree.updates = false
+            s.tree_open = true
+            s.work.collapsed = false
+            s.work.focus_tree = true
+            s.focus_field_ticks = 3u64
+        }
+        .ToggleTree { overlay } => {
+            if overlay { s.tree_open = !s.tree_open }
+            else { s.work.collapsed = !s.work.collapsed; s.tree_open = false }
+            s.work.focus_tree = false
+        }
+        .Updates => { show_updates(mut s); s.work.collapsed = false }
+        .Latest => resolve_conflict(mut s, true)
+        .KeepCopy => resolve_conflict(mut s, false)
+        .Repeat => review_suite(mut s, prepare_selection(s.api.library, s.suite.folder, s.suite.paths))
+        .Previous => restore_result(mut s)
+        .Configure { project } => configure_variables(mut s, project)
+        .Resize { fraction } => s.work.split = std.num.max(0.30, std.num.min(0.72, fraction))
+        .Sidebar { width } => s.work.sidebar = std.num.max(184.0, std.num.min(390.0, width))
+        .Minimize => s.work.minimize = true
+        .Reveal { index } => {
+            s.work.reveal = if s.work.reveal == .Some(index) { .None } else { .Some(index) }
+            if s.work.reveal is .Some(_) { s.focus_field_ticks = 2u64 }
+        }
+    }
+}
+
+priv fn resolve_conflict(mut s: State, latest: bool) {
+    if s.work.conflict.is_empty() || s.http_sending || s.api.ws_state != WS_IDLE { return }
+    let path = s.api.loaded.path.clone()
+    // Untie the local changes before opening the new version. Ctrl+S can
+    // never overwrite a revision that the author of the draft did not see.
+    s.api.loaded = cliptools.http.SavedRequest {}
+    s.api.dirty = true
+    s.work.conflict = ""
+    s.http_error = ""
+    s.http_message = "本地修改已保留为独立草稿"
+    schedule_http_draft(mut s)
+    if latest { begin_load(mut s, path) }
+}
+
+priv fn changed_fields(old: cliptools.http.SavedRequest, next: cliptools.http.SavedRequest) -> str {
+    let fields = ""
+    if old.request.url != next.request.url || old.request.method != next.request.method { fields.push("地址或方法 ") }
+    else if old.request != next.request { fields.push("请求内容 ") }
+    if old.expect_status != next.expect_status || old.expect_text != next.expect_text || old.json_check != next.json_check {
+        fields.push("断言 ")
+    }
+    fields.trim()
+}
+
+pub fn sync_active_request(mut s: State) {
+    s.work.deferred = false
+    s.work.conflict = ""
+    if s.api.loaded.path.is_empty() || !s.api.load_error.is_empty() { return }
+    let next = for entry in s.api.library.entries {
+        if entry.path == s.api.loaded.path { break entry.clone() }
+    } else { cliptools.http.SavedRequest {} }
+    if next == s.api.loaded { return }
+    if s.http_sending || s.api.ws_state != WS_IDLE || s.api.page != .Editor {
+        s.work.deferred = true
+        return
+    }
+    let diff = changed_fields(s.api.loaded, next)
+    if next.path.is_empty() || s.api.dirty {
+        s.work.removed = next.path.is_empty()
+        s.work.conflict = if s.work.removed { "原请求已移除" } else { "已更新 · ${diff}" }
+        if !s.api.result.is_empty() { s.api.result = "旧版本结果 · 请核对后重发" }
+        return
+    }
+    let tab = s.http_tab
+    let list = s.http_list_mode
+    let focus = s.focus_field_ticks
+    let queued = s.http_pending_send
+    load_saved(mut s, next.path)
+    s.http_list_mode = list
+    s.http_tab = tab
+    s.focus_field_ticks = focus
+    s.http_message = "已同步最新${diff}"
+    // An update landing between the click and dispatch must not redirect a write.
+    if queued {
+        s.http_pending_send = false
+        s.http_error = "刚刚同步了${diff}，请核对后再发送"
+    }
+}
+
+priv fn tab_activated(mut s: State) {
+    s.reset_body = true
+    s.work.focus_tree = false
+    sync_active_request(mut s)
+}
+
+priv fn review_paths(mut s: State, paths: [str], label: str) {
+    if paths.is_empty() || s.http_sending || s.suite.active || s.api.ws_state != WS_IDLE { return }
+    review_suite(mut s, prepare_selection(s.api.library, label, paths))
+}
+
+priv fn review_suite(mut s: State, move review: Suite) {
+    if s.suite.started {
+        s.suite.inspect = .None
+        s.work.previous = std.mem.take(mut s.suite)
+    }
+    s.suite = review
+    s.api.page = .Tests
+    s.tree_open = false
+    s.work.focus_tree = false
+    s.api.refresh = true
+}
+
+priv fn restore_result(mut s: State) {
+    if s.suite.active { return }
+    let current = std.mem.take(mut s.suite)
+    s.suite = std.mem.take(mut s.work.previous)
+    if current.started { s.work.previous = current }
+    s.suite.inspect = .None
+    s.api.error = ""
+}
+
+priv fn same_environment(before: cliptools.http.Library, after: cliptools.http.Library, owner: str) -> bool {
+    let previous = project_env(before, owner)
+    let current = project_env(after, owner)
+    if previous is .Some(i) {
+        if current is .Some(j) { return before.envs[i] == after.envs[j] }
+        return false
+    }
+    current is .None
+}
+
+priv fn refresh_review(mut s: State) {
+    if s.suite.started || s.suite.snapshot.revision == s.api.library.revision { return }
+    let review = prepare_selection(s.api.library, s.suite.folder, s.suite.paths)
+    review.retrying = s.suite.retrying
+    // Only an unchanged request in the same environment can carry a user's
+    // opt-in to a write. A new tenant or base URL needs a new selection.
+    let by_path = Map.new<str, u64>()
+    for i in 0u64..s.suite.rows.len() {
+        by_path.insert(s.suite.snapshot.entries[s.suite.rows[i].index].path.clone(), i)
+    }
+    for row in mut review.rows {
+        let item = review.snapshot.entries[row.index]
+        let index = by_path.lookup(item.path) ?? continue
+        let old = s.suite.rows[index]
+        let prev = s.suite.snapshot.entries[old.index]
+        if !old.selected { row.selected = false; continue }
+        if item != prev || row.state != .Ready || old.state != .Ready { continue }
+        let owner = project_name(item.path)
+        if same_environment(s.suite.snapshot, review.snapshot, owner) { row.selected = true }
+    }
+    s.suite = review
+    s.work.run_pending = false
+    s.api.error = "项目库已更新，请核对最新目标和勾选项"
+}
+
+priv fn check_review(mut s: State) {
+    if s.api.page != .Tests || s.suite.started { s.work.run_pending = false; return }
+    if s.api.load_error.is_empty() { refresh_review(mut s) }
+    if !s.work.run_pending { return }
+    s.work.run_pending = false
+    if !s.api.load_error.is_empty() { return }
+    for row in s.suite.rows {
+        if row.selected && !row.missing.is_empty() { return }
+    }
+    for row in s.suite.rows {
+        if row.selected && row.state == .Ready {
+            s.suite.expanded = .None
+            s.suite.request_summary = ""
+            s.suite.active = true
+            s.suite.started = true
+            return
+        }
+    }
+}

@@ -1,0 +1,135 @@
+namespace cliptools.ui
+
+priv fn example_case(path: str, url: str) -> cliptools.http.SavedRequest {
+    cliptools.http.SavedRequest {
+        path: path.clone()
+        request: cliptools.http.HttpRequest { url: url.clone() }
+        expect_status: "200"
+    }
+}
+
+test "synchronization clears an obsolete verdict and never redirects a queued send" {
+    let s = State { feature: FEATURE_HTTP, workspace: true }
+    s.api.library.entries.push(example_case("App/status", "https://example.org/v1"))
+    load_saved(mut s, "App/status")
+    s.http_response = .Some(cliptools.http.HttpResponse { body: "ok" })
+    s.api.result = "通过"
+    s.api.library.entries[0].expect_status = "201"
+    sync_active_request(mut s)
+    assert s.api.expect_status == "201" && s.api.result.is_empty() && s.http_response is .None
+    assert s.http_message.contains("断言") && !s.api.dirty
+    queue_request(mut s)
+    s.api.library.entries[0].request.url = "https://example.org/v2"
+    sync_active_request(mut s)
+    assert s.http_url.ends_with("/v2") && !s.http_pending_send && s.http_error.contains("核对")
+    s.http_sending = true
+    s.api.library.entries[0].request.url = "https://example.org/v3"
+    sync_active_request(mut s)
+    assert s.work.deferred && s.http_url.ends_with("/v2")
+}
+
+test "a local conflict can be detached and recovered after opening the Agent revision" {
+    let s = State { feature: FEATURE_HTTP, workspace: true }
+    s.api.library.entries.push(example_case("App/open", "https://example.org/v1"))
+    load_saved(mut s, "App/open")
+    edit_address(mut s, "https://example.org/local")
+    s.api.library.entries[0].request.url = "https://example.org/agent"
+    sync_active_request(mut s)
+    assert !s.work.conflict.is_empty() && s.http_url.ends_with("/local")
+    work_update(mut s, .Latest)
+    assert apply_work_tab(mut s)
+    assert !s.api.dirty && s.http_url.ends_with("/agent") && s.work.conflict.is_empty()
+    work_tab_update(mut s, .Previous)
+    assert apply_work_tab(mut s)
+    assert s.api.loaded.path.is_empty() && s.api.dirty && s.http_url.ends_with("/local")
+}
+
+test "review uses path identity across reorder, snapshot inspection and retry" {
+    let s = State { feature: FEATURE_HTTP, workspace: true }
+    s.api.library.entries.push(example_case("App/check", "https://example.org/before"))
+    s.api.library.entries.push(example_case("App/other", "https://example.org/skip"))
+    api_update(mut s, .Review { path: "App" })
+    api_update(mut s, .Run)
+    check_review(mut s)
+    assert s.suite.started
+    s.suite.active = false
+    s.suite.rows[0].state = .Failed
+    s.suite.rows[0].preview = "original"
+    s.suite.rows[1].state = .Passed
+    s.api.library.entries = [example_case("App/other", "https://example.org/skip"), example_case("App/check", "https://example.org/after")]
+    s.api.library.revision = 2u64
+    api_update(mut s, .Retry)
+    assert s.suite.rows.len() == 1u64 && s.suite.rows[0].target.ends_with("/after")
+    assert s.suite.rows[0].index == 1u64 && !s.suite.started
+    api_update(mut s, .Back)
+    assert s.suite.started && s.suite.rows[0].preview == "original"
+    assert s.suite.snapshot.entries[0].request.url.ends_with("/before")
+    api_update(mut s, .Results)
+    api_update(mut s, .Retry)
+    api_update(mut s, .Run)
+    s.api.library.revision = 3u64
+    s.api.library.entries[1].request.method = "POST"
+    check_review(mut s)
+    assert !s.suite.started && !s.suite.rows[0].selected && !s.work.run_pending
+    assert !s.api.error.is_empty()
+}
+
+test "missing variables are unique and limited to active inputs for each project" {
+    let item = example_case("Shop/status", "{{baseUrl}}/orders/{{ id }}?x={{id}}")
+    item.request.auth = cliptools.http.Auth { kind: .Bearer, token: "{{token}}", username: "{{inactive}}" }
+    item.request.headers.push(cliptools.http.Pair { name: "Disabled", value: "{{unused}}", enabled: false })
+    item.request.headers.push(cliptools.http.Pair.new("App", "{{id}}"))
+    item.request.body_type = .Raw
+    item.request.body = "{{name}}"
+    let vars: Vec<cliptools.http.Pair> = [cliptools.http.Pair.new("id", "{{literal}}"), cliptools.http.Pair.new("token", "")]
+    let keys = cliptools.http.missing_variables(item.request, vars)
+    assert keys.len() == 3u64 && keys[0] == "baseUrl" && keys[1] == "token" && keys[2] == "name"
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.api.library.entries.push(item)
+    s.api.library.entries.push(example_case("Other/check", "{{host}}/check"))
+    load_saved(mut s, "Other/check")
+    review_paths(mut s, ["Shop/status", "Other/check"], "搜索结果")
+    configure_variables(mut s, "Shop")
+    assert s.work.env_return && s.api.env.project == "Shop" && s.api.env.vars.len() == 4u64
+    api_update(mut s, .Back)
+    assert s.api.page == .Tests && s.api.project == "Other" && s.suite.rows.len() == 2u64
+    api_update(mut s, .Run)
+    check_review(mut s)
+    assert !s.suite.started && !s.work.run_pending
+}
+
+test "changing the active tenant invalidates write consent in an open review" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    let item = example_case("App/create", "{{host}}/orders")
+    item.request.method = "POST"
+    s.api.library.entries.push(item)
+    s.api.library.envs.push(cliptools.http.Environment {
+        project: "App", name: "test", active: true, vars: [cliptools.http.Pair.new("host", "https://one.example.org")]
+    })
+    api_update(mut s, .Review { path: "App" })
+    api_update(mut s, .SelectCase { index: 0u64 })
+    assert s.suite.rows[0].selected
+    s.api.library.revision = 1u64
+    refresh_review(mut s)
+    assert s.suite.rows[0].selected
+    s.api.library.envs[0].vars[0].value = "https://two.example.org"
+    s.api.library.revision = 2u64
+    refresh_review(mut s)
+    assert !s.suite.rows[0].selected && s.suite.rows[0].target.contains("two.example.org")
+}
+
+test "a cURL import never inherits the previous send or changes its project in flight" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.http_url = "https://example.org/old"
+    queue_request(mut s)
+    assert s.http_pending_send
+    http_import_curl(mut s, "curl https://example.org/new")
+    assert !s.http_pending_send && s.http_url.ends_with("/new") && s.tabs.others.len() == 1u64
+    s.http_sending = true
+    s.api.project = "Original"
+    s.api.path = "Other/new"
+    let lib = cliptools.http.Library {}
+    let blocked = try { write_entry(s, mut lib)?; false }
+        catch { cliptools.http.HttpStoreError { message } => message.contains("完成") }
+    assert blocked && lib.entries.is_empty()
+}

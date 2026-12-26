@@ -3,6 +3,7 @@ namespace cliptools.ui
 pub const BODY_NONE: u64 = 0u64
 pub const BODY_RAW: u64 = 1u64
 pub const BODY_FORM: u64 = 2u64
+pub const BODY_MULTIPART: u64 = 3u64
 
 pub const TAB_HEADERS: u64 = 0u64
 pub const TAB_BODY: u64 = 1u64
@@ -23,7 +24,7 @@ pub fn refresh_http_list(mut s: State) {
     let index = 0u64
     for entry in s.http_store.entries {
         if (!favorites_only || entry.favorite) && (query.len == 0u64 ||
-            cliptools.match_position("${entry.request.method} ${entry.request.url}", query) is .Some(_)) {
+            cliptools.match_position("${entry.context.project} ${entry.context.path} ${entry.request.method} ${entry.request.url}", query) is .Some(_)) {
             rows.push(index)
         }
         index += 1u64
@@ -82,6 +83,7 @@ pub fn http_request_from_state(s: State) -> cliptools.http.HttpRequest {
     request.method = s.http_method.trim()
     request.url = s.http_url.trim()
     request.headers = s.http_headers.clone()
+    request.query = cliptools.http.query_snapshot(s.api.query)
     request.form = s.http_form.clone()
     request.timeout_ms = timeout_ms_from_text(s.http_timeout)
     request.follow_redirects = s.http_follow
@@ -89,6 +91,9 @@ pub fn http_request_from_state(s: State) -> cliptools.http.HttpRequest {
     if s.http_body_type == BODY_RAW {
         request.body_type = .Raw
         request.body = s.http_body.clone()
+    } else if s.http_body_type == BODY_MULTIPART {
+        request.body_type = .Multipart
+        request.file_field = s.api.file_field.clone()
     } else if s.http_body_type == BODY_FORM {
         request.body_type = .Form
     } else {
@@ -126,11 +131,22 @@ pub fn format_timeout_seconds(ms: u64) -> str {
 }
 
 pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
+    s.api.upload = .None
+    s.api.file_field = request.file_field.clone()
+    s.api.page = .Editor
+    s.api.loaded = cliptools.http.SavedRequest {}
+    s.api.project = ""
+    s.api.expect_status = ""
+    s.api.expect_text = ""
+    s.api.json_check = cliptools.http.JsonCheck {}
+    s.api.result = ""
+    s.api.query = if request.query.is_empty() { cliptools.http.query_pairs(request.url) } else { request.query.clone() }
+    s.api.dirty = false
     s.revealed_header = .None
     s.http_method_open = false
     s.http_list_mode = HTTP_LIST_RESPONSE
     s.http_tab = if request.auth.kind is .Basic || request.auth.kind is .Bearer { TAB_AUTH }
-        else if request.body_type is .Raw || request.body_type is .Form { TAB_BODY }
+        else if !(request.body_type is .None) { TAB_BODY }
         else { TAB_HEADERS }
     s.http_request_expanded = false
     s.http_show_headers = false
@@ -138,7 +154,9 @@ pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
     s.http_method = request.method.clone()
     s.http_url = request.url.clone()
     s.http_headers = request.headers.clone()
-    s.http_body_type = if request.body_type is .Raw { BODY_RAW } else if request.body_type is .Form { BODY_FORM } else { BODY_NONE }
+    s.http_body_type = if request.body_type is .Raw { BODY_RAW } else if request.body_type is .Form { BODY_FORM }
+        else if request.body_type is .Multipart { BODY_MULTIPART } else { BODY_NONE }
+    if request.method == "WS" || request.method == "GRPC" { s.http_body_type = BODY_RAW; s.http_tab = TAB_BODY }
     s.body_error = ""
     s.body_finding = false
     s.body_find_next = false
@@ -166,7 +184,10 @@ pub fn curl_command_start(text: str) -> Option<u64> {
 pub fn http_import_curl(mut s: State, source: str) {
     let outcome = try { Option.Some(cliptools.http.import_curl(source)?) } catch { cliptools.http.CurlError { message } => failed_curl(mut s, message) }
     if outcome is .Some(request) {
+        prepare_import_tab(mut s)
         http_load_request(mut s, request)
+        schedule_http_draft(mut s)
+        s.api.dirty = true
         s.http_list_mode = HTTP_LIST_RESPONSE
         s.http_error = ""
         s.http_response = .None
@@ -233,8 +254,8 @@ priv fn remove_form(mut s: State, index: u64) {
 }
 
 priv fn body_visible(s: State) -> bool {
-    s.feature == FEATURE_HTTP && s.http_tab == TAB_BODY && s.http_body_type == BODY_RAW &&
-        (s.http_request_expanded || (s.http_list_mode == HTTP_LIST_RESPONSE && s.http_response is .None))
+    s.feature == FEATURE_HTTP && s.api.page == .Editor && s.http_tab == TAB_BODY && s.http_body_type == BODY_RAW &&
+        (s.http_request_expanded || (s.http_list_mode == HTTP_LIST_RESPONSE && (s.workspace || s.http_response is .None)))
 }
 
 priv fn format_body(mut s: State) {

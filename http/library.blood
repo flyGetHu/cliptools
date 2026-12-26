@@ -1,0 +1,219 @@
+/// The GUI and the local MCP server share one atomically replaced project library.
+namespace cliptools.http
+
+@derive(Eq)
+pub struct SavedRequest {
+    pub path: str = ""
+    pub request: HttpRequest = HttpRequest {}
+    pub expect_status: str = ""
+    pub expect_text: str = ""
+    pub json_check: JsonCheck = JsonCheck {}
+}
+
+@derive(Eq)
+pub struct Environment {
+    pub project: str = ""
+    pub name: str = ""
+    pub vars: Vec<Pair> = []
+    pub active: bool = false
+}
+
+@derive(Eq)
+pub struct Library {
+    pub entries: Vec<SavedRequest> = []
+    pub envs: Vec<Environment> = []
+    pub folders: Vec<str> = []
+    pub updates: Vec<AgentUpdate> = []
+    pub revision: u64 = 0u64
+}
+
+pub fn valid_library_path(path: str) -> bool {
+    if path.is_empty() || path.len > 1024u64 || path.contains("\\") || path.ends_with("/") { return false }
+    for c in path.chars() {
+        if c < 32u32 || c == 127u32 { return false }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part.trim() != part { return false }
+    }
+    true
+}
+
+pub fn valid_expect_status(method: str, status: str) -> bool {
+    if status.is_empty() { return true }
+    let code = std.text.parse_u64(status) ?? return false
+    if "${code}" != status { return false }
+    if method == "GRPC" { code <= 16u64 }
+    else if method == "WS" { code == 101u64 }
+    else { code >= 100u64 && code <= 599u64 }
+}
+
+// Requests and folders share the same path in selection and delete actions.
+// A parent directory is reserved even when only its descendants are stored.
+priv fn check_parents(path: str, requests: Set<str>) fails { HttpStoreError } {
+    for i in 0u64..path.len {
+        if path.byte(i) == 47u8 && requests.contains(path[0u64..i]) {
+            fail HttpStoreError { message: "上级路径已被请求占用，请换个文件夹名" }
+        }
+    }
+}
+
+priv fn validate_library(library: Library) fails { HttpStoreError } {
+    let folders = Set.new<str>()
+    for folder in library.folders {
+        if !valid_library_path(folder) || !folders.insert(folder.clone()) {
+            fail HttpStoreError { message: "文件夹路径无效或重复" }
+        }
+    }
+    let paths = Set.new<str>()
+    for entry in library.entries {
+        if !valid_library_path(entry.path) || !entry.path.contains("/") || !paths.insert(entry.path.clone()) {
+            fail HttpStoreError { message: "请求路径无效或重复，请填写项目/请求名" }
+        }
+        if folders.contains(entry.path) { fail HttpStoreError { message: "同名文件夹已存在，请换个请求名" } }
+        if entry.request.method.trim().is_empty() || entry.request.url.trim().is_empty() {
+            fail HttpStoreError { message: "请填写请求方法和地址" }
+        }
+        if !valid_expect_status(entry.request.method, entry.expect_status) {
+            fail HttpStoreError { message: "预期状态码与当前协议不符" }
+        }
+        try { validate_json_check(entry.request.method, entry.json_check)? } catch {
+            HttpError { message } => fail HttpStoreError { message }
+        }
+    }
+    for entry in library.entries { check_parents(entry.path, paths)? }
+    for folder in library.folders { check_parents(folder, paths)? }
+    validate_updates(library.updates, paths)?
+    let environments = Set.new<str>()
+    let active = Set.new<str>()
+    for env in library.envs {
+        if !valid_library_path(env.project) || env.project.contains("/") ||
+            !valid_library_path(env.name) || env.name.contains("/") ||
+            !environments.insert("${env.project}/${env.name}") {
+            fail HttpStoreError { message: "项目或环境名无效，或同一项目内环境名重复" }
+        }
+        if env.active && !active.insert(env.project.clone()) {
+            fail HttpStoreError { message: "同一项目只能启用一个环境" }
+        }
+        let keys = Set.new<str>()
+        for row in env.vars {
+            if row.name.trim().is_empty() || !keys.insert(row.name.trim()) {
+                fail HttpStoreError { message: "变量名不能为空或重复" }
+            }
+        }
+    }
+}
+
+pub fn saved_request_to_json(entry: SavedRequest) -> str {
+    let out = "{\"path\":"
+    out.push(cliptools.json_quote(entry.path))
+    out.push(",\"request\":")
+    out.push(request_to_json(entry.request))
+    out.push(",\"expectStatus\":")
+    out.push(cliptools.json_quote(entry.expect_status))
+    out.push(",\"expectText\":")
+    out.push(cliptools.json_quote(entry.expect_text))
+    append_json_check(mut out, entry.json_check)
+    out.push("}")
+    out
+}
+
+pub fn saved_request_from_json(entry: cliptools.json.Value) -> Option<SavedRequest> {
+    .Some(SavedRequest {
+        path: str_of(entry.object_get("path") ?? return .None) ?? return .None
+        request: request_from_json(entry.object_get("request") ?? return .None) ?? return .None
+        expect_status: str_of(entry.object_get("expectStatus") ?? return .None) ?? return .None
+        expect_text: str_of(entry.object_get("expectText") ?? return .None) ?? return .None
+        json_check: json_check_from_json(entry) ?? return .None
+    })
+}
+
+priv fn encode_library(library: Library) -> str {
+    let folders: Vec<str> = []
+    for folder in library.folders { folders.push(cliptools.json_quote(folder)) }
+    let out = "{\"version\":1,\"folders\":["
+    out.push(std.text.join(folders, ","))
+    out.push("],\"entries\":[")
+    for i in 0u64..library.entries.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(saved_request_to_json(library.entries[i]))
+    }
+    out.push("],\"envs\":[")
+    for i in 0u64..library.envs.len() {
+        if i > 0u64 { out.push(",") }
+        let env = library.envs[i]
+        out.push("{\"project\":")
+        out.push(cliptools.json_quote(env.project))
+        out.push(",\"name\":")
+        out.push(cliptools.json_quote(env.name))
+        out.push(",\"vars\":")
+        out.push(pairs_to_json(env.vars))
+        out.push(",\"active\":")
+        out.push(if env.active { "true" } else { "false" })
+        out.push("}")
+    }
+    out.push("]")
+    append_updates(mut out, library.updates)
+    out.push("}")
+    out
+}
+
+priv fn invalid_library() -> HttpStoreError {
+    HttpStoreError { message: "项目库格式异常，已保留原文件 http_library.json" }
+}
+
+priv fn decode_library(root: cliptools.json.Value) -> Library fails { HttpStoreError } {
+    let library = Library {}
+    let .Array { items: folders } = root.object_get("folders") ?? fail invalid_library() else { fail invalid_library() }
+    for folder in folders {
+        library.folders.push(str_of(folder) ?? fail invalid_library())
+    }
+    let .Array { items: entries } = root.object_get("entries") ?? fail invalid_library() else { fail invalid_library() }
+    for entry in entries {
+        library.entries.push(saved_request_from_json(entry) ?? fail invalid_library())
+    }
+    let .Array { items: envs } = root.object_get("envs") ?? fail invalid_library() else { fail invalid_library() }
+    for env in envs {
+        library.envs.push(Environment {
+            project: str_of(env.object_get("project") ?? fail invalid_library()) ?? fail invalid_library()
+            name: str_of(env.object_get("name") ?? fail invalid_library()) ?? fail invalid_library()
+            vars: pairs_from_json(env.object_get("vars") ?? fail invalid_library())
+            active: bool_of(env.object_get("active") ?? fail invalid_library()) ?? fail invalid_library()
+        })
+    }
+    if root.object_get("updates") is .Some(changes) {
+        library.updates = decode_updates(changes)?
+    }
+    // The history decoder tolerates missing fields. Never resave a lossy decode
+    // (including fields added by another version) into a user's project file.
+    if cliptools.json.format_compact(root) != encode_library(library) { fail invalid_library() }
+    validate_library(library)?
+    library
+}
+
+pub fn load_library(data_dir: str) -> Library needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+    let text = read_http_file(std.path.join(data_dir, "http_library.json"))? ?? return Library {}
+    let library = decode_library(read_http_document(text, false)?)?
+    library.revision = cliptools.xxhash64(text)
+    library
+}
+
+pub fn save_library(data_dir: str, mut library: Library) needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+    validate_library(library)?
+    let text = std.bytes.of_str(protect_http_document(encode_library(library))?)
+    let path = std.path.join(data_dir, "http_library.json")
+    try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
+        fail HttpStoreError { message: "创建项目目录失败" }
+    }
+    let lock = cliptools.Win.library_lock(std.bytes.of_str(std.path.join(data_dir, "http_library.lock")))
+    if lock == 0u64 { fail HttpStoreError { message: "无法锁定项目库，请检查权限或稍后重试" } }
+    defer cliptools.Win.library_unlock(lock)
+    let previous = read_http_file(path)?
+    let revision = if previous is .Some(old) { cliptools.xxhash64(std.bytes.of_str(old)) } else { 0u64 }
+    if revision != library.revision {
+        fail HttpStoreError { message: "项目库已更新，请刷新后重试" }
+    }
+    try { std.sys.Fs.write_atomic(path, text)? } catch { std.sys.IoError { .. } =>
+        fail HttpStoreError { message: "项目库写入失败，请检查目录权限和剩余空间" }
+    }
+    library.revision = cliptools.xxhash64(text)
+}

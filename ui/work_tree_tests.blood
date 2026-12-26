@@ -1,0 +1,141 @@
+namespace cliptools.ui
+
+priv fn sample_tree() -> State {
+    let s = State { feature: FEATURE_HTTP, tree_open: true }
+    s.api.library.folders.push("P/Tree/Empty")
+    s.api.library.envs.push(cliptools.http.Environment { project: "Env", name: "Dev" })
+    for path in ["P/Tree/Deep/one", "P/Tree/two", "P/Tree2/three", "Other/four"] {
+        s.api.library.entries.push(cliptools.http.SavedRequest {
+            path: path.clone()
+            request: cliptools.http.HttpRequest { url: "{{host}}/Orders/${path}" }
+            expect_status: "200"
+        })
+    }
+    s
+}
+
+test "work tree shows empty and inferred directories, folding never hides sibling prefixes" {
+    let s = sample_tree()
+    let rows = project_tree(s.api.library, s.tree)
+    assert rows.len() == 7u64 && rows[0].prefix == "Env/"
+    assert rows[2].prefix == "P/" && rows[2].count == 3u64
+    assert rows[3].prefix == "P/Tree/" && rows[3].entries.len() == 1u64 && rows[3].count == 2u64
+    assert rows[4].prefix == "P/Tree/Deep/" && rows[4].depth == 2u64
+    assert rows[5].prefix == "P/Tree/Empty/" && rows[5].count == 0u64
+    work_tree_update(mut s, .Toggle { path: "P/Tree" })
+    let folded = project_tree(s.api.library, s.tree)
+    assert folded.len() == 5u64 && folded[3].collapsed && folded[4].prefix == "P/Tree2/"
+    work_tree_update(mut s, .Search { value: "orders/p/tree/deep" })
+    let results = tree_matches(s.api.library, s.tree.search)
+    assert results.len() == 1u64 && results[0] == 0u64
+    work_tree_update(mut s, .Open { path: "P/Tree/Deep/one" })
+    let _ = apply_work_tab(mut s)
+    assert s.api.loaded.path == "P/Tree/Deep/one" && !s.tree_open && !s.http_pending_send
+    assert s.tree.collapsed.len() == 0u64 && s.tree.search.is_empty()
+}
+
+test "new requests in a sibling directory keep the previous tab's save destination" {
+    let s = sample_tree()
+    s.api.folder = "P/Tree"
+    s.api.project = "P"
+    s.http_url = "{{host}}/draft"
+    s.api.dirty = true
+    work_tree_update(mut s, .New { folder: "P/Tree2" })
+    assert apply_work_tab(mut s)
+    assert s.api.folder == "P/Tree2" && s.api.project == "P" && !s.http_pending_send
+    assert s.tabs.others[0].draft.folder == .Some("P/Tree")
+}
+
+test "Agent batches separate projects and open only matching cases for review without sending" {
+    let s = sample_tree()
+    for path in ["P/Tree/Deep/one", "Other/four", "P/Tree/two"] {
+        cliptools.http.record_update(mut s.api.library, path, "API", true, 1u64)
+    }
+    show_updates(mut s)
+    let batches = change_batches(s.api.library)
+    assert s.tree.updates && s.tree_open && batches.len() == 2u64
+    assert batches[0].project == "P" && batches[0].entries.len() == 2u64 && batches[1].project == "Other"
+    let w = ui.Scene.new<Msg>(244.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    let tree = ui.key("root").child("workspace").child("work_tree")
+    click_tree(mut w, mut s, tree.child("changes").index(0u64).child("summary").child("review"))
+    assert s.api.page == .Tests && s.suite.rows.len() == 2u64
+    assert s.suite.paths.contains("P/Tree/two") && !s.suite.paths.contains("Other/four")
+    assert !s.tree_open && !s.suite.active && !s.suite.started && !s.http_pending_send
+}
+
+priv fn draw_test_tree(s: State, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box.fill(), { mut v =>
+        v.row("workspace", ui.Box.fill(), { mut v =>
+            draw_work_tree(mut v, s, panel_theme(s.dark_mode), v.width())
+        })
+    })
+}
+
+priv fn on_test_tree(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv fn click_tree(mut w: ui.Scene<Msg>, mut s: State, id: ui.Id) {
+    let rect = w.rect_of(id) ?? ui.Rect.zero()
+    let x = rect.x + rect.w / 2.0
+    let y = rect.y + rect.h / 2.0
+    w.input_with(mut s, .Down { x, y }, draw_test_tree, on_test_tree)
+    w.input_with(mut s, .Up { x, y }, draw_test_tree, on_test_tree)
+}
+
+test "keyboard navigation opens only the selected search result" {
+    let s = sample_tree()
+    s.tree.search = "Orders"
+    let w = ui.Scene.new<Msg>(244.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    click_tree(mut w, mut s, tree_search_id())
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    w.input_with(mut s, .Key { key: .Down }, draw_test_tree, on_test_tree)
+    assert s.tree.cursor == 1u64
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    assert w.focused() == tree_search_id()
+    w.input_with(mut s, .Key { key: .Enter }, draw_test_tree, on_test_tree)
+    assert apply_work_tab(mut s)
+    assert s.api.loaded.path == "P/Tree/two" && !s.http_pending_send
+}
+
+test "a collapsed folder can be reviewed without testing a similarly named sibling" {
+    let s = sample_tree()
+    let w = ui.Scene.new<Msg>(244.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    let folders = ui.key("root").child("workspace").child("work_tree").child("folders")
+    let branch = folders.child("folder_P/Tree")
+    click_tree(mut w, mut s, branch.child("folder"))
+    assert s.tree.collapsed.contains("P/Tree")
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    assert w.rect_of(folders.child("request_P/Tree/two")) is .None
+    click_tree(mut w, mut s, branch.child("test"))
+    assert s.api.page == .Tests && s.suite.rows.len() == 2u64
+    assert s.suite.folder == "P/Tree" && !s.suite.active && !s.http_pending_send
+}
+
+test "search result batch button reaches the multi-project review at compact and wide widths" {
+    let tree = ui.key("root").child("workspace").child("work_tree")
+    for width in [184.0f32, 244.0f32, 560.0f32] {
+        let s = sample_tree()
+        s.api.library.entries[1].request.url = "{{host}}/unrelated"
+        s.dark_mode = width == 184.0
+        s.tree.search = "Orders"
+        let w = ui.Scene.new<Msg>(width, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+        assert w.rect_of(tree_search_id()) is .Some(_)
+        let button = tree.child("summary").child("test")
+        let rect = w.rect_of(button) ?? ui.Rect.zero()
+        assert rect.w > 0.0 && rect.h > 0.0 && rect.x + rect.w <= width
+        click_tree(mut w, mut s, button)
+        assert s.api.page == .Tests && s.suite.folder == "搜索结果" && s.suite.rows.len() == 3u64
+        assert s.suite.paths.contains("Other/four") && !s.suite.paths.contains("P/Tree/two")
+        assert !s.suite.active && !s.suite.started && !s.http_pending_send
+    }
+}

@@ -1,22 +1,24 @@
 # cliptools
 
-使用 Blood 0.0.21 编写的 Windows 效率工具箱：原生桌面面板（`pkg/ui`），内置剪贴板历史、JSON 格式化与 HTTP 调试。系统能力通过 Thin C 适配层（`platform/win/*.c`，经 Blood FFI 调用 Win32 / WIC / WinHTTP）实现，单个原生可执行文件交付。
+使用 Blood 0.0.21 编写的 Windows 效率工具箱：原生桌面面板（`pkg/ui`），内置剪贴板历史、JSON 格式化和 API 项目库，支持 HTTP、WebSocket、gRPC 和本机 MCP 接入。系统能力通过 Thin C 适配层（`platform/win/*.c`，经 Blood FFI 调用 Win32 / WIC / WinHTTP）实现，单个原生可执行文件交付。
 
 > 当前仅实现 Windows 10/11 平台层；macOS 平台适配层（NSPasteboard、全局快捷键、辅助功能粘贴、托盘等）尚未实现。
 
 ## 快速开始
 
-```sh
+```powershell
 blood check
 blood test
 blood build cliptools.main -o ./build/cliptools.exe
+.\installer\build-installer.ps1 -GrpcOnly
 ./build/cliptools.exe
 ```
 
 - 需要 Blood 0.0.21（含 Clang / Windows SDK 链接环境，已在 Windows 11 实测）。
+- 构建 gRPC 组件需要 Go 1.26。`-GrpcOnly` 把客户端和第三方许可嵌入 EXE。单独执行 `blood build` 后可以调试其余功能。`package.cmd` 已包含这一步，用户无需安装 Go 或 protoc。
 - 构建产物是 Windows GUI 子系统程序，启动时不会弹出终端/控制台窗口（`win_clipboard.c` 的 `.drectve` 指定 `/subsystem:windows` + `mainCRTStartup`）。
 - 依赖固定在 `package.lock`；首次构建如本机没有缓存会按 `.Blood` 源拉取官方包。
-- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_history.json`、`http_draft.json`、`json_draft.json`。首次使用时历史和草稿为空。程序只读取当前格式的数据文件。
+- 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_library.json`、`http_history.json`、`http_draft.json`、`json_draft.json`。首次使用时历史和草稿为空。旧版 HTTP 明文历史和草稿也可读取。
 - 开发/测试时可设置环境变量 `CLIPTOOLS_DATA_DIR` 指向独立目录，避免改动真实数据。
 
 ### 本地故障日志
@@ -28,7 +30,9 @@ blood build cliptools.main -o ./build/cliptools.exe
 - 每种日志达到 256 KiB 左右时保留一份后缀为 `.1` 的旧文件。活动日志在下次写入时轮换，崩溃日志在下次启动时轮换。
 - 打包会在 `build/symbols/<构建标识>/` 留存对应的 exe 与 PDB，安装包不含 PDB。排查时在保留归档并安装 LLVM 的开发机上运行 `.\installer\resolve-crash.ps1`，可用 `-LogPath` 指定日志。脚本读取最后一次异常，用对应版本的符号还原程序函数名。部分函数没有源码行号。直接用 blood build 或跳过构建打包时不保证有对应归档。
 
-### 制作安装包
+### 制作分发包
+
+在已安装 Go 和官方 Blood 工具链的 Windows 环境，运行 `.\package.cmd -PortableOnly -NoBump` 可直接生成 `build\cliptools-<版本>-windows-x64.zip`，包含程序、快速上手和第三方许可。此路径不调用 Inno Setup。程序仍使用当前账户的数据目录，旧实例运行时先从托盘退出旧版。分发安装包前请核对所用编译器的许可提示。
 
 安装 Inno Setup 6（`winget install JRSoftware.InnoSetup`）后，在仓库根目录运行：
 
@@ -45,11 +49,11 @@ blood build cliptools.main -o ./build/cliptools.exe
 - **多屏唤醒**　首次启动或从隐藏状态唤醒时，面板默认在鼠标所在屏幕的可用工作区居中，避开任务栏。快捷键、托盘和重复启动均生效。面板打开后，移动鼠标或切换工具不会改变窗口位置。窗口可拖拽边缘调整大小（最小 560×480，最大不超过当前屏幕工作区 90%），尺寸按数据目录保存在 `window.json` 并在重新唤起时恢复；设置页提供「恢复默认窗口尺寸」。
 - **窗口焦点**　唤起时自动聚焦当前工具的主输入框。Windows 暂未允许切到前台时，顶部提示「点击面板激活」。激活后再切到其他应用，面板自动收起。
 - **外观**　面板和原生编辑框跟随 Windows 应用的浅色与深色设置。蓝色标出当前工具、选中的记录和主要操作，搜索命中用暖色突出。安装包内置 JetBrains Mono（SIL OFL 1.1），中文使用系统回退字体。
-- **全局快捷键**　默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H` 唤起剪贴板、JSON 和 HTTP。再按当前工具的快捷键会收起面板。按 `F1` 或点顶部「快捷键」查看当前绑定，底栏说明 `Esc` 会执行的操作。收起或粘贴后焦点回到原应用。
-- **面板内切换**：`Ctrl+1` / `Ctrl+2` / `Ctrl+3` 切换剪贴板 / JSON / HTTP，并自动把焦点放到主输入框（搜索框 / JSON 文本框 / URL 框）；`Ctrl+,` 从任意页面打开设置；常规宽度下顶部按钮会标注当前全局唤起键。同一数据目录只运行一个实例，重复启动会唤醒已有窗口。
-- **剪贴板**　直接输入搜索，`Ctrl+F` 回到搜索框。`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 跳到首尾。`→` 查看全文、文件列表或图片。`Ctrl+C` 复制，`Ctrl+P` 收藏，`Enter` 粘贴。搜索框为空时，`Delete` 删除，`Ctrl+Z` 撤销最近一次删除。搜索框有内容时，`Delete` 清空搜索。
+- **全局快捷键**　默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H` 唤起剪贴板、JSON 和 API 调试。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
+- **独立 API 窗口**　切回 IDE 后仍然可见。重复唤起会激活原窗口，最大化和位置独立记录在 `http-window.json`。也可直接运行 `cliptools.exe --http-window`。每个数据目录各有一个托盘主程序和一个 API 窗口，退出托盘主程序时同时关闭其 API 窗口。
+- **剪贴板**　输入正文、文件名或来源进程名搜索，分类数字跟随搜索结果更新。`Ctrl+F` 回到搜索框。`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 跳到首尾。`→` 查看全文、文件列表或图片。`Ctrl+C` 复制，`Ctrl+P` 收藏，`Enter` 粘贴。搜索框为空时，`Delete` 删除，`Ctrl+Z` 撤销最近一次删除。搜索框有内容时，`Delete` 清空搜索。
 - **JSON**　粘贴后按 `Ctrl+Enter` 格式化，`Ctrl+F` 查找原文，`Ctrl+Shift+C` 复制当前结果或类型。点「对比」或按 `Ctrl+Shift+M` 比较原文和剪贴板里的 JSON。`Esc` 逐层关闭查找、结果或对比，最后收起面板。
-- **HTTP**　把 URL 或 cURL 粘进地址栏，按 `Ctrl+Enter` 发送。`Ctrl+Shift+E` 展开或收起请求，`Ctrl+F` 在当前正文里查找，`Ctrl+Shift+C` 复制响应原文。`Ctrl+Shift+H` 打开历史，`Ctrl+Shift+F` 打开收藏。列表里用方向键或翻页键选择，`Enter` 载入，`Ctrl+P` 收藏，`Ctrl+Shift+D` 删除。
+- **HTTP**　把 URL 或 cURL 粘进地址栏，按 `Ctrl+Enter` 发送。`Ctrl+S` 保存请求到项目库。`Ctrl+Shift+E` 展开或收起请求，`Ctrl+F` 在当前正文里查找，`Ctrl+Shift+C` 复制响应原文。`Ctrl+Shift+H` 打开历史，`Ctrl+Shift+F` 打开收藏。列表里用方向键或翻页键选择，`Enter` 载入，`Ctrl+P` 收藏，`Ctrl+Shift+D` 删除。
 - **设置**　可以输入或录制快捷键，按回车或点「保存」应用。保留组合或重复绑定会显示冲突原因，注册失败时恢复原绑定。粘贴方式和开机自启开关立即生效。缩短保留期限或退出应用前会要求确认。
 
 ## 已实现能力
@@ -57,7 +61,7 @@ blood build cliptools.main -o ./build/cliptools.exe
 ### 剪贴板历史
 
 - 选中 JSON 对象、数组或完整 cURL 命令，在底部点「用 JSON 打开」或「导入 HTTP」。直接读取历史原文，不改写系统剪贴板。cURL 只导入，需手动发送。
-- 临时编辑时原草稿保留。「返回剪贴板」丢弃临时修改，恢复原稿和列表位置。点「设为草稿」才会替换原稿。退出程序不保存临时编辑，主动发送的请求仍按原规则记入 HTTP 历史。
+- 临时编辑 JSON 时「返回剪贴板」会恢复原稿和列表位置，点「设为草稿」才会替换原稿。cURL 通过本机内存管道交给 API 窗口，已有请求留在原标签，导入的请求作为独立草稿保存。
 - 已有历史无法读取时会暂停写入。解除文件占用或从备份恢复原文件后点「重新载入」。新记录写入成功后才清理超出上限的旧图。
 - 面板收起后，如果粘贴目标已变化、剪贴板被改写或快捷键未能发出，程序会停止粘贴并请求 Windows 显示一次通知。系统通知设置可能影响显示。
 
@@ -96,26 +100,58 @@ blood build cliptools.main -o ./build/cliptools.exe
 - 从剪贴板导入、复制结果、过滤预览 / 采用结果 / 清除过滤。过滤失败时保留原文并提示原因，修正后才能采用或复制过滤结果。
 - 当前文本、过滤表达式和过滤前原文保存在 `json_draft.json`，停止输入短暂空闲后、收起面板或退出时写入，重启后恢复；过滤预览期间上方文本框显示并可编辑原文，过滤预览只读并随原文实时更新，按 `Esc` 恢复原文不会丢失编辑。
 
+### 从第一次请求到回归测试
+
+1. 在剪贴板面板按 `Ctrl+3`，填地址或粘贴 cURL。要发 JSON，空白请求页可直接选「发送 JSON 请求」。在「参数」里增删、停用查询参数，地址栏会同步变化。
+2. 在「测试」里填写预期状态码和正文中应出现的原文，每项都可留空。也可填 JSON 字段 `$.items[0].id` 和预期值 `42`，或 `$.status` 和 `"ready"`。支持字符串、数字、布尔值和 null，类型必须相同，数字按原字面比较。按 `Ctrl+Enter` 发送。正文匹配区分大小写，格式化后的空格不会改变匹配结果。
+3. 按 `Ctrl+S`，输入 `商城/订单/查询订单`。项目和缺少的文件夹一起创建。已有请求按 `Ctrl+S` 直接保存，点「另存」可以修改路径并创建副本。项目库支持搜索、调整文件夹路径和删除空文件夹。
+4. 将地址改成 `{{baseUrl}}/orders`。请求头、认证、正文和表单也能引用变量。点「补齐变量」一次填写缺失的值，保存并使用。点「环境」切换当前项目的配置，核对目标主机再发送。历史记录重放时使用项目当前环境。
+5. 在项目、文件夹、搜索结果或「Agent 更新」分组旁点「批测」。点「查看请求」核对查询参数、表单、JSON 正文和断言摘要，再执行。预览不展开环境变量，按常见敏感字段名遮挡，非结构化正文及大于 64 KiB 的正文不展开。默认选中有断言的 GET、HEAD、OPTIONS。其他 HTTP 方法和 gRPC 需手动勾选。WebSocket、文件上传和跳过证书校验的请求请单独调试。可以停止队列、只看失败项或打开原请求排查。「查看响应」直接看本次结果，无需重发。预览只在内存中保留，每条最多约 64 KiB，每轮总计约 8 MiB。切到别的标签仍可查看，最近两轮结果保留到关闭 API 窗口。在响应页点「编辑请求」，保存修改后点「返回结果 → 复测失败项」，核对后再运行。
+
+### 切换任务
+
+- `Ctrl+P` 搜索请求，按上下键选择，Enter 打开。同一路径会回到已有标签。按 `Ctrl+N` 新建，`Ctrl+Tab` 切到下一项，`Ctrl+Shift+Tab` 返回上一项，`Ctrl+W` 关闭。关闭有改动的标签前会提示。请求发送中或 WebSocket 连接期间，先结束当前操作再切换。
+- 拖动项目树与编辑区之间的分隔条调整宽度。窗口较窄时用「项目库」打开侧栏。高度充足时，发送后可拖动请求和响应之间的分隔条。按 Esc 返回上一级，回到编辑器后再按可最小化。
+
+### 让 Agent 准备测试
+
+在 API 窗口点「接入 MCP」复制 Codex 命令或 MCP JSON，使用日常运行的 EXE 路径配置客户端。命令执行后重新连接客户端。安装目录变化时需更新命令路径。开发时确保两端使用同一 `CLIPTOOLS_DATA_DIR`。
+
+> 阅读本项目订单接口代码。用 cliptools 在「商城/订单」下分别创建查询成功、参数非法的用例。使用 {{baseUrl}} 和 {{token}}，按代码填写请求参数、预期状态码和响应关键字，并将这批请求的 group 设为「订单查询」。保留其他请求，不发送网络请求。
+
+打开「Agent 更新」查看新建和修改的请求。同一项目可用可选的 `group` 字段合并同名任务，未指定时按最近写入时间分组。分组按路径保留最新变更。未修改的标签自动同步，旧断言结论随之清除。手动改过的标签会提示冲突，可保留本地副本并打开新版。目录、搜索和分组批测只使用已保存的请求，发送前若项目库变化，需要重新核对。
+
+程序以 `cliptools.exe --mcp` 启动本地 stdio 服务。`list_requests` 返回请求路径、方法和版本号。`save_request` 创建或完整替换请求，覆盖时需带最新的 `revision`。断言字段为 `expectStatus`、`expectText` 和 `expectJson`。后者按 `{"path":"$.id","value":"42"}` 填写，`value` 是 JSON 值的原文。客户端应先核对同名条目，版本冲突后重新读取。两个工具均不能执行请求、列出环境值或读取已保存的正文。请只接入可信客户端，在桌面端核对请求内容、地址和变量用途后再发送。避免在名称、URL 和请求样例中填入真实秘密。
+
+### WebSocket 和 gRPC
+
+- 选择 WebSocket，输入 `ws://` 或 `wss://` 地址并连接。输入消息后按 Enter，或在「编辑消息」里编写多行文本。收到预期文本才通过消息断言。支持手动断开。每条消息最多 4 MiB，二进制帧只显示大小，窗口保留最近约 1 MiB 的消息记录。
+- 选择 gRPC，输入 `grpc://主机:端口` 或 `grpcs://主机:端口` 并调用以列出服务。追加 `/包名.服务` 查看方法，再追加 `/方法` 发送 JSON 请求。默认使用服务器反射，也可在「服务」中指定本机 .proto 绝对路径，依赖文件放在同目录及其子目录。以 `-bin` 结尾的元数据用 Base64 填写。成功状态码为 0。
+- 支持一元调用与有限的流式调用。客户端流用 JSON 数组，服务端流在结束后一起展示，最多 1024 条，响应上限 4 MiB。没有实时双向流控制台。每次调用会在临时目录启动内嵌的 gRPC 子进程，结束后清理。禁用临时目录执行的策略可能阻止该功能。
+
 ### HTTP 调试
 
 - 「请求体 → 原始文本」支持多行编辑。按 Enter 换行，Ctrl+F 查找，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+Enter 发送。手动点「格式化 JSON」保留大整数和字段顺序，失败时定位错误并保留原文。
 - 切换表单和原始文本后，草稿保留两边的输入。发送时只使用当前选中的请求体。Windows 换行和 LF 换行均可使用，混用时编辑后会统一为 LF。
 
 - 点方法名选择常用方法或输入自定义方法。URL 输入框支持直接粘贴 cURL，只导入不发送。请求头、请求体、认证与选项分开编辑。历史和收藏可以按方法或 URL 搜索。
-- 完整的 JSON 对象或数组响应在 256 KiB 以内自动排版，可以切回原文。复制始终取原始正文。
+- 完整的 JSON 对象或数组响应在 256 KiB 以内自动排版，可以切回原文。正文视图复制原文，响应头视图复制头信息。未截断的正文可以另存为文件，包括二进制内容。
 - Basic 密码和 Bearer 令牌在认证页遮挡。Authorization、Proxy-Authorization、Cookie、X-API-Key 与 X-Auth-Token 请求头默认隐藏值。复制 cURL 仍含认证内容。
 
 - 基于 WinHTTP 的异步发送（独立线程，不阻塞 UI）：支持取消、0.1–300 秒超时（连接超时上限 15 秒）、自动解压（gzip/deflate）、最多 4 MB 响应读取并标记截断、禁止系统代理、重定向开关（默认最多 10 次）、跳过证书校验开关（默认校验）。
-- 请求编辑：方法、URL、可启用/停用的请求头列表、请求体（无 / 原始文本 / 表单编码）、认证（无 / Basic / Bearer）、超时、重定向与证书校验开关；认证与 `Authorization` 请求头冲突会提示。
-- 收到响应后显示状态码、耗时、大小和正文。发生跳转时显示最终 URL，二进制或截断的响应会单独提示。点「响应头」可展开或收起头信息。请求发送中可取消，收起面板后请求仍在后台继续。
+- 请求编辑：方法、URL、可启用/停用的请求头列表、请求体（无 / 原始文本 / 表单编码 / multipart 单文件和普通字段）、认证（无 / Basic / Bearer）、超时、重定向与证书校验开关；认证与 `Authorization` 请求头冲突会提示。
+- 上传文件在本次选择时读取，请求总计最多 4 MiB。文件内容和路径不随请求保存，再次载入后需重新选文件。
+- 收到响应后显示状态码、耗时、大小和正文。发生跳转时显示最终 URL，二进制或截断的响应会单独提示。点「响应头」可展开或收起头信息。请求发送中可取消，最小化后请求继续运行。
 - 请求超时按总耗时计时：到达设定超时时间会中止请求并显示超时错误，不依赖 WinHTTP 默认的分段空闲超时；默认发送 `User-Agent: cliptools/0.1`。
-- cURL 导入/导出：兼容 Bash 与 Windows CMD 引号和续行、常用参数、表单与重复头；在 URL 栏粘贴 cURL 命令时自动识别并替换原有内容，只解析文本，不执行 shell、不读文件、不执行变量/命令替换。
+- cURL 导入/导出：兼容 Bash 与 Windows CMD 引号和续行、常用参数、表单与重复头；在 URL 栏粘贴 cURL 命令时自动识别并保留已有草稿，只解析文本，不执行 shell、不读文件、不执行变量/命令替换。
 - `http_history.json` 按完整请求去重，保留最近 100 条未收藏请求和全部收藏。写入失败时列表恢复到操作前的状态。若历史无法读取，仍可发送请求，程序会保留原文件并在下次发送时重试读取。
-- 当前请求草稿保存在 `http_draft.json`，停止输入短暂空闲后、收起面板或退出时写入，重启后恢复；草稿和历史中的认证信息按明文保存在本地数据目录，不要在共享机器上保存敏感凭据。
+- 各标签的请求草稿、顺序和当前选择保存在 `http_draft.json`，短暂空闲或关闭窗口时写入，重启后恢复。响应和本次选择的文件仅在内存中保留。
+- 项目库、环境、HTTP 草稿、历史和收藏均使用 Windows 当前用户数据保护（DPAPI）整份保存。旧明文文件可直接读取，在各自下次写入时保护。不要将文件直接移到其他账户或用旧版程序覆盖。读取或解密失败时保留原文件。
+- 保护范围仅限上述文件。当前账户下运行的程序仍可能读取内容。剪贴板历史、JSON 草稿、导出的响应和手动复制的 cURL 可能含明文。复制模板不会展开环境变量，直接填写的凭据仍会复制。
 
 ### 草稿保存失败时
 
-JSON 和 HTTP 独立提示并自动重试。文件解除占用后无需再次输入。退出时如果仍无法替换原文件，会尝试在同一数据目录的 `pending/` 中保存最新草稿，下次启动时优先恢复。恢复副本与原文件采用相同的明文格式。整个目录无法写入时，退出前请自行保留尚未保存的内容。
+JSON 和 HTTP 独立提示并自动重试。文件解除占用后无需再次输入。退出时如果仍无法替换原文件，会尝试在同一数据目录的 `pending/` 中保存最新草稿，下次启动时优先恢复。HTTP 恢复副本也由 Windows 当前账户保护。JSON 恢复副本仍为明文。整个目录无法写入时，退出前请自行保留尚未保存的内容。
 
 ### 设置
 
@@ -129,7 +165,7 @@ JSON 和 HTTP 独立提示并自动重试。文件解除占用后无需再次输
 - **平台**：系统适配层只有 Windows 实现（`platform/win/*.c` 与 `package.blood` 中的 `windows: Link`）；macOS 需要补一套 `ct_*` 平台实现，当前在 macOS 上无法构建。
 - **界面**使用单个原生窗口。面板默认大小为 840×680，最小为 560×480，可拖动边缘调整并记住大小。唤醒时按鼠标所在屏幕的工作区和缩放比例调整。
 - **编辑器**：JSON 和 HTTP 原始请求体支持查找，不支持批量替换。
-- **HTTP** 复制响应时只复制正文，不包含响应头。
+- **API** 目前使用本机项目库，断言支持状态码、包含文本及 JSON 字段相等。暂不支持脚本断言、Postman 集合导入、共享同步和 OAuth 授权流程。
 - **剪贴板**：不支持列表右键菜单。批量清空和按日期清理无法撤销。
 
 ## 代码结构
@@ -144,21 +180,29 @@ hotkeys.blood            快捷键解析/校验/冲突检测/Windows 虚拟键�
 store.blood              剪贴板历史（history.json + blobs，去重/收藏/搜索/分页/清理）
 drafts.blood             JSON/HTTP 草稿读写（json_draft.json / http_draft.json）
 clipboard.blood          剪贴板条目捕获与按类型回写
+mcp/                     本机 stdio 服务与工具定义
+platform/grpc/           动态 gRPC 客户端与回环测试
 platform_win.blood       ct_* C 函数的 Blood FFI 声明与缓冲/字符串包装
 platform/win/
   win_clipboard.c         剪贴板富格式/HDROP/PNG+DIB(WIC)、PNG 缩略图 RGBA 解码、开机自启注册表项、命令行参数、前台判断、粘贴模拟、居中、托盘、窗口图标、GUI 子系统指令
+  win_ws.c / win_grpc.c   WebSocket 会话、gRPC 子进程和取消
+  win_library.c           Windows 数据保护、项目库写锁和 MCP 管道
+  win_workspace.c         独立 API 窗口复用、唤醒和 cURL 传输
   win_http.c              异步 WinHTTP 发送、取消、超时、重定向、解压、响应二进制编码
   cliptools.ico           应用原始图标（含 16–256 多尺寸 PNG）
   cliptools_icon.h        从 ico 提取的 32×32 / 64×64 PNG 字节数组（供运行时生成 HICON）
 json/                     无损 JSON AST/解析/格式化、过滤表达式、转义与 TypeScript 类型
 http/
+  library*.blood          项目、环境、版本冲突和持久化保护
+  templates.blood         变量替换与响应断言
   model.blood             请求/认证模型、URL 查询与表单编码
   curl.blood              cURL 导入导出（只解析文本）
   client.blood            请求校验构建、WinHTTP 结果解析、错误文案
   store.blood             HTTP 历史/收藏持久化、请求 JSON 编解码、去重与上限
 ui/
   state.blood             State / Msg 与剪贴板纯状态转换
-  clip_tools.blood        从历史临时打开 JSON 或 cURL、保留及恢复原草稿
+  clip_tools.blood        临时打开 JSON、从剪贴板历史导入 cURL
+  work*.blood             API 窗口、标签、项目树、环境变量与版本同步
   draft_effects.blood     草稿加载、自动保存、失败重试与恢复
   history_effects.blood   历史载入、记录、清理和撤销
   http_state.blood        请求编辑、HTTP 历史与响应预览
@@ -174,7 +218,8 @@ ui/
   widgets.blood           文本/输入框/按钮辅助
 installer/
   cliptools.iss           Inno Setup 安装包脚本（中文界面、当前用户安装、关闭运行中的实例后升级/卸载、清理开机自启项）
-  build-installer.ps1     构建 exe、注入 PE 图标、自动递增版本、编译安装包
+  build-installer.ps1     构建 EXE、注入图标、字体、gRPC 及版本资源，编译安装包
+  package-portable.ps1    归档 EXE、快速上手和第三方许可
   ChineseSimplified.isl   Inno Setup 官方简体中文翻译
 *_tests.blood             各模块单元测试（`blood test` 全部执行）
 package.lock              依赖锁定（Blood 0.0.21 官方包）
@@ -182,12 +227,17 @@ package.lock              依赖锁定（Blood 0.0.21 官方包）
 
 ## 验证
 
-```sh
+```powershell
 blood check
 blood test
 blood lint
-blood build cliptools.main -o ./build/cliptools.exe
+go -C platform/grpc mod verify
+go -C platform/grpc vet ./...
+go -C platform/grpc test ./...
+.\package.cmd -PortableOnly -NoBump
 ```
+
+从 ZIP 解压后，使用隔离的数据目录测试。保持项目库打开，通过 MCP 写入两条仅指向本机测试服务的 GET 请求。先确认没有自动发送，再批测一条成功、一条预期不符的请求。查看失败响应应不增加请求次数。修改断言后按 Ctrl+S，返回结果并复测失败项，核对服务端只收到一次复测。gRPC 回环测试可用 `go -C platform/grpc run ./testdata/health.go` 启动，按输出地址调用，验证后关闭。
 
 - Blood 单元测试覆盖 JSON、cURL、设置、快捷键解析、剪贴板存储与搜索片段、缩略图等比缩放、富文本片段/PNG 尺寸解析、HTTP 请求构建/URL 编码/响应解析、HTTP 历史/收藏、草稿读写和 Windows 平台 FFI 冒烟。
 

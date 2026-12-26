@@ -17,7 +17,7 @@ priv fn sample_request(url: str) -> cliptools.http.HttpRequest {
 
 test "request json round trip keeps every field" {
     let request = sample_request("https://example.com/api?x=1")
-    let json = cliptools.http.request_to_json(request.clone())
+    let json = cliptools.http.request_to_json(request)
     let parsed = cliptools.json.parse(json)?
     if cliptools.http.request_from_json(parsed) is .Some(back) {
         assert back.method == request.method
@@ -42,14 +42,38 @@ test "request json round trip keeps every field" {
     }
 }
 
+test "legacy history and favorites get protected together without modifying data on open" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-legacy-http")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "http_history.json")
+        let old = r#"{"version":1,"entries":[{"id":4,"favorite":true,"request":{"url":"https://example.org/history","headers":[{"name":"Authorization","value":"header-value"}]}}]}"#
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(old))?
+        let store = HttpStore.open(dir)?
+        assert store.favorite_count() == 1i64 && store.entries[0].id == 4i64
+        assert std.sys.Fs.read_text(file)? == old
+        let _ = store.record(sample_request("https://example.org/next"), HttpContext {}, 1i64, "saved")?
+        let disk = std.sys.Fs.read_text(file)?
+        assert disk.contains("\"protected\":") && !disk.contains("header-value") && !disk.contains("example.org")
+        let back = HttpStore.open(dir)?
+        assert back.entries.len() == 2u64 && back.favorite_count() == 1i64
+        assert back.entries[1].request.headers[0].value == "header-value"
+        let damaged = r#"{"version":1,"protected":"AAAA","entries":[]}"#
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(damaged))?
+        assert (try { let _ = HttpStore.open(dir)?; false } catch { HttpStoreError { .. } => true })
+        assert std.sys.Fs.read_text(file)? == damaged
+    }
+}
+
 test "history dedupes, keeps favorites and enforces the limit" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-http-history")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
-        let store = cliptools.http.HttpStore.open(dir.clone())?
-        let first = store.record(sample_request("https://example.com/a"), 10i64, "2026-01-01 00:00")?
-        let again = store.record(sample_request("https://example.com/a"), 20i64, "2026-01-01 00:01")?
+        let store = cliptools.http.HttpStore.open(dir)?
+        let first = store.record(sample_request("https://example.com/a"), HttpContext {}, 10i64, "2026-01-01 00:00")?
+        let again = store.record(sample_request("https://example.com/a"), HttpContext {}, 20i64, "2026-01-01 00:01")?
         assert again.id == first.id
         assert store.entries.len() == 1u64
         assert store.entries[0u64].created_at == 20i64
@@ -62,7 +86,7 @@ test "history dedupes, keeps favorites and enforces the limit" {
         }
         for i in 0..105u64 {
             let request = sample_request("https://example.com/${i}")
-            let _ = store.record(request, (100i64 + i.to_i64()), "2026-01-01 00:02")?
+            let _ = store.record(request, HttpContext {}, (100i64 + i.to_i64()), "2026-01-01 00:02")?
         }
         assert store.entries.len() == 101u64
         assert store.favorite_count() == 1i64
@@ -80,30 +104,30 @@ test "history dedupes, keeps favorites and enforces the limit" {
 }
 
 test "history compares structured requests even when form fields contain separators" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-http-identity")?
         defer std.r#test.TempDir.close_quiet(move tmp)
-        let store = cliptools.http.HttpStore.open(std.r#test.TempDir.path(tmp).clone())?
+        let store = cliptools.http.HttpStore.open(std.r#test.TempDir.path(tmp))?
         let request = sample_request("https://example.org/submit")
         request.form = [cliptools.http.Pair { name: "one", value: "two\u{2}three", enabled: true }]
-        let first = store.record(request, 1i64, "first")?
+        let first = store.record(request, HttpContext {}, 1i64, "first")?
         request.form = [cliptools.http.Pair { name: "one\u{2}two", value: "three", enabled: true }]
-        let second = store.record(request, 2i64, "second")?
+        let second = store.record(request, HttpContext {}, 2i64, "second")?
         assert first.id != second.id && store.entries.len() == 2u64
         let _ = store.toggle_favorite(second.id)?
-        let again = store.record(request, 3i64, "again")?
+        let again = store.record(request, HttpContext {}, 3i64, "again")?
         assert again.id == second.id && again.favorite && store.entries.len() == 2u64
     }
 }
 
 test "failed HTTP history edits cannot leak into the next successful write" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-http-rollback")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
         let store = cliptools.http.HttpStore.open(dir)?
-        let first = store.record(sample_request("https://example.org/a"), 1i64, "a")?
-        let second = store.record(sample_request("https://example.org/b"), 2i64, "b")?
+        let first = store.record(sample_request("https://example.org/a"), HttpContext {}, 1i64, "a")?
+        let second = store.record(sample_request("https://example.org/b"), HttpContext {}, 2i64, "b")?
         let path = store.path.clone()
         store.path = dir.clone()
         let deleted = try { store.delete(second.id)? } catch { cliptools.http.HttpStoreError { .. } => false }
@@ -113,7 +137,7 @@ test "failed HTTP history edits cannot leak into the next successful write" {
         let cleared = try { store.clear_unfavorited()?; true } catch { cliptools.http.HttpStoreError { .. } => false }
         assert !cleared && store.entries.len() == 2u64
         for url in ["https://example.org/a", "https://example.org/c"] {
-            let recorded = try { let _ = store.record(sample_request(url), 3i64, "c")?; true } catch { cliptools.http.HttpStoreError { .. } => false }
+            let recorded = try { let _ = store.record(sample_request(url), HttpContext {}, 3i64, "c")?; true } catch { cliptools.http.HttpStoreError { .. } => false }
             assert !recorded && store.next_id == 3i64 && store.entries.len() == 2u64
             assert store.entries[0].id == second.id && store.entries[1].created_at == 1i64
         }

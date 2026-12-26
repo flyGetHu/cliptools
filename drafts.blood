@@ -12,6 +12,24 @@ pub struct JsonDraft {
     pub original: Option<str> = .None
 }
 
+@derive(Eq)
+pub struct HttpDraft {
+    pub request: cliptools.http.HttpRequest = cliptools.http.HttpRequest {}
+    pub context: cliptools.http.HttpContext = cliptools.http.HttpContext {}
+    pub baseline: Option<cliptools.http.SavedRequest> = .None
+    pub dirty: bool = false
+    pub timeout: Option<str> = .None
+    pub selected: Option<u64> = .None
+    pub folder: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct HttpWorkDraft {
+    pub current: HttpDraft = HttpDraft {}
+    pub active: u64 = 0u64
+    pub others: Vec<HttpDraft> = []
+}
+
 priv fn write_draft(path: str, text: str) needs { std.sys.Fs } fails { DraftError } {
     try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } =>
         fail DraftError { message: "写入草稿文件失败" }
@@ -29,26 +47,90 @@ priv fn json_string(value: cliptools.json.Value) -> Option<str> {
     }
 }
 
-pub fn save_http_draft(data_dir: str, request: cliptools.http.HttpRequest) needs { std.sys.Fs } fails { DraftError } {
+priv fn draft_fields(mut out: str, draft: HttpDraft) {
+    out.push("\"request\":")
+    out.push(cliptools.http.request_to_json(draft.request))
+    out.push(",\"context\":")
+    out.push(cliptools.http.context_to_json(draft.context))
+    out.push(",\"dirty\":")
+    out.push(if draft.dirty { "true" } else { "false" })
+    if draft.baseline is .Some(base) {
+        out.push(",\"baseline\":")
+        out.push(cliptools.http.saved_request_to_json(base))
+    }
+    if draft.timeout is .Some(value) {
+        out.push(",\"timeoutText\":")
+        out.push(cliptools.json_quote(value))
+    }
+    if draft.selected is .Some(index) { out.push(",\"selected\":$index") }
+    if draft.folder is .Some(folder) {
+        out.push(",\"folder\":")
+        out.push(cliptools.json_quote(folder))
+    }
+}
+
+pub fn save_http_work(data_dir: str, work: HttpWorkDraft) needs { std.sys.Fs, Win } fails { DraftError } {
+    if work.active > work.others.len() { fail DraftError { message: "当前标签位置无效" } }
     try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail DraftError { message: "创建数据目录失败" }
     }
-    let out = "{\"version\":1,\"request\":"
-    out.push(cliptools.http.request_to_json(request))
+    // Keep the active request at the original location for single-tab readers.
+    let out = "{\"version\":1,"
+    draft_fields(mut out, work.current)
+    if !work.others.is_empty() {
+        out.push(",\"active\":")
+        std.text.push_u64(mut out, work.active)
+        out.push(",\"others\":[")
+        for i in 0u64..work.others.len() {
+            if i > 0u64 { out.push(",") }
+            out.push("{")
+            draft_fields(mut out, work.others[i])
+            out.push("}")
+        }
+        out.push("]")
+    }
     out.push("}\n")
-    write_draft(std.path.join(data_dir, "http_draft.json"), out)?
+    let protected = try { cliptools.http.protect_http_document(out)? } catch {
+        cliptools.http.HttpStoreError { message } => fail DraftError { message }
+    }
+    write_draft(std.path.join(data_dir, "http_draft.json"), protected)?
 }
 
-pub fn load_http_draft(data_dir: str) -> Option<cliptools.http.HttpRequest> needs { std.sys.Fs } {
-    let text = read_draft(std.path.join(data_dir, "http_draft.json"))
-    if text.trim().len == 0u64 { return .None }
-    let parsed = try { Option.Some(cliptools.json.parse(text)?) } catch { cliptools.json.Error { .. } => .None }
-    if parsed is .Some(value) {
-        if cliptools.json.Value.object_get(value, "request") is .Some(request_value) {
-            return cliptools.http.request_from_json(request_value)
-        }
+pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs, Win } fails { DraftError } {
+    let draft = try {
+        let file = std.path.join(data_dir, "http_draft.json")
+        let text = cliptools.http.read_http_file(file)? ?? return .None
+        cliptools.http.read_http_document(text, true)?
+    } catch { cliptools.http.HttpStoreError { message } => fail DraftError { message } }
+    let result = HttpWorkDraft { current: parse_draft(draft)? }
+    let invalid = DraftError { message: "标签列表格式异常，已保留原文件" }
+    if draft.object_get("active") is .Some(index) {
+        let .Number { value } = index else { fail invalid }
+        result.active = std.text.parse_u64(value) ?? fail invalid
+        let .Array { items } = draft.object_get("others") ?? fail invalid else { fail invalid }
+        if result.active > items.len() { fail invalid }
+        for item in items { result.others.push(parse_draft(item)?) }
+    } else if draft.object_get("others") is .Some(_) { fail invalid }
+    .Some(result)
+}
+
+priv fn parse_draft(draft: cliptools.json.Value) -> HttpDraft fails { DraftError } {
+    let value = draft.object_get("request") ?? fail DraftError { message: "草稿缺少请求" }
+    let request = cliptools.http.request_from_json(value) ?? fail DraftError { message: "草稿请求格式异常" }
+    let invalid = DraftError { message: "草稿项目格式异常" }
+    let context = cliptools.http.context_from_json(draft) ?? fail invalid
+    let result = HttpDraft { request, context }
+    if draft.object_get("dirty") is .Some(flag) { result.dirty = cliptools.http.bool_of(flag) ?? fail invalid }
+    else { result.dirty = result.context.path.is_empty() && result.request != cliptools.http.HttpRequest {} }
+    if draft.object_get("baseline") is .Some(base) {
+        let saved = cliptools.http.saved_request_from_json(base) ?? fail invalid
+        if saved.path != result.context.path { fail invalid }
+        result.baseline = .Some(saved)
     }
-    .None
+    if draft.object_get("timeoutText") is .Some(text) { result.timeout = .Some(json_string(text) ?? fail invalid) }
+    if draft.object_get("selected") is .Some(index) { result.selected = .Some(cliptools.http.u64_of(index) ?? fail invalid) }
+    if draft.object_get("folder") is .Some(folder) { result.folder = .Some(json_string(folder) ?? fail invalid) }
+    result
 }
 
 pub fn save_json_draft(data_dir: str, text: str, expr: str, original: Option<str>) needs { std.sys.Fs } fails { DraftError } {

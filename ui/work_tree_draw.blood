@@ -1,0 +1,212 @@
+namespace cliptools.ui
+
+priv const TREE_PROJECTS: u64 = 0u64
+priv const TREE_UPDATES: u64 = 1u64
+
+pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
+    let dark = s.dark_mode
+    let inside = width - 20.0
+    let panel = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(10.0) })
+    v.col("work_tree", ui.Box { w: .Fixed { pt: width }, h: .Fill, gap: 8.0, style: panel }, { mut v =>
+        let choice = if s.tree.updates { TREE_UPDATES } else { TREE_PROJECTS }
+        mac_segments(mut v, "views", ["项目", "Agent 更新"], choice, inside, dark,
+            |index| Msg.WorkTree { action: .View { updates: index == TREE_UPDATES } })
+        if !s.api.load_error.is_empty() {
+            let st = error_style(mut v, dark)
+            v.text("error", "项目库读取失败", st)
+            api_button(mut v, "manage", "查看项目库", .Secondary, .Browse, dark)
+        } else if s.tree.updates {
+            draw_changes(mut v, s, t, inside)
+            api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, dark)
+        } else {
+            let spec = field_spec(mut v, t, .Fill)
+            v.field("search", "搜索请求或 URL", s.tree.search, spec, |move value| .WorkTree { action: .Search { value } })
+            v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Noop)
+            if s.tree.search.trim().is_empty() { draw_projects(mut v, s, t, inside) }
+            else { draw_matches(mut v, s, t, inside) }
+            api_button(mut v, "manage", "管理项目", .Ghost, .Browse, dark)
+        }
+    })
+}
+
+priv fn row_ink(mut v: ui.View<Msg>, t: ui.Theme, selected: bool) -> ui.StyleId {
+    let tint = ui.Color.over_srgb(t.surface, t.accent, 0.13)
+    v.style(ui.Style {
+        bg: .Some(if selected { tint } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.06) })
+        radius: 6.0
+        pad: ui.Insets.xy(4.0, 3.0)
+    })
+}
+
+priv fn tree_indent(depth: u64) -> f32 {
+    std.num.min(depth, 5u64).to_f32() * 8.0
+}
+
+priv fn tree_text(label: str, width: f32) -> str {
+    fit_line(label, std.num.max(4.0f32, width / 7.0).to_u64())
+}
+
+priv fn tree_button(mut v: ui.View<Msg>, key: str, label: str, dark: bool, move action: TreeMsg) {
+    let t = panel_theme(dark)
+    let st = v.style(ui.Style {
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.12))
+        pressed_bg: .Some(t.border)
+        color: .Some(accent_ink(dark))
+        radius: 5.0
+        focus_for: v.scope_id().child(key)
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+    })
+    v.button_box(key, label, .Fixed { pt: 34.0 }, .Fixed { pt: 24.0 }, st, .WorkTree { action })
+    v.describe(ui.SELECTABLE, label.clone())
+}
+
+priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
+    let rows = project_tree(s.api.library, s.tree)
+    let busy = tree_busy(s)
+    v.scroll("folders", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, { mut v =>
+        if rows.is_empty() {
+            section_label(mut v, "empty", "还没有项目", t)
+            small_label(mut v, "hint", "保存请求即可创建项目。", t)
+            if !s.http_url.is_empty() { api_button(mut v, "save", "保存当前请求", .Secondary, .Save, s.dark_mode) }
+            api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, s.dark_mode)
+        }
+        for branch in rows {
+            let path = branch.prefix[0u64..branch.prefix.len - 1u64]
+            let indent = tree_indent(branch.depth)
+            let root = branch.depth == 0u64
+            let key = "folder_${path}"
+            let actions = !busy && (width >= 202.0 || v.hover_within(v.scope_id().child(key)))
+            let can_review = actions && branch.count > 0u64
+            let st = row_ink(mut v, t, false)
+            v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, style: st, align: .Center, gap: 1.0 }, { mut v =>
+                if indent > 0.0 { v.spacer("indent", .Fixed { pt: indent }, .Fixed { pt: 1.0 }) }
+                v.row("folder", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0 }, { mut v =>
+                    v.on_click(.WorkTree { action: .Toggle { path: path.clone() } })
+                    icon(mut v, if branch.collapsed { .ChevronRight } else { .ChevronDown }, t.muted)
+                    let face = if root { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+                    let label = text_style(mut v, t.text, 13.0, face)
+                    let buttons = if can_review { 70.0f32 } else if actions { 35.0f32 } else { 0.0f32 }
+                    let name = tree_text(file_basename(path), width - indent - buttons - 34.0)
+                    v.text_box("name", name, .Fill, .Fixed { pt: 20.0 }, label)
+                    v.describe(ui.SELECTABLE, path.clone())
+                })
+                if can_review { tree_button(mut v, "test", "批测", s.dark_mode, .Review { folder: path.clone() }) }
+                if actions { tree_button(mut v, "new", "新建", s.dark_mode, .New { folder: path.clone() }) }
+            })
+            if !branch.collapsed {
+                for i in branch.entries {
+                    let entry = s.api.library.entries[i]
+                    let active = s.api.loaded.path == entry.path
+                    draw_tree_entry(mut v, s, t, entry, active, width, tree_indent(branch.depth + 1u64), false)
+                }
+            }
+        }
+    })
+}
+
+priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: cliptools.http.SavedRequest,
+        selected: bool, width: f32, indent: f32, detail: bool) {
+    let st = row_ink(mut v, t, selected)
+    let method = entry.request.method
+    let busy = tree_busy(s)
+    v.row("request_${entry.path}", ui.Box { w: .Fill, align: .Center, gap: 4.0, style: st }, { mut v =>
+        if !busy { v.on_click(.WorkTree { action: .Open { path: entry.path.clone() } }) }
+        if indent > 0.0 { v.spacer("indent", .Fixed { pt: indent }, .Fixed { pt: 1.0 }) }
+        let ink = text_style(mut v, method_ink(s.dark_mode, method), 11.0, ui.FACE_SEMIBOLD)
+        let verb = if method == "GRPC" { "gRPC" } else { fit_line(method, 7u64) }
+        v.text_box("method", verb, .Fixed { pt: 47.0 }, .Fixed { pt: 18.0 }, ink)
+        v.col("item", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
+            let color = if busy { t.muted } else if selected { accent_ink(s.dark_mode) } else { t.text }
+            let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+            let title = text_style(mut v, color, 12.5, face)
+            let space = width - indent - 70.0
+            v.text_box("name", tree_text(file_basename(entry.path), space), .Fill, .Fixed { pt: 20.0 }, title)
+            if detail { small_label(mut v, "folder", tree_text(parent_folder(entry.path), space), t) }
+        })
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, entry.path.clone())
+    })
+}
+
+priv fn draw_matches(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
+    let matches = tree_matches(s.api.library, s.tree.search)
+    let count = matches.len()
+    let cursor = if count == 0u64 { 0u64 } else { std.num.min(s.tree.cursor, count - 1u64) }
+    if count > 0u64 && !tree_busy(s) {
+        let up = if cursor == 0u64 { count - 1u64 } else { cursor - 1u64 }
+        let down = if cursor + 1u64 == count { 0u64 } else { cursor + 1u64 }
+        let selected = s.api.library.entries[matches[cursor]].path.clone()
+        v.on_key(ui.KeyIn.Up, ui.Mods {}, .WorkTree { action: .Select { index: up } })
+        v.on_key(ui.KeyIn.Down, ui.Mods {}, .WorkTree { action: .Select { index: down } })
+        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .WorkTree { action: .Open { path: selected } })
+    }
+    v.on_key(ui.KeyIn.Escape, ui.Mods {}, .WorkTree { action: .Search { value: "" } })
+    v.row("summary", ui.Box { w: .Fill, align: .Center }, { mut v =>
+        let hint = if count == 0u64 { "未找到请求" } else if width < 200.0 { "${cursor + 1u64} / ${count}" }
+            else { "${cursor + 1u64} / ${count}   Enter 打开" }
+        let ink = text_style(mut v, t.muted, 11.5, ui.FACE_REGULAR)
+        v.text_box("count", hint, .Fill, .Fixed { pt: 19.0 }, ink)
+        if count > 0u64 && !tree_busy(s) {
+            let paths: Vec<str> = []
+            for index in matches { paths.push(s.api.library.entries[index].path.clone()) }
+            tree_button(mut v, "test", "批测", s.dark_mode, .Batch { paths, label: "搜索结果" })
+        }
+        tree_button(mut v, "reset", "清空", s.dark_mode, .Search { value: "" })
+    })
+    v.scroll("matches_${cursor}", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }, { mut v =>
+        for position in 0u64..count {
+            // Rotate the keyboard selection to the top, even for very long result lists.
+            let i = (cursor + position) % count
+            draw_tree_entry(mut v, s, t, s.api.library.entries[matches[i]], i == cursor, width, 0.0, true)
+        }
+    })
+}
+
+priv fn draw_changes(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
+    let rows = change_batches(s.api.library)
+    let busy = tree_busy(s)
+    v.scroll("changes", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }, { mut v =>
+        if rows.is_empty() {
+            section_label(mut v, "empty", "暂无 Agent 更新", t)
+            small_label(mut v, "hint", "接入后可在这里打开用例。", t)
+        }
+        for i in 0u64..rows.len() {
+            let row = rows[i]
+            let task = if row.group.is_empty() { row.project.clone() } else { "${row.project} / ${row.group}" }
+            let age = relative_time(s.clock_ms, row.at_ms.to_i64())
+            let heading = if i == 0u64 { "本次" } else { "之前" }
+            let paths: Vec<str> = []
+            for j in row.entries { paths.push(s.api.library.updates[j].path.clone()) }
+            v.col_ix(i, ui.Box { w: .Fill, gap: 3.0 }, { mut v =>
+                v.row("summary", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                    let label = text_style(mut v, t.muted, 11.5, ui.FACE_MEDIUM)
+                    let detail = tree_text("${heading} · ${paths.len()} 条  ${age}", width - 42.0)
+                    v.text_box("time", detail, .Fill, .Fixed { pt: 19.0 }, label)
+                    if !busy {
+                        tree_button(mut v, "review", "批测", s.dark_mode,
+                            .Batch { paths: paths.clone(), label: "Agent · ${task}" })
+                    }
+                })
+                section_label(mut v, "group", tree_text(task, width - 8.0), t)
+                for j in row.entries {
+                    let update = s.api.library.updates[j]
+                    let active = s.api.loaded.path == update.path
+                    let st = row_ink(mut v, t, active)
+                    v.row_ix(j, ui.Box { w: .Fill, gap: 6.0, align: .Center, style: st }, { mut v =>
+                        if !busy { v.on_click(.WorkTree { action: .Open { path: update.path.clone() } }) }
+                        let ink = if update.created { ok_style(mut v, s.dark_mode) }
+                            else { text_style(mut v, accent_ink(s.dark_mode), 12.0, ui.FACE_MEDIUM) }
+                        v.text("status", if update.created { "新增" } else { "更新" }, ink)
+                        v.col("case", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
+                            let title = text_style(mut v, t.text, 12.5, ui.FACE_MEDIUM)
+                            v.text_box("name", tree_text(file_basename(update.path), width - 52.0), .Fill, .Fixed { pt: 20.0 }, title)
+                            let folder = parent_folder(update.path)
+                            if folder != row.project { small_label(mut v, "folder", tree_text(folder, width - 52.0), t) }
+                        })
+                        v.describe(ui.SELECTABLE, update.path.clone())
+                    })
+                }
+            })
+        }
+    })
+}

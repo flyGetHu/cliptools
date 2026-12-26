@@ -3,6 +3,9 @@ namespace cliptools
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         provide { cliptools.Win } {
+            if cliptools.has_arg("--mcp") {
+                return cliptools.mcp.run(cliptools.ui.data_directory())
+            }
             cliptools.ui.run()
         }
     }

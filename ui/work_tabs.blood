@@ -1,0 +1,288 @@
+namespace cliptools.ui
+
+pub enum TabMsg {
+    Open { path: str }
+    New { folder: str }
+    Select { index: u64 }
+    Next
+    Previous
+    Close
+    Discard
+    Cancel
+}
+
+// The live editor occupies the gap at active. Only inactive editors are
+// stored here, so a keystroke never needs to synchronize two copies.
+pub struct WorkTabs {
+    pub active: u64 = 0u64
+    pub others: Vec<WorkTab> = []
+    pub pending: Option<TabMsg> = .None
+    pub confirm_close: bool = false
+}
+
+pub struct WorkTab {
+    pub draft: cliptools.HttpDraft
+    pub upload: Option<cliptools.http.Upload> = .None
+    pub env: Option<cliptools.http.Environment> = .None
+    pub user: str = ""
+    pub pass: str = ""
+    pub token: str = ""
+    pub field: str = ""
+    pub response: Option<cliptools.http.HttpResponse> = .None
+    pub pretty: Option<str> = .None
+    pub raw: bool = false
+    pub headers: bool = false
+    pub expanded: bool = false
+    pub finding: bool = false
+    pub find_text: str = ""
+    pub body_finding: bool = false
+    pub body_text: str = ""
+    pub error: str = ""
+    pub body_error: str = ""
+    pub message: str = ""
+    pub result: str = ""
+    pub frame_count: u64 = 0u64
+    pub history: u64 = HTTP_LIST_RESPONSE
+    pub search: str = ""
+    pub selected: i64 = 0i64
+    pub first: u64 = 0u64
+}
+
+priv fn tab_env(api: ApiPanel) -> Option<cliptools.http.Environment> {
+    if env_index(api) is .Some(index) { return .Some(api.library.envs[index].clone()) }
+    .None
+}
+
+priv fn park_editor(mut s: State) {
+    let tab = WorkTab {
+        draft: editor_draft(s)
+        env: tab_env(s.api)
+        upload: std.mem.take(mut s.api.upload)
+        user: if s.http_auth_kind == AUTH_BASIC { "" } else { std.mem.take(mut s.http_auth_user) }
+        pass: if s.http_auth_kind == AUTH_BASIC { "" } else { std.mem.take(mut s.http_auth_pass) }
+        token: if s.http_auth_kind == AUTH_BEARER { "" } else { std.mem.take(mut s.http_auth_token) }
+        field: s.api.file_field.clone()
+        response: std.mem.take(mut s.http_response)
+        pretty: std.mem.take(mut s.http_pretty)
+        raw: s.http_raw, headers: s.http_show_headers, expanded: s.http_request_expanded
+        finding: s.resp_finding, find_text: std.mem.take(mut s.resp_find_text)
+        body_finding: s.body_finding, body_text: std.mem.take(mut s.body_find_text)
+        error: std.mem.take(mut s.http_error), body_error: std.mem.take(mut s.body_error)
+        message: std.mem.take(mut s.http_message), result: std.mem.take(mut s.api.result)
+        frame_count: s.api.ws_count
+        history: s.http_list_mode, search: std.mem.take(mut s.http_search)
+        selected: s.http_list_selected, first: s.http_list_window_start
+    }
+    let active = s.tabs.active
+    s.tabs.others.insert(active, move tab) ?? return
+}
+
+priv fn clear_tab_view(mut s: State) {
+    s.tabs.confirm_close = false
+    s.tree_open = false
+    s.work.conflict = ""
+    s.work.deferred = false
+    s.http_method_more = false
+    s.http_response = .None
+    s.http_pretty = .None
+    s.http_raw = false
+    s.http_error = ""
+    s.http_message = ""
+    s.resp_find_text = ""
+    s.resp_finding = false
+    s.resp_find_next = false
+    s.body_find_text = ""
+    s.http_search = ""
+    s.http_list_selected = 0i64
+    s.http_list_window_start = 0u64
+    s.api.ws_count = 0u64
+    s.api.ws_vars = []
+    s.api.sent_status = ""
+    s.api.sent_text = ""
+    s.api.sent_json = cliptools.http.JsonCheck {}
+    s.api.error = ""
+}
+
+// Reuse the initial pristine GET tab instead of creating a blank neighbour.
+priv fn pristine_tab(s: State) -> bool {
+    !s.api.dirty && s.api.loaded.path.is_empty() && s.http_url.is_empty() &&
+        s.http_method == "GET" && s.http_body.is_empty() && s.http_headers.is_empty() &&
+        s.http_form.is_empty() && s.api.query.is_empty() && s.http_auth_kind == AUTH_NONE &&
+        s.api.upload is .None && s.http_response is .None && s.api.expect_status.is_empty() &&
+        s.api.expect_text.is_empty() && s.api.json_check.path.is_empty()
+}
+
+priv fn prepare_import_tab(mut s: State) {
+    // A cURL paste or history load can share a frame with Ctrl+Enter.
+    // Dispatching the old intent against the imported URL is never valid.
+    s.http_pending_send = false
+    if !pristine_tab(s) {
+        park_editor(mut s)
+        s.tabs.active = s.tabs.others.len()
+    }
+    clear_tab_view(mut s)
+    schedule_http_draft(mut s)
+}
+
+priv fn resume_editor(mut s: State, index: u64) {
+    let tab = s.tabs.others.remove(index) ?? return
+    s.tabs.active = index
+    clear_tab_view(mut s)
+    restore_draft(mut s, tab.draft)
+    // Inactive credentials are transient. A restored draft contains only
+    // the authentication settings needed by the selected method.
+    if s.http_auth_kind != AUTH_BASIC {
+        s.http_auth_user = tab.user
+        s.http_auth_pass = tab.pass
+    }
+    if s.http_auth_kind != AUTH_BEARER { s.http_auth_token = tab.token }
+    if s.http_body_type != BODY_MULTIPART && !tab.field.is_empty() { s.api.file_field = tab.field }
+    s.http_request_expanded = tab.expanded
+    s.body_find_text = tab.body_text
+    s.body_finding = tab.body_finding
+    s.body_error = tab.body_error
+    s.http_search = tab.search
+    s.http_list_mode = tab.history
+    s.http_list_selected = tab.selected
+    s.http_list_window_start = tab.first
+    if s.http_list_mode != HTTP_LIST_RESPONSE { refresh_http_list(mut s) }
+    let changed = tab.env != tab_env(s.api)
+    if changed && (tab.response is .Some(_) || tab.upload is .Some(_)) {
+        s.http_message = "环境已切换，请重新选择文件或发送请求"
+    } else {
+        s.api.upload = tab.upload
+        s.http_response = tab.response
+        s.http_pretty = tab.pretty
+        s.http_raw = tab.raw
+        s.http_show_headers = tab.headers
+        s.resp_finding = tab.finding
+        s.resp_find_text = tab.find_text
+        s.http_error = tab.error
+        s.http_message = tab.message
+        s.api.result = tab.result
+        s.api.ws_count = tab.frame_count
+    }
+    s.focus_field_ticks = 2u64
+    tab_activated(mut s)
+    schedule_http_draft(mut s)
+}
+
+priv fn select_tab(mut s: State, index: u64) {
+    if index > s.tabs.others.len() { return }
+    if s.tabs.active == index {
+        s.api.page = .Editor
+        s.tree_open = false
+        if !s.api.loaded.path.is_empty() { s.api.folder = parent_folder(s.api.loaded.path) }
+        s.tabs.confirm_close = false
+        tab_activated(mut s)
+        return
+    }
+    park_editor(mut s)
+    resume_editor(mut s, index)
+}
+
+priv fn open_request(mut s: State, path: str, folder: Option<str>) {
+    if !path.is_empty() {
+        if path == s.api.loaded.path {
+            let active = s.tabs.active
+            select_tab(mut s, active)
+            return
+        }
+        for i in 0u64..s.tabs.others.len() {
+            if s.tabs.others[i].draft.context.path == path {
+                let index = if i < s.tabs.active { i } else { i + 1u64 }
+                select_tab(mut s, index)
+                return
+            }
+        }
+        let found = for entry in s.api.library.entries {
+            if entry.path == path { break true }
+        } else { false }
+        if !found { s.api.error = "请求已移除，请重新选择"; return }
+    }
+    if path.is_empty() || !pristine_tab(s) {
+        park_editor(mut s)
+        s.tabs.active = s.tabs.others.len()
+    }
+    clear_tab_view(mut s)
+    if folder is .Some(name) { s.api.folder = name.clone() }
+    load_saved(mut s, path)
+    tab_activated(mut s)
+}
+
+priv fn close_editor(mut s: State) {
+    let count = s.tabs.others.len()
+    if count == 0u64 {
+        clear_tab_view(mut s)
+        load_saved(mut s, "")
+        tab_activated(mut s)
+    } else {
+        let index = std.num.min(s.tabs.active, count - 1u64)
+        resume_editor(mut s, index)
+    }
+}
+
+priv fn open_work_tab(mut s: State, path: str) {
+    work_tab_update(mut s, .Open { path: path.clone() })
+}
+
+priv fn work_tab_update(mut s: State, move action: TabMsg) {
+    s.tabs.pending = .Some(action)
+}
+
+// Run only after Editors.read_input drains the current native controls.
+// Closing or switching inside update could otherwise lose the last keystroke.
+pub fn apply_work_tab(mut s: State) -> bool {
+    let .Some(action) = std.mem.take(mut s.tabs.pending) else { return false }
+    if action is .Cancel { s.tabs.confirm_close = false; return true }
+    if s.http_sending || s.http_pending_send || s.suite.active || s.api.ws_state != WS_IDLE {
+        s.http_message = "请先等待请求完成或断开连接，再切换标签"
+        return true
+    }
+    if s.api.pick_file || s.api.export || s.api.commit || s.http_pending_load != 0i64 || s.pending_import_curl {
+        s.http_message = "当前操作完成后再切换标签"
+        return true
+    }
+    let active = s.tabs.active
+    let last = s.tabs.others.len()
+    match action {
+        .Open { path } => open_request(mut s, path, .None)
+        .New { folder } => open_request(mut s, "", .Some(folder.clone()))
+        .Select { index } => select_tab(mut s, index)
+        .Next => select_tab(mut s, if active == last { 0u64 } else { active + 1u64 })
+        .Previous => select_tab(mut s, if active == 0u64 { last } else { active - 1u64 })
+        .Close => {
+            if s.api.dirty { s.tabs.confirm_close = true }
+            else { close_editor(mut s) }
+        }
+        .Discard => if s.tabs.confirm_close { close_editor(mut s) }
+        .Cancel => ()
+    }
+    true
+}
+
+priv fn remap_tabs(mut s: State, old: str, next: str) {
+    for tab in mut s.tabs.others {
+        let path = remap_path(tab.draft.context.path, old, next)
+        if path != tab.draft.context.path {
+            tab.draft.context.path = path.clone()
+            if tab.draft.baseline is .Some(base) {
+                let updated = base.clone()
+                updated.path = path
+                tab.draft.baseline = .Some(updated)
+            }
+        }
+        if tab.draft.context.project == old {
+            tab.draft.context.project = next.clone()
+            if tab.env is .Some(env) {
+                let renamed = env.clone()
+                renamed.project = next.clone()
+                tab.env = .Some(renamed)
+            }
+        }
+        if tab.draft.folder is .Some(folder) {
+            let updated = remap_path(folder, old, next)
+            tab.draft.folder = .Some(updated)
+        }
+    }
+}

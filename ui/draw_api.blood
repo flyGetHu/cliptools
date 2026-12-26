@@ -1,0 +1,122 @@
+namespace cliptools.ui
+
+priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let hover = v.style(ui.Style {
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.11))
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    let accent = v.style(ui.Style { bg: .Some(t.border) })
+    v.spacer_styled("rule", .Fill, .Fixed { pt: 1.0 }, accent)
+    section_label(mut v, "heading", "快速开始", t)
+    for method in ["POST", "WS", "GRPC"] {
+        let note = if method == "POST" { "发送 JSON 请求" } else if method == "WS" { "连接服务器，收发文本消息" } else { "发现服务或通过 .proto 调用方法" }
+        let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
+        v.row(method, ui.Box { w: .Fill, align: .Center, gap: 12.0, style: hover }, { mut v =>
+            v.on_click(msg.clone())
+            let ink = text_style(mut v, method_ink(s.dark_mode, method), 13.0, ui.FACE_SEMIBOLD)
+            v.text_box("label", method_label(method), .Fixed { pt: 84.0 }, .Hug, ink)
+            small_label(mut v, "note", note, t)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            action_button(mut v, "create", "使用", .Secondary, false, msg.clone(), s.dark_mode)
+        })
+    }
+}
+
+priv fn draw_upload(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    v.row("upload", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+        small_label(mut v, "field", "文件字段", t)
+        let spec = field_spec(mut v, t, .Fixed { pt: 104.0 })
+        v.field("name", "file", s.api.file_field, spec, |move value| .Api { action: .FileField { value } })
+        if s.api.upload is .Some(file) {
+            small_label(mut v, "file", fit_line(file.name, 19u64), t)
+            api_button(mut v, "remove", "移除", .Ghost, .DropFile, s.dark_mode)
+        }
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        api_button(mut v, "pick", "选择文件", .Secondary, .PickFile, s.dark_mode)
+    })
+    small_label(mut v, "note", "请求总计最多 4 MiB。文件只用于当前请求，重新载入后需再次选择。", t)
+}
+
+priv fn draw_parameters(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if s.http_method == "GRPC" {
+        section_label(mut v, "lookup", "发现服务和方法", t)
+        small_label(mut v, "service", "仅填写主机和端口后点「调用」查看服务。在地址后加 /包名.服务 查看方法。", t)
+        small_label(mut v, "tls", "grpc:// 使用明文连接，grpcs:// 使用 TLS。流式输入用 JSON 数组。", t)
+        section_label(mut v, "schema", "本地 .proto 文件", t)
+        let spec = field_spec(mut v, t, .Fill)
+        let path = if proto_index(s) is .Some(i) { s.http_headers[i].value.clone() } else { "" }
+        v.field("file", "输入 .proto 绝对路径，留空时使用服务器反射", path, spec, |move value| .Api { action: .Proto { value } })
+        return
+    }
+    v.row("top", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
+        small_label(mut v, "hint", "修改参数会同步更新地址中的查询字符串", t)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        api_button(mut v, "new", "添加参数", .Secondary, .AddQuery, s.dark_mode)
+    })
+    for i in 0u64..s.api.query.len() {
+        let row = s.api.query[i]
+        let name = field_spec(mut v, t, .Fixed { pt: 136.0 })
+        let spec = field_spec(mut v, t, .Fill)
+        v.row_ix(i, ui.Box { w: .Fill, gap: 5.0, align: .Center }, { mut v =>
+            toggle_chip(mut v, "on", row.enabled, .Api { action: .QueryToggle { index: i } }, s.dark_mode)
+            v.field("key", "参数名", row.name, name, |move value| .Api { action: .QueryName { index: i, value } })
+            v.field("value", "参数值", row.value, spec, |move value| .Api { action: .QueryValue { index: i, value } })
+            api_button(mut v, "remove", "删除", .Ghost, .QueryRemove { index: i }, s.dark_mode)
+        })
+    }
+}
+
+priv fn draw_assertions(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let grpc = s.http_method == "GRPC"
+    let ws = s.http_method == "WS"
+    let code = if ws { "101" } else if grpc { "0" } else { "200" }
+    section_label(mut v, "title", "响应断言", t)
+    small_label(mut v, "hint", "发送后自动检查，留空的条件会跳过。保存请求时会一并保存断言。", t)
+    let spec = field_spec(mut v, t, .Fill)
+    v.row("code", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+        small_label(mut v, "label", if grpc { "gRPC 状态" } else if ws { "握手状态" } else { "预期状态码" }, t)
+        v.field("value", "例如 ${code}", s.api.expect_status, spec, |move value| .Api { action: .Status { value } })
+    })
+    v.row("body", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+        small_label(mut v, "label", if ws { "收到的消息" } else { "正文中包含" }, t)
+        v.field("value", "匹配原始文本，区分大小写", s.api.expect_text, spec, |move value| .Api { action: .Contains { value } })
+    })
+    if !ws {
+        v.row("json_check", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+            small_label(mut v, "path_label", "JSON 字段", t)
+            v.field("path", "例如 $.status", s.api.json_check.path, spec, |move value| .Api { action: .JsonPath { value } })
+            small_label(mut v, "equals", "等于", t)
+            v.field("expected", "例如 \"ready\" 或 42", s.api.json_check.value, spec, |move value| .Api { action: .JsonExpected { value } })
+        })
+        small_label(mut v, "syntax", "路径支持数组下标，如 $.items[0].id。字符串值用英文双引号包围。", t)
+    }
+}
+
+priv fn draw_verdict(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if s.api.result.is_empty() { return }
+    let status = s.api.result.clone()
+    let ink = if status.starts_with("等待") || status.contains("已修改") || status.starts_with("旧版本") { t.muted } else { status_ink(s.dark_mode, !status.starts_with("通过"), false) }
+    let st = text_style(mut v, ink, 13.0, ui.FACE_MEDIUM)
+    v.text("verdict", status, st)
+}
+
+priv fn draw_socket_input(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if s.api.ws_state != WS_OPEN { return }
+    v.row("compose", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+        let spec = field_spec(mut v, t, .Fill)
+        small_label(mut v, "label", "消息", t)
+        if s.http_body.contains("\n") {
+            small_label(mut v, "multi", "多行消息 · 点「编辑消息」修改", t)
+        } else {
+            v.field("text", "输入文本后按 Enter 发送", s.http_body, spec, |move value| .HttpBodyChanged { value })
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .HttpSend)
+        }
+    })
+}
+
+priv fn response_headers(r: cliptools.http.HttpResponse) -> str {
+    let out = ""
+    for header in r.headers { out.push("${header.name}: ${header.value}\n") }
+    out
+}

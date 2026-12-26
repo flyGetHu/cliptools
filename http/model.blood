@@ -6,6 +6,7 @@ pub enum BodyType {
     None
     Raw
     Form
+    Multipart
 }
 
 @derive(Copy, Eq, Show)
@@ -38,9 +39,11 @@ pub struct Auth {
 pub struct HttpRequest {
     pub method: str = "GET"
     pub url: str = ""
+    pub query: Vec<Pair> = []
     pub headers: Vec<Pair> = []
     pub body_type: BodyType = BodyType.None
     pub body: str = ""
+    pub file_field: str = "file"
     pub form: Vec<Pair> = []
     pub auth: Auth = Auth {}
     pub timeout_ms: u64 = 30_000u64
@@ -206,31 +209,51 @@ priv fn decode_form(text: str) -> str {
     out.into_str_lossy()
 }
 
-priv fn query_pairs(url: str) -> Vec<Pair> {
+pub fn query_pairs(url: str) -> Vec<Pair> {
     let start = url.find("?") ?? url.len
-    if start >= url.len { return [] }
+    if start >= (url.find("#") ?? url.len) { return [] }
     let tail = url[start + 1u64..url.len].clone()
     let end = tail.find("#") ?? tail.len
     parse_form_pairs(tail[0u64..end].clone())
 }
 
+/// Only disabled or unfinished rows require additional editor state. Retain
+/// their positions relative to active rows, including repeated parameter names.
+pub fn query_snapshot(rows: Vec<Pair>) -> Vec<Pair> {
+    for row in rows {
+        if !row.enabled || row.name.is_empty() { return rows.clone() }
+    }
+    []
+}
+
+// Encode literal text without changing the variable name between braces.
+priv fn form_template(text: str) -> str {
+    let out = ""
+    let start = 0u64
+    loop {
+        let open = text.find_from("{{", start) ?? break
+        let close = text.find_from("}}", open + 2u64) ?? break
+        out.push(form_encode(text[start..open]))
+        start = close + 2u64
+        out.push(text[open..start])
+    }
+    if start == 0u64 { return form_encode(text) }
+    out.push(form_encode(text[start..text.len]))
+    out
+}
+
 priv fn parse_form_pairs(encoded: str) -> Vec<Pair> {
     let rows: Vec<Pair> = []
-    let rest = encoded.clone()
-    loop {
-        if rest.len == 0u64 { break }
-        let amp = rest.find("&") ?? rest.len
-        let segment = rest[0u64..amp].clone()
-        if rest.len > amp {
-            rest = rest[amp + 1u64..rest.len].clone()
-        } else {
-            rest = ""
-        }
+    let start = 0u64
+    while start < encoded.len {
+        let amp = encoded.find_from("&", start) ?? encoded.len
+        let segment = encoded[start..amp].clone()
+        start = amp + 1u64
         if segment.len == 0u64 { continue }
         let eq = segment.find("=") ?? segment.len
         if eq < segment.len {
-            let name = decode_form(segment[0u64..eq].clone())
-            let value = decode_form(segment[eq + 1u64..segment.len].clone())
+            let name = decode_form(segment[0u64..eq])
+            let value = decode_form(segment[eq + 1u64..segment.len])
             rows.push(Pair.new(name, value))
         } else {
             rows.push(Pair.new(decode_form(segment), ""))
@@ -239,7 +262,7 @@ priv fn parse_form_pairs(encoded: str) -> Vec<Pair> {
     rows
 }
 
-priv fn with_query(url: str, rows: [Pair]) -> str {
+pub fn with_query(url: str, rows: [Pair]) -> str {
     let base = url.clone()
     let fragment: Option<str> = .None
     let hash = base.find("#") ?? base.len
@@ -257,9 +280,9 @@ priv fn with_query(url: str, rows: [Pair]) -> str {
     for row in rows {
         if row.enabled && row.name.len > 0u64 {
             if count > 0u64 { params.push("&") }
-            params.push(form_encode(row.name))
+            params.push(form_template(row.name))
             params.push("=")
-            params.push(form_encode(row.value))
+            params.push(form_template(row.value))
             count += 1u64
         }
     }

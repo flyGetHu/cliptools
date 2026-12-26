@@ -1,0 +1,68 @@
+namespace cliptools.http
+
+test "JSON field checks require the exact path, scalar type and number spelling" {
+    let response = HttpResponse {
+        status: 200u32
+        body: r#"{"status":"error","items":[{"x-y":"re\u0061dy","ok":true,"count":1.0,"missing":null}]}"#
+    }
+    let check = JsonCheck { path: "$.status", value: "\"ready\"" }
+    let mismatch = check_result("200", "error", check, response)
+    assert mismatch.starts_with("未通过") && !mismatch.contains("ready") && !mismatch.contains("error")
+    check.path = r#"$.items[0]["x-y"]"#
+    assert check_result("", "", check, response).starts_with("通过")
+    assert check_result("201", "", check, response).starts_with("未通过")
+    assert check_result("", "not present", check, response).starts_with("未通过")
+    check.path = ".items[0]['ok']"
+    check.value = "true"
+    assert check_result("200", "error", check, response).starts_with("通过")
+    check.value = "\"true\""
+    assert check_result("", "", check, response).starts_with("未通过")
+    check.path = "$.items[0].count"
+    check.value = "1"
+    assert check_result("", "", check, response).starts_with("未通过")
+    check.value = "1.0"
+    assert check_result("", "", check, response).starts_with("通过")
+    check.path = "$.items[0].missing"
+    check.value = "null"
+    assert check_result("", "", check, response).starts_with("通过")
+    for path in ["$.unknown", "$.items[1].missing", "$.status.x", "$.items.length", "$.items[0]"] {
+        check.path = path.clone()
+        assert check_result("", "", check, response).starts_with("未通过")
+    }
+    check.path = "$"
+    response.status = 0u32
+    response.body = "null"
+    validate_json_check("GRPC", check)?
+    assert check_result("0", "", check, response).starts_with("通过")
+    response.truncated = true
+    assert check_result("0", "", check, response).starts_with("无法验证")
+    response.truncated = false
+    response.is_binary = true
+    assert check_result("0", "", check, response).starts_with("无法验证")
+    response.is_binary = false
+    response.body = "null with extra data"
+    assert check_result("0", "", check, response).starts_with("未通过")
+    assert check_result("0", "", JsonCheck {}, response) == check_response("0", "", response)
+}
+
+test "JSON field conditions preserve draft edits and reject invalid paths and values on save" {
+    let check = JsonCheck { path: "$.ok", value: "true" }
+    validate_json_check("POST", check)?
+    validate_json_check("WS", JsonCheck {})?
+    assert (try { validate_json_check("WS", check)?; false } catch { HttpError { .. } => true })
+    for path in ["", "    ", "status", "$.", "$.x[-1]", "$.x.map(x=>x.ok)", "$.x.filter(x=>x.ok)"] {
+        check.path = path.clone()
+        assert (try { validate_json_check("GET", check)?; false } catch { HttpError { .. } => true })
+    }
+    check.path = "$.ok"
+    for value in ["ready", "{}", "[]", ""] {
+        check.value = value.clone()
+        assert (try { validate_json_check("GET", check)?; false } catch { HttpError { .. } => true })
+    }
+    let context = HttpContext { json_check: check }
+    let json = context_to_json(context)
+    let document = cliptools.json.parse("{\"context\":${json}}")?
+    assert context_from_json(document) == .Some(context)
+    assert !context_to_json(HttpContext {}).contains("expectJson")
+    assert !saved_request_to_json(SavedRequest {}).contains("expectJson")
+}

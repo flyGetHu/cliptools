@@ -1,7 +1,7 @@
 namespace cliptools
 
 test "http and json drafts round trip through disk" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -12,8 +12,11 @@ test "http and json drafts round trip through disk" {
         request.body_type = .Raw
         request.body = "draft body"
         request.timeout_ms = 5000u64
-        cliptools.save_http_draft(dir.clone(), request.clone())?
-        if cliptools.load_http_draft(dir.clone()) is .Some(back) {
+        cliptools.save_http_work(dir, HttpWorkDraft { current: HttpDraft { request } })?
+        let raw = std.sys.Fs.read_text(std.path.join(dir, "http_draft.json"))?
+        assert raw.contains("\"protected\":") && !raw.contains("draft body") && !raw.contains("example.com")
+        if cliptools.load_http_work(dir)? is .Some(draft) {
+            let back = draft.current.request
             assert back.method == "PUT"
             assert back.url == "https://example.com/draft"
             assert back.headers.len() == 1u64
@@ -23,8 +26,8 @@ test "http and json drafts round trip through disk" {
         } else {
             assert false
         }
-        cliptools.save_json_draft(dir.clone(), "{\"a\":1}", ".a", .Some("{\"a\":1}"))?
-        if cliptools.load_json_draft(dir.clone()) is .Some(draft) {
+        cliptools.save_json_draft(dir, "{\"a\":1}", ".a", .Some("{\"a\":1}"))?
+        if cliptools.load_json_draft(dir) is .Some(draft) {
             assert draft.text == "{\"a\":1}"
             assert draft.expr == ".a"
             if draft.original is .Some(original) {
@@ -38,20 +41,204 @@ test "http and json drafts round trip through disk" {
     }
 }
 
+test "legacy HTTP drafts remain readable and are protected only on their next save" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-legacy-draft")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "http_draft.json")
+        let old = r#"{"version":1,"request":{"method":"PUT","url":"{{base}}/users","auth":{"kind":"bearer","token":"draft-value"}}}"#
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(old))?
+        let draft = cliptools.load_http_work(dir)? ?? HttpWorkDraft {}
+        assert draft.current.request.auth.token == "draft-value" && draft.current.request.method == "PUT"
+        assert draft.current.dirty && draft.active == 0u64 && draft.others.is_empty()
+        assert std.sys.Fs.read_text(file)? == old
+        cliptools.save_http_work(dir, draft)?
+        let disk = std.sys.Fs.read_text(file)?
+        assert disk.contains("\"protected\":") && !disk.contains("draft-value")
+        assert cliptools.load_http_work(dir)? == .Some(draft)
+    }
+}
+
+test "unreadable primary draft cannot be silently overwritten by recovery or exit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-blocked-draft")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "http_draft.json")
+        let damaged = r#"{"version":1,"protected":"AAAA"}"#
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(damaged))?
+        let pending = std.path.join(dir, "pending")
+        let draft = HttpWorkDraft { current: HttpDraft { request: cliptools.http.HttpRequest { url: "{{base}}/pending" } } }
+        cliptools.save_http_work(pending, draft)?
+        let s = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
+        cliptools.ui.load_drafts(mut s)
+        assert !s.http_draft_blocked.is_empty() && s.http_url == "{{base}}/pending"
+        s.http_url = "{{base}}/changed"
+        s.http_draft_dirty = true
+        let _ = cliptools.ui.save_drafts(mut s, true)
+        assert std.sys.Fs.read_text(file)? == damaged
+        assert cliptools.load_http_work(pending)? == .Some(draft)
+    }
+}
+
+test "history restores the project and a dirty draft keeps its original baseline across Agent edits" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-api-draft")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let request = cliptools.http.HttpRequest { url: "{{base}}/v1" }
+        let ctx = cliptools.http.HttpContext {
+            project: "示例", path: "示例/订单/查询", expect_status: "200", expect_text: "ok"
+            json_check: cliptools.http.JsonCheck { path: "$.id", value: "42" }
+        }
+        let store = cliptools.http.HttpStore.open(dir)?
+        let _ = store.record(request, ctx, 1i64, "first")?
+        let _ = store.record(request, cliptools.http.HttpContext { project: "其他项目" }, 2i64, "other")?
+        let reopened = cliptools.http.HttpStore.open(dir)?
+        assert reopened.entries.len() == 2u64
+        let s = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
+        s.api.library.entries.push(cliptools.http.SavedRequest {
+            request: request.clone(), path: ctx.path.clone()
+            expect_status: ctx.expect_status.clone(), expect_text: ctx.expect_text.clone()
+            json_check: ctx.json_check.clone()
+        })
+        cliptools.ui.load_http_entry(mut s, reopened.entries[1])
+        assert cliptools.ui.api_context(s.api) == ctx && s.api.folder == "示例/订单"
+        s.http_url = "{{base}}/edit"
+        s.api.expect_text = "edited"
+        s.api.json_check.value = "43"
+        s.api.dirty = true
+        s.http_draft_dirty = true
+        assert cliptools.ui.save_drafts(mut s, true)
+        let agent = s.api.loaded.clone()
+        agent.request.url = "{{base}}/agent"
+        let lib = cliptools.http.Library { entries: [agent.clone()] }
+        cliptools.http.save_library(dir, mut lib)?
+        let next = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
+        cliptools.ui.load_drafts(mut next)
+        assert next.http_url == "{{base}}/edit" && next.api.dirty
+        assert next.api.loaded == s.api.loaded && next.api.loaded != agent
+        assert next.api.project == "示例" && next.api.folder == "示例/订单"
+        assert next.api.json_check.value == "43" && next.api.loaded.json_check.value == "42"
+        assert next.api.expect_text == "edited" && next.api.expect_status == "200"
+    }
+}
+
 test "missing and broken drafts are ignored" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts-missing")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
-        assert cliptools.load_http_draft(dir.clone()) is .None
-        assert cliptools.load_json_draft(dir.clone()) is .None
-        cliptools.save_json_draft(dir.clone(), "", "", .None)?
-        if cliptools.load_json_draft(dir.clone()) is .Some(draft) {
+        assert cliptools.load_http_work(dir)? is .None
+        assert cliptools.load_json_draft(dir) is .None
+        cliptools.save_json_draft(dir, "", "", .None)?
+        if cliptools.load_json_draft(dir) is .Some(draft) {
             assert draft.text == ""
             assert draft.expr == ""
             assert draft.original is .None
         } else {
             assert false
+        }
+    }
+}
+
+test "workspace restart keeps ordered drafts and current tab but never persists responses, uploads, or connections" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-work-tabs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let s = cliptools.ui.State { workspace: true, feature: cliptools.ui.FEATURE_HTTP, data_dir: dir.clone() }
+        s.api.folder = "商城/上传"
+        s.api.project = "商城"
+        s.http_method = "POST"
+        s.http_url = "{{host}}/images"
+        s.http_body_type = cliptools.ui.BODY_MULTIPART
+        s.api.upload = .Some(cliptools.http.Upload { name: "private.png", data: [42u8] })
+        s.http_response = .Some(cliptools.http.HttpResponse { status: 200u32, body: "volatile-body" })
+        s.body_find_text = "volatile-search"
+        s.api.dirty = true
+        let cmds = ui.Cmds.new<cliptools.ui.Msg>()
+        cliptools.ui.update(mut s, .Api { action: .New }, mut cmds)
+        assert cliptools.ui.apply_work_tab(mut s)
+        s.http_url = "{{host}}/middle"
+        s.http_tab = cliptools.ui.TAB_TEST
+        s.http_timeout = "0."
+        s.api.expect_status = "200"
+        s.api.json_check = cliptools.http.JsonCheck { path: "$.id", value: "32" }
+        s.api.dirty = true
+        cliptools.ui.update(mut s, .Api { action: .New }, mut cmds)
+        assert cliptools.ui.apply_work_tab(mut s)
+        s.http_method = "WS"
+        s.http_url = "wss://example.test/events"
+        s.api.dirty = true
+        cliptools.ui.update(mut s, .WorkTab { action: .Previous }, mut cmds)
+        assert cliptools.ui.apply_work_tab(mut s)
+        assert s.tabs.active == 1u64 && s.tabs.others.len() == 2u64
+        assert s.http_timeout == "0." && s.api.json_check.value == "32"
+        assert cliptools.ui.save_drafts(mut s, true)
+        let file = std.path.join(dir, "http_draft.json")
+        let disk = std.sys.Fs.read_text(file)?
+        assert disk.contains("\"protected\":") && !disk.contains("example.test") && !disk.contains("商城")
+        let document = cliptools.http.read_http_document(disk, false)?
+        let .Array { items } = document.object_get("others") ?? cliptools.json.Value.Null else { assert false; return }
+        assert items.len() == 2u64 && items[0].object_get("response") is .None && items[0].object_get("upload") is .None
+        let next = cliptools.ui.State { workspace: true, feature: cliptools.ui.FEATURE_HTTP, data_dir: dir.clone() }
+        cliptools.ui.load_drafts(mut next)
+        assert next.tabs.active == 1u64 && next.http_url == "{{host}}/middle" && next.http_timeout == "0."
+        assert next.api.expect_status == "200" && next.api.json_check.value == "32"
+        assert next.http_tab == cliptools.ui.TAB_TEST && next.api.dirty && !next.http_pending_send
+        cliptools.ui.update(mut next, .WorkTab { action: .Previous }, mut cmds)
+        assert cliptools.ui.apply_work_tab(mut next)
+        assert next.http_url == "{{host}}/images" && next.api.folder == "商城/上传"
+        assert next.http_body_type == cliptools.ui.BODY_MULTIPART && next.api.upload is .None
+        assert next.http_response is .None && next.body_find_text.is_empty()
+        cliptools.ui.update(mut next, .WorkTab { action: .Previous }, mut cmds)
+        assert cliptools.ui.apply_work_tab(mut next)
+        assert next.http_method == "WS" && next.api.ws_state == cliptools.ui.WS_IDLE && !next.http_pending_send
+    }
+}
+
+test "tray and HTTP windows recover and replace only their own pending drafts" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-owner-draft")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let pending = std.path.join(dir, "pending")
+        let draft = HttpWorkDraft { current: HttpDraft { request: cliptools.http.HttpRequest { url: "{{base}}/pending" } } }
+        cliptools.save_http_work(pending, draft)?
+        cliptools.save_json_draft(pending, "42", "", .None)?
+        let tray = cliptools.ui.State { data_dir: dir.clone() }
+        cliptools.ui.load_drafts(mut tray)
+        assert tray.json_recovering && tray.json_text == "42" && !tray.http_recovering && tray.http_url.is_empty()
+        tray.http_draft_dirty = true
+        assert cliptools.ui.save_drafts(mut tray, true)
+        assert cliptools.load_http_work(dir)? is .None && cliptools.load_http_work(pending)? == .Some(draft)
+        let work = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
+        cliptools.ui.load_drafts(mut work)
+        assert work.http_recovering && work.http_url == "{{base}}/pending" && work.json_text.is_empty()
+        work.json_draft_dirty = true
+        assert cliptools.ui.save_drafts(mut work, true)
+        assert cliptools.load_http_work(pending)? is .None
+        assert cliptools.load_json_draft(dir) is .Some(json) && json.text == "42"
+    }
+}
+
+test "a damaged inactive HTTP tab prevents a destructive partial save" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-invalid-tabs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "http_draft.json")
+        for invalid in [r#"{"version":1,"request":{},"active":2,"others":[{"request":{}}]}"#,
+            r#"{"version":1,"request":{},"active":0,"others":[{"context":{}}]}"#] {
+            std.sys.Fs.write_atomic(file, std.bytes.of_str(invalid))?
+            let s = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
+            cliptools.ui.load_drafts(mut s)
+            assert !s.http_draft_blocked.is_empty()
+            s.http_draft_dirty = true
+            assert !cliptools.ui.save_drafts(mut s, true)
+            assert std.sys.Fs.read_text(file)? == invalid
         }
     }
 }

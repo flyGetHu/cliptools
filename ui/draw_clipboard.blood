@@ -19,20 +19,16 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
     let compact = v.width() < COMPACT_WIDTH
     let total_n = s.clip_entries.len()
     let unpinned = 0u64
-    let counts = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let counts = s.clip_counts
     for entry in s.store.entries {
-        if !entry.pinned { unpinned += 1u64 } else { counts[4u64] += 1u64 }
-        counts[0u64] += 1u64
-        if entry.kind is .Image { counts[2u64] += 1u64 }
-        else if entry.kind is .Files { counts[3u64] += 1u64 }
-        else { counts[1u64] += 1u64 }
+        if !entry.pinned { unpinned += 1u64 }
     }
     let saved = s.settings.settings
     v.col("clip", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 8.0) }, { mut v =>
         let spec = field_spec(mut v, t, .Fill)
         v.row("clip_search_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             icon(mut v, .Search, t.muted)
-            v.field("clip_search", "搜索剪贴板历史", s.clip_query, spec, |move value| .ClipQueryChanged { value })
+            v.field("clip_search", "搜索内容、文件或来源应用", s.clip_query, spec, |move value| .ClipQueryChanged { value })
             v.on_key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1i64 })
             v.on_key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1i64 })
             v.on_key(ui.KeyIn.Up, ui.Mods { shift: true }, .ClipMultiStep { delta: -1i64 })
@@ -71,11 +67,11 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             mac_segments(mut v, "clip_cats", labels, category_index(s.clip_category), if compact { 386.0 } else { 480.0 }, s.dark_mode, |i| .ClipCategoryPicked { index: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if !s.confirm_clear && unpinned > 0u64 {
-                action_button(mut v, "clear_btn", "清空非收藏", .Ghost, false, .AskClear, s.dark_mode)
+                action_button(mut v, "clear_btn", if s.clip_query.len > 0u64 || s.clip_category != .All { "清空全部非收藏" } else { "清空非收藏" }, .Ghost, false, .AskClear, s.dark_mode)
             }
         })
         if s.confirm_clear {
-            danger_confirm(mut v, "clear_confirm", "将删除 ${unpinned} 条非收藏记录，无法撤销", "清空 ${unpinned} 条", s.dark_mode, .ConfirmClear, .CancelClear)
+            danger_confirm(mut v, "clear_confirm", "删除全部 ${unpinned} 条非收藏记录，无法撤销", "清空 ${unpinned} 条", s.dark_mode, .ConfirmClear, .CancelClear)
         }
         if s.history_load_error.len > 0u64 {
             v.col("unavailable", ui.Box { w: .Fill, h: .Fill, gap: 12.0, justify: .Center, align: .Center }, { mut v =>
@@ -238,7 +234,8 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
                 draw_title(mut v, title, query, t, s.dark_mode)
             }
             v.row("entry_meta", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                let meta = text_style(mut v, t.muted, 11.5, ui.FACE_REGULAR)
+                let source_hit = s.clip_query.trim().len > 0u64 && cliptools.match_position(entry.source, std.text.lower(s.clip_query.trim())) is .Some(_)
+                let meta = text_style(mut v, if source_hit { accent_ink(s.dark_mode) } else { t.muted }, 11.5, ui.FACE_REGULAR)
                 let parts: Vec<str> = []
                 if entry.source.len > 0u64 {
                     let source = if entry.source.ends_with(".exe") { entry.source[0u64..entry.source.len - 4u64].clone() } else { entry.source.clone() }

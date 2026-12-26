@@ -1,0 +1,210 @@
+namespace cliptools.mcp
+
+priv fn tools() -> str {
+    let schema = r#"{"tools":[
+      {
+        "name":"list_requests",
+        "description":"List saved request paths, methods and library revision. No URLs, credentials, bodies, headers or environment values are returned.",
+        "annotations":{"readOnlyHint":true,"openWorldHint":false},
+        "inputSchema":{"type":"object","additionalProperties":false,"properties":{"project":{"type":"string"}}}
+      },
+      {
+        "name":"save_request",
+        "description":"Create or fully replace a named test for manual use in Cliptools. Never sends traffic. Supply the revision string from list_requests to replace an existing path. Use {{variables}} for credentials and base URL. Never include real secrets.",
+        "annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":false},
+        "inputSchema":{
+          "type":"object","additionalProperties":false,"required":["path","request"],
+          "properties":{
+            "path":{"type":"string","description":"Project/optional folders/Request name"},
+            "group":{"type":"string","minLength":1,"maxLength":128,"description":"Optional task label, up to 128 UTF-8 bytes. Reuse the same label for cases of one task in the same project. Without a label, consecutive saves up to 10 minutes apart form a batch. Never include secrets."},
+            "request":{
+              "type":"object","additionalProperties":false,"required":["method","url"],
+              "properties":{
+                "method":{"type":"string","description":"HTTP method (GET, POST, ...), WS or GRPC"},
+                "url":{"type":"string","description":"HTTP(S), ws(s)://host/path or grpc(s)://host:port/package.Service/Method"},
+                "headers":{"type":"array","items":PAIR_SCHEMA},
+                "bodyType":{"type":"string","enum":["none","raw","form"]},
+                "body":{"type":"string","description":"Raw body, JSON text, or WebSocket message"},
+                "form":{"type":"array","items":PAIR_SCHEMA},
+                "auth":{"type":"object","additionalProperties":false,"required":["kind"],"properties":{
+                  "kind":{"type":"string","enum":["none","basic","bearer"]},
+                  "username":{"type":"string"},"password":{"type":"string"},"token":{"type":"string"}
+                }},
+                "timeoutMs":{"type":"integer","minimum":100,"maximum":300000},
+                "followRedirects":{"type":"boolean"},
+                "insecure":{"type":"boolean","const":false}
+              }
+            },
+            "expectStatus":{"type":"string","description":"HTTP 100-599, GRPC 0-16 or WS 101. Omit to skip."},
+            "expectText":{"type":"string","description":"Expected literal substring in response. Omit to skip."},
+            "expectJson":{"type":"object","additionalProperties":false,"required":["path","value"],
+              "description":"HTTP and GRPC only. Compare one JSON scalar by type and value. Numbers must match the original notation.",
+              "properties":{
+                "path":{"type":"string","minLength":1,"description":"Root $, object keys and array indices, e.g. $.items[0].status"},
+                "value":{"type":"string","minLength":1,"description":"JSON source text, e.g. \"ready\" (including quotes), 1, true or null"}
+              }},
+            "revision":{"type":"string","description":"Required to overwrite a path. Obtain with list_requests."}
+          }
+        }
+      }
+    ]}"#
+    let pair = r#"{"type":"object","additionalProperties":false,"required":["name","value"],"properties":{"name":{"type":"string"},"value":{"type":"string"},"enabled":{"type":"boolean"}}}"#
+    schema.replace("PAIR_SCHEMA", pair).replace("\r", "").replace("\n", "")
+}
+
+priv fn issue(message: str) -> cliptools.http.HttpStoreError {
+    cliptools.http.HttpStoreError { message: message.clone() }
+}
+
+priv fn check_keys(value: cliptools.json.Value, keys: Vec<str>) fails { cliptools.http.HttpStoreError } {
+    let .Object { fields } = value else { fail issue("需要一个 JSON 对象") }
+    for field in fields {
+        if !keys.contains(field.key) { fail issue("存在不支持的字段，请核对工具参数") }
+    }
+}
+
+priv fn optional_string(value: cliptools.json.Value, key: str) -> str fails { cliptools.http.HttpStoreError } {
+    let part = value.object_get(key) ?? return ""
+    cliptools.http.str_of(part) ?? fail issue("${key} 必须是字符串")
+}
+
+priv fn list_requests(data_dir: str, args: cliptools.json.Value) -> str
+    needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpStoreError } {
+    check_keys(args, ["project"])?
+    let project = optional_string(args, "project")?
+    let library = cliptools.http.load_library(data_dir)?
+    let entries: Vec<str> = []
+    for entry in library.entries {
+        if !project.is_empty() && !entry.path.starts_with("${project}/") { continue }
+        let path = cliptools.json_quote(entry.path)
+        let method = cliptools.json_quote(entry.request.method)
+        entries.push("{\"path\":${path},\"method\":${method}}")
+    }
+    let items = std.text.join(entries, ",")
+    "{\"revision\":\"${library.revision}\",\"requests\":[${items}]}"
+}
+
+priv fn is_variable(value: str) -> bool {
+    if value.len <= 4u64 || !value.starts_with("{{") || !value.ends_with("}}") { return false }
+    let key = value[2u64..value.len - 2u64].trim()
+    !key.is_empty() && !key.contains("{") && !key.contains("}")
+}
+
+priv fn check_pairs(request: cliptools.json.Value, key: str, limit: u64) fails { cliptools.http.HttpStoreError } {
+    let rows = request.object_get(key) ?? return
+    let .Array { items } = rows else { fail issue("${key} 必须是数组") }
+    if items.len() > limit { fail issue("${key} 最多允许 ${limit} 项") }
+    for row in items {
+        check_keys(row, ["name", "value", "enabled"])?
+        let name = string_field(row, "name") ?? fail issue("缺少 name 字符串")
+        let value = string_field(row, "value") ?? fail issue("缺少 value 字符串")
+        if name.trim().is_empty() { fail issue("参数名不能为空") }
+        if row.object_get("enabled") is .Some(enabled) && cliptools.http.bool_of(enabled) is .None {
+            fail issue("enabled 必须是布尔值")
+        }
+        if key == "headers" {
+            if !cliptools.http.valid_header_name(name) || !cliptools.http.valid_header_value(value) {
+                fail issue("请求头名称或值无效")
+            }
+            let lower = std.text.ascii_lower_str(name)
+            if lower == "x-cliptools-proto" { fail issue("请在 Cliptools 内手动指定本地 .proto 文件") }
+            let sensitive: Vec<str> = ["authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token"]
+            if sensitive.contains(lower) && !is_variable(value) {
+                let parts = value.split(" ")
+                if parts.len() != 2u64 || (parts[0] != "Bearer" && parts[0] != "Basic") || !is_variable(parts[1]) {
+                    fail issue("敏感请求头请使用 {{变量名}}，不要填写真实凭据")
+                }
+            }
+        }
+    }
+}
+
+priv fn parse_request(value: cliptools.json.Value) -> cliptools.http.HttpRequest fails { cliptools.http.HttpStoreError } {
+    check_keys(value, ["method", "url", "headers", "bodyType", "body", "form", "auth", "timeoutMs", "followRedirects", "insecure"])?
+    if value.object_get("insecure") is .Some(flag) && cliptools.http.bool_of(flag) != .Some(false) {
+        fail issue("MCP 不允许禁用 TLS 校验")
+    }
+    let method = string_field(value, "method") ?? fail issue("请提供 method")
+    let url = string_field(value, "url") ?? fail issue("请提供 url")
+    if !cliptools.http.valid_header_name(method) { fail issue("请求方法无效") }
+    if url.trim().is_empty() || !cliptools.http.valid_header_value(url) { fail issue("请求地址无效") }
+    check_pairs(value, "headers", 256u64)?
+    check_pairs(value, "form", 1024u64)?
+    if value.object_get("auth") is .Some(auth) {
+        check_keys(auth, ["kind", "username", "password", "token"])?
+        let kinds: Vec<str> = ["none", "basic", "bearer"]
+        if !kinds.contains(string_field(auth, "kind") ?? "") { fail issue("认证方式无效") }
+        let _ = optional_string(auth, "username")?
+        for key in ["password", "token"] {
+            let credential = optional_string(auth, key)?
+            if !credential.is_empty() && !is_variable(credential) { fail issue("密码和令牌必须使用 {{变量名}}") }
+        }
+    }
+    if value.object_get("timeoutMs") is .Some(timeout) {
+        let ms = cliptools.http.u64_of(timeout) ?? 0u64
+        if ms < 100u64 || ms > 300000u64 { fail issue("timeoutMs 必须为 100–300000 的整数") }
+    }
+    if value.object_get("followRedirects") is .Some(follow) && cliptools.http.bool_of(follow) is .None {
+        fail issue("followRedirects 必须是布尔值")
+    }
+    let body = optional_string(value, "body")?
+    if body.len > cliptools.http.MAX_HTTP_BODY { fail issue("请求体超过 4 MB") }
+    let request = cliptools.http.request_from_json(value) ?? fail issue("请求格式错误")
+    request.method = std.text.ascii_upper_str(method)
+    if value.object_get("bodyType") is .Some(kind) {
+        let allowed: Vec<str> = ["none", "raw", "form"]
+        if !allowed.contains(cliptools.http.str_of(kind) ?? "") { fail issue("bodyType 无效") }
+    } else if !body.is_empty() || request.method == "GRPC" || request.method == "WS" {
+        request.body_type = .Raw
+    } else if !request.form.is_empty() {
+        request.body_type = .Form
+    }
+    if (!body.is_empty() && !(request.body_type is .Raw)) || (!request.form.is_empty() && !(request.body_type is .Form)) {
+        fail issue("请求体类型与内容冲突，请只提供 body 或 form")
+    }
+    if !request.url.starts_with("{{") {
+        let _ = try { cliptools.http.build_request(request)? } catch {
+            cliptools.http.HttpError { message } => fail issue(message)
+        }
+    }
+    request
+}
+
+priv fn save_request(data_dir: str, args: cliptools.json.Value) -> str
+    needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpStoreError } {
+    check_keys(args, ["path", "request", "group", "expectStatus", "expectText", "expectJson", "revision"])?
+    let path = string_field(args, "path") ?? fail issue("请提供 path")
+    let group = optional_string(args, "group")?
+    if args.object_get("group") is .Some(_) && !cliptools.http.valid_group(group) {
+        fail issue("group 请填写 1–128 字节的单行任务名，首尾不要留空")
+    }
+    let request = parse_request(args.object_get("request") ?? fail issue("请提供 request"))?
+    let entry = cliptools.http.SavedRequest {
+        path: path.clone()
+        request
+        expect_status: optional_string(args, "expectStatus")?
+        expect_text: optional_string(args, "expectText")?
+        json_check: cliptools.http.json_check_from_json(args) ?? fail issue("expectJson 需要 path 和 value 两个字符串")
+    }
+    if args.object_get("expectJson") is .Some(condition) {
+        check_keys(condition, ["path", "value"])?
+        if entry.json_check.path.trim().is_empty() { fail issue("expectJson.path 不能为空") }
+    }
+    let revision = optional_string(args, "revision")?
+    let library = cliptools.http.load_library(data_dir)?
+    if !revision.is_empty() && revision != "${library.revision}" {
+        fail issue("项目库已变更，请重新调用 list_requests 核对 revision")
+    }
+    let created = true
+    for i in 0u64..library.entries.len() {
+        if library.entries[i].path != path { continue }
+        if revision.is_empty() { fail issue("同名请求已存在。更新时请提供 list_requests 返回的 revision") }
+        library.entries[i] = entry
+        created = false
+        break
+    } else { library.entries.push(entry) }
+    cliptools.http.record_update(mut library, path, group, created, cliptools.epoch_ms())
+    cliptools.http.save_library(data_dir, mut library)?
+    let quoted = cliptools.json_quote(path)
+    "{\"path\":${quoted},\"revision\":\"${library.revision}\",\"sent\":false}"
+}

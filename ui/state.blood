@@ -50,6 +50,10 @@ pub enum Msg {
     ClipMultiToggle { id: i64 }
     ClipMultiStep { delta: i64 }
     ClipClearMulti
+    Api { action: ApiMsg }
+    WorkTab { action: TabMsg }
+    WorkTree { action: TreeMsg }
+    Work { action: WorkMsg }
     HttpListMode { mode: u64 }
     HttpHistoryMove { delta: i64 }
     HttpHistoryPage { delta: i64 }
@@ -210,11 +214,11 @@ pub struct State {
     pub clip_entries: Vec<cliptools.ClipboardEntry> = [],
     pub clip_window_start: u64 = 0u64,
     pub clip_rows: u64 = 9u64,
+    pub clip_counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
     pub clip_total: i64 = 0i64,
     pub clip_selected: i64 = 0i64,
     pub clip_tool: ClipTool = .None,
     pub json_visit: Option<JsonVisit> = .None,
-    pub http_visit: Option<HttpVisit> = .None,
     pub clip_detail: Option<cliptools.ClipboardEntry> = .None,
     pub clip_status: str = "",
     pub history_load_error: str = "",
@@ -272,6 +276,13 @@ pub struct State {
     pub json_message: str = "",
     pub json_error: str = "",
     // HTTP tool
+    pub workspace: bool = false
+    pub work: Workbench = Workbench {}
+    pub tabs: WorkTabs = WorkTabs {}
+    pub tree: WorkTree = WorkTree {}
+    pub tree_open: bool = false
+    pub suite: Suite = Suite {}
+    pub api: ApiPanel = ApiPanel {}
     pub revealed_header: Option<u64> = .None,
     pub http_method_open: bool = false,
     pub http_method_more: bool = false,
@@ -326,6 +337,7 @@ pub struct State {
     pub http_pending_favorite: i64 = 0i64,
     pub http_pending_delete: i64 = 0i64,
     pub http_pending_clear: bool = false,
+    pub http_draft_blocked: str = ""
     pub http_draft_dirty: bool = false,
     pub http_draft_due: u64 = 0u64,
     pub http_retry_at: u64 = 0u64,
@@ -353,6 +365,7 @@ pub fn new_state(move store: cliptools.Store, move settings: cliptools.SettingsS
 pub fn refresh_clipboard(mut s: State) {
     let page = s.store.history_page(cliptools.MAX_LIST_LIMIT, 0i64, s.clip_query, s.clip_category)
     s.clip_entries = page.entries
+    s.clip_counts = page.counts
     s.clip_total = page.total
     if clip_index_of(s, s.clip_selected) is .None {
         s.clip_selected = if s.clip_entries.is_empty() { 0i64 } else { s.clip_entries[0].id }
@@ -476,16 +489,4 @@ pub fn clip_page(mut s: State, delta: i64) {
     move_selection(mut s, jump)
     s.clip_window_start = std.num.max(0i64, first).to_u64()
     ensure_clip_visible(mut s)
-}
-
-pub fn primary_field_id(feature: u64) -> ui.Id {
-    if feature == FEATURE_CLIPBOARD {
-        ui.key("root").child("clip").child("clip_search_row").child("clip_search")
-    } else if feature == FEATURE_JSON {
-        ui.Id.none()
-    } else if feature == FEATURE_HTTP {
-        ui.key("root").child("http_view").child("http_request_card").child("http_url_row").child("http_url")
-    } else {
-        ui.Id.none()
-    }
 }

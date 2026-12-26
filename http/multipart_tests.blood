@@ -1,0 +1,51 @@
+namespace cliptools.http
+
+test "multipart delegates Content-Type to the file sender and rejects conflicting headers" {
+    let request = HttpRequest { method: "POST", url: "http://localhost/upload", body_type: .Multipart }
+    request.form = [Pair.new("tag", "abc")]
+    let built = build_request(request)?
+    assert !built.headers_blob.contains("Content-Type")
+    assert built.body.is_empty()
+    request.headers = [Pair.new("content-type", "text/plain")]
+    assert (try { let _ = build_request(request)?; false } catch { HttpError { .. } => true })
+}
+
+test "multipart preserves duplicate text fields, UTF-8 names and arbitrary binary bytes" {
+    let fields = [
+        Pair.new("tag", "第一个"),
+        Pair { name: "omit", value: "skip", enabled: false },
+        Pair.new("tag", "第二个\r\n换行")
+    ]
+    let file = Upload { name: "附件.bin", data: [0u8, 255u8, 13u8, 10u8] }
+    let body = multipart_body("mark", fields, "file", file)?
+    let expected = std.bytes.Bytes.new()
+    expected.push_str("--mark\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\n第一个\r\n")
+    expected.push_str("--mark\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\n第二个\r\n换行\r\n")
+    expected.push_str("--mark\r\nContent-Disposition: form-data; name=\"file\"; filename=\"附件.bin\"\r\n")
+    expected.push_str("Content-Type: application/octet-stream\r\n\r\n")
+    expected.push_bytes(file.data)
+    expected.push_str("\r\n--mark--\r\n")
+    assert body == std.bytes.Bytes.into_vec(move expected)
+}
+
+test "multipart rejects parameter injection and local paths" {
+    let file = Upload { name: "empty.txt", data: [] }
+    for bad in [" ", "x\r\nInjected: y", "x\n", "x\"", "a\\b"] {
+        assert (try { let _ = multipart_body("mark", [], bad, file)?; false } catch { HttpError { .. } => true })
+        assert (try { let _ = multipart_body("mark", [Pair.new(bad, "v")], "file", file)?; false } catch { HttpError { .. } => true })
+        let unsafe_file = Upload { name: bad.clone(), data: [] }
+        assert (try { let _ = multipart_body("mark", [], "file", unsafe_file)?; false } catch { HttpError { .. } => true })
+    }
+    let path = Upload { name: "../file", data: [] }
+    assert (try { let _ = multipart_body("mark", [], "file", path)?; false } catch { HttpError { .. } => true })
+}
+
+test "multipart includes framing and fields in the 4 MiB request limit" {
+    let file = Upload { name: "f", data: [] }
+    let overhead = multipart_body("mark", [], "file", file)?.len()
+    let bytes = std.bytes.Bytes.zeroed(MAX_HTTP_BODY - overhead)
+    file.data = std.bytes.Bytes.into_vec(move bytes)
+    assert multipart_body("mark", [], "file", file)?.len() == MAX_HTTP_BODY
+    let more = [Pair.new("k", "v")]
+    assert (try { let _ = multipart_body("mark", more, "file", file)?; false } catch { HttpError { .. } => true })
+}

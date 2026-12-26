@@ -1,0 +1,83 @@
+namespace cliptools.http
+
+@derive(Eq)
+pub struct JsonCheck {
+    pub path: str = ""
+    pub value: str = ""
+}
+
+// Keep the original encoding for requests without a condition. Drafts can
+// contain partially edited conditions, so only omit two truly empty fields.
+priv fn append_json_check(mut out: str, check: JsonCheck) {
+    if (check == JsonCheck {}) { return }
+    out.push(",\"expectJson\":{\"path\":")
+    out.push(cliptools.json_quote(check.path))
+    out.push(",\"value\":")
+    out.push(cliptools.json_quote(check.value))
+    out.push("}")
+}
+
+pub fn json_check_from_json(entry: cliptools.json.Value) -> Option<JsonCheck> {
+    let item = entry.object_get("expectJson") ?? return .Some(JsonCheck {})
+    .Some(JsonCheck {
+        path: str_of(item.object_get("path") ?? return .None) ?? return .None
+        value: str_of(item.object_get("value") ?? return .None) ?? return .None
+    })
+}
+
+priv fn parse_json_check(check: JsonCheck) -> (Vec<cliptools.json.Step>, cliptools.json.Value) fails { HttpError } {
+    let steps = try { cliptools.json.parse_field_path(check.path)? } catch { cliptools.json.Error { .. } =>
+        fail HttpError { message: "请填写有效 JSON 路径，例如 $.items[0].status" }
+    }
+    let expected = try { cliptools.json.parse(check.value)? } catch { cliptools.json.Error { .. } =>
+        fail HttpError { message: "请填写 JSON 值，字符串需加双引号" }
+    }
+    if expected is .Object { .. } || expected is .Array { .. } {
+        fail HttpError { message: "预期值仅支持字符串、数字、布尔值或 null" }
+    }
+    (steps, expected)
+}
+
+pub fn validate_json_check(method: str, check: JsonCheck) fails { HttpError } {
+    if (check == JsonCheck {}) { return }
+    if method == "WS" { fail_http("WebSocket 不支持 JSON 字段断言")? }
+    let _ = parse_json_check(check)?
+}
+
+pub fn check_result(status: str, contains: str, check: JsonCheck, response: HttpResponse) -> str {
+    check_with_display(status, contains, check, response, false)
+}
+
+// The unadorned result remains suitable for aggregate reporting. Only the
+// local response viewer opts into displaying bounded, non-secret scalars.
+pub fn check_with_display(status: str, contains: str, check: JsonCheck, response: HttpResponse, display: bool) -> str {
+    let result = check_response(status, contains, response)
+    if (check == JsonCheck {}) || (!result.is_empty() && !result.starts_with("通过")) { return result }
+    if response.truncated { return "无法验证 · 正文已截断" }
+    if response.is_binary { return "无法验证 · 二进制响应不支持 JSON 匹配" }
+    let (steps, expected) = try { parse_json_check(check)? } catch { HttpError { .. } =>
+        return "无法验证 · JSON 条件无效"
+    }
+    let root = try { cliptools.json.parse(response.body)? } catch { cliptools.json.Error { .. } =>
+        return "未通过 · 正文不是有效 JSON"
+    }
+    let field = short_value(check.path.trim())
+    let actual = cliptools.json.field_at(move root, steps) ?? return "未通过 · 找不到 JSON 字段 ${field}"
+    if actual != expected {
+        if !display { return "未通过 · ${field} 的值或类型不符" }
+        return "未通过 · ${field}  预期 ${scalar_label(expected)}，实际 ${scalar_label(actual)}"
+    }
+    if result.is_empty() { "通过 · JSON 字段符合预期" } else { "通过 · 所有条件符合预期" }
+}
+
+priv fn short_value(text: str) -> str {
+    let end = text.floor_char_boundary(std.num.min(64u64, text.len))
+    let label = text[0u64..end].clone().replace("\n", " ").replace("\r", " ")
+    if end == text.len { label } else { "${label}…" }
+}
+
+priv fn scalar_label(value: cliptools.json.Value) -> str {
+    if value is .Object { .. } { return "对象" }
+    if value is .Array { .. } { return "数组" }
+    short_value(cliptools.json.format_compact(value))
+}

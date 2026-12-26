@@ -10,4 +10,11 @@ void ct_panel_reset_size(void);
 void ct_panel_enable_resize(HWND panel);
 void ct_panel_resize_msg(HWND panel, UINT msg, WPARAM wp, LPARAM lp);
 
+const wchar_t *ct_workspace_init(uint64_t directory_key);
+BOOL ct_is_workspace(void);
+void ct_workspace_bind(HWND panel);
+void ct_workspace_reveal(HWND panel);
+void ct_workspace_allow_foreground(void);
+void ct_workspace_pump(BOOL activated);
+
 #endif

@@ -1,0 +1,159 @@
+namespace cliptools.ui
+
+priv fn switch_editor(mut s: State, move action: TabMsg) {
+    work_tab_update(mut s, move action)
+    assert apply_work_tab(mut s)
+}
+
+test "native editor flush precedes activation and each tab owns its input, search, and response" {
+    let s = State { feature: FEATURE_HTTP, workspace: true }
+    s.http_method = "POST"
+    s.http_url = " {{base}}/搜索?q=1 "
+    s.http_body_type = BODY_RAW
+    s.http_tab = TAB_BODY
+    s.http_timeout = "0."
+    s.api.expect_status = "201"
+    s.api.json_check = cliptools.http.JsonCheck { path: "$.name", value: "abc" }
+    s.api.query = [cliptools.http.Pair.new("q", "1"), cliptools.http.Pair { name: "filter", enabled: false }]
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 201u32, body: "response A" })
+    s.api.result = "通过"
+    s.http_pretty = .Some("formatted A")
+    s.http_show_headers = true
+    s.http_raw = true
+    s.body_finding = true
+    s.body_find_text = "A"
+    s.resp_finding = true
+    s.resp_find_text = "response"
+    s.http_auth_kind = AUTH_BEARER
+    s.http_auth_token = "test-value"
+    s.http_auth_user = "inactive"
+    s.http_auth_pass = "inactive-value"
+    s.revealed_header = .Some(0u64)
+    open_work_tab(mut s, "")
+    // Simulate the native edit drained at the end of the same event batch.
+    s.http_body = "last keystroke"
+    s.api.dirty = true
+    assert apply_work_tab(mut s)
+    assert s.http_body.is_empty() && s.http_url.is_empty() && s.http_timeout == "30"
+    assert s.http_response is .None && !s.http_raw && s.http_pretty is .None && s.api.result.is_empty()
+    assert s.api.expect_status.is_empty() && !s.api.dirty && s.api.query.is_empty()
+    assert !s.body_finding && !s.resp_finding && s.resp_find_text.is_empty() && s.body_find_text.is_empty()
+    assert s.http_auth_token.is_empty() && s.http_auth_pass.is_empty()
+    s.http_url = "https://example.org/B"
+    s.api.dirty = true
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 204u32 })
+    switch_editor(mut s, .Previous)
+    assert s.tabs.active == 0u64 && s.http_url == " {{base}}/搜索?q=1 " && s.http_body == "last keystroke"
+    assert s.api.dirty && s.api.expect_status == "201" && s.api.json_check.value == "abc"
+    assert s.api.query.len() == 2u64 && !s.api.query[1].enabled
+    assert s.http_tab == TAB_BODY && s.http_timeout == "0." && s.revealed_header is .None
+    assert s.http_auth_token == "test-value" && s.http_auth_user == "inactive" && s.http_auth_pass == "inactive-value"
+    assert s.http_response is .Some(row) && row.status == 201u32 && row.body == "response A"
+    assert s.http_pretty == .Some("formatted A") && s.http_show_headers && s.http_raw && s.api.result == "通过"
+    assert s.body_finding && s.body_find_text == "A" && s.resp_finding && s.resp_find_text == "response"
+    switch_editor(mut s, .Next)
+    assert s.http_response is .Some(row) && row.status == 204u32 && s.http_url.ends_with("/B")
+}
+
+test "many tabs keep their order and cannot switch into a running request or WebSocket" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    for i in 0u64..24u64 {
+        if i != 0u64 { switch_editor(mut s, .Open { path: "" }) }
+        s.http_url = "https://example.org/$i"
+    }
+    switch_editor(mut s, .Next)
+    assert s.tabs.active == 0u64 && s.http_url.ends_with("/0")
+    switch_editor(mut s, .Previous)
+    assert s.tabs.active == 23u64 && s.http_url.ends_with("/23")
+    switch_editor(mut s, .Select { index: 11u64 })
+    assert s.http_url.ends_with("/11")
+    s.http_sending = true
+    switch_editor(mut s, .Close)
+    assert s.http_url.ends_with("/11") && !s.http_message.is_empty()
+    s.http_sending = false
+    s.api.ws_state = WS_OPEN
+    switch_editor(mut s, .Select { index: 22u64 })
+    assert s.tabs.active == 11u64
+    s.api.ws_state = WS_IDLE
+    switch_editor(mut s, .Close)
+    assert s.tabs.others.len() == 22u64 && s.http_url.ends_with("/12")
+    switch_editor(mut s, .Previous)
+    assert s.http_url.ends_with("/10")
+    switch_editor(mut s, .Select { index: 200u64 })
+    assert s.http_url.ends_with("/10")
+}
+
+test "Agent edits and folder renames preserve an inactive dirty tab's baseline" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.api.library.entries.push(cliptools.http.SavedRequest {
+        path: "商城/库存/余量", request: cliptools.http.HttpRequest { url: "{{base}}/first" }
+    })
+    switch_editor(mut s, .Open { path: "商城/库存/余量" })
+    s.http_url = "{{base}}/local"
+    s.api.dirty = true
+    switch_editor(mut s, .Open { path: "" })
+    remap_tabs(mut s, "商城", "商城二")
+    s.api.library.entries[0].path = "商城二/库存/余量"
+    s.api.library.entries[0].request.url = "{{base}}/agent"
+    switch_editor(mut s, .Open { path: "商城二/库存/余量" })
+    assert s.tabs.active == 0u64 && s.tabs.others.len() == 1u64
+    assert s.api.loaded.path == "商城二/库存/余量" && s.api.loaded.request.url == "{{base}}/first"
+    assert s.api.project == "商城二" && s.api.dirty && s.http_url == "{{base}}/local"
+    assert !s.work.conflict.is_empty()
+    switch_editor(mut s, .Next)
+    assert s.work.conflict.is_empty()
+}
+
+test "an old history entry or imported curl cannot replace the active project tab" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.api.library.entries.push(cliptools.http.SavedRequest {
+        path: "App/Check", request: cliptools.http.HttpRequest { url: "{{base}}/latest" }
+    })
+    switch_editor(mut s, .Open { path: "App/Check" })
+    s.http_url = "{{base}}/draft"
+    s.api.dirty = true
+    load_http_entry(mut s, cliptools.http.HttpHistoryEntry {
+        request: cliptools.http.HttpRequest { url: "{{base}}/old" }
+        context: cliptools.http.HttpContext { path: "App/Check", project: "App", expect_status: "204" }
+    })
+    assert s.api.loaded.path.is_empty() && s.api.dirty && s.http_url == "{{base}}/old"
+    assert s.api.project == "App" && s.api.expect_status == "204"
+    http_import_curl(mut s, "curl https://example.org/third")
+    assert s.tabs.others.len() == 2u64 && s.http_url.ends_with("/third") && !s.http_pending_send
+    switch_editor(mut s, .Open { path: "App/Check" })
+    assert s.tabs.active == 0u64 && s.api.dirty && s.http_url == "{{base}}/draft"
+    switch_editor(mut s, .Next)
+    assert s.http_url == "{{base}}/old"
+}
+
+test "tab titles support Chinese names and hide credentials and query values" {
+    assert tab_name("商城/库存/余量", "", 0u64) == "余量"
+    assert tab_name("", "https://u:p@example.test/path?secret=1#part", 0u64) == "path"
+    assert tab_name("", "https://u:p@example.test", 4u64) == "未命名 5"
+    assert tab_name("", "", 10u64) == "未命名 11"
+}
+
+test "changed environment invalidates a parked upload and response, leaving its edits intact" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.api.library.envs.push(cliptools.http.Environment {
+        project: "Project", name: "Dev", active: true
+        vars: [cliptools.http.Pair.new("host", "http://example.org")]
+    })
+    s.api.folder = "Project/Test"
+    s.api.project = "Project"
+    s.http_url = "{{host}}/upload"
+    s.api.dirty = true
+    s.http_body_type = BODY_MULTIPART
+    s.api.upload = .Some(cliptools.http.Upload { name: "draft.txt", data: [10u8] })
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 201u32 })
+    s.api.result = "通过"
+    switch_editor(mut s, .New { folder: "Other" })
+    switch_editor(mut s, .Previous)
+    assert s.api.upload is .Some(file) && file.name == "draft.txt" && s.http_response is .Some(_)
+    switch_editor(mut s, .Next)
+    s.api.library.envs[0].vars[0].value = "http://example.net"
+    switch_editor(mut s, .Previous)
+    assert s.api.upload is .None && s.http_response is .None && s.api.result.is_empty()
+    assert s.api.dirty && s.http_url == "{{host}}/upload" && s.api.folder == "Project/Test"
+    assert s.http_message.contains("环境")
+}

@@ -1,0 +1,97 @@
+namespace cliptools.ui
+
+priv fn missing_for_project(s: State, project: str) -> Vec<str> {
+    if s.api.page != .Tests {
+        return cliptools.http.missing_variables(http_request_from_state(s), active_vars(s.api))
+    }
+    let keys: Vec<str> = []
+    let seen = Set.new<str>()
+    for row in s.suite.rows {
+        if !row.selected || row.state != .Ready { continue }
+        let item = s.suite.snapshot.entries[row.index]
+        if project_name(item.path) != project { continue }
+        for key in row.missing {
+            if seen.insert(key.clone()) { keys.push(key.clone()) }
+        }
+    }
+    keys
+}
+
+priv fn configure_variables(mut s: State, project: str) {
+    let keys = missing_for_project(s, project)
+    let owner = if project.is_empty() { project_name(s.api.folder) } else { project.clone() }
+    let env = cliptools.http.Environment { project: owner.clone(), name: "本地开发" }
+    s.api.original = ""
+    if project_env(s.api.library, owner) is .Some(i) {
+        env = s.api.library.envs[i].clone()
+        s.api.original = "${env.project}/${env.name}"
+    }
+    for key in keys {
+        let exists = for pair in mut env.vars {
+            if pair.name.trim() == key { pair.enabled = true; break true }
+        } else { false }
+        if !exists { env.vars.push(cliptools.http.Pair.new(key, "")) }
+    }
+    s.api.env_owner = project.clone()
+    s.work.env_return = s.api.page == .Tests
+    s.work.reveal = .None
+    s.api.error = ""
+    s.api.page = .EditEnv
+    s.api.env = env
+    s.http_error = ""
+}
+
+priv fn variable_hint(mut v: ui.View<Msg>, s: State, t: ui.Theme, keys: [str], project: str) {
+    let names = ""
+    for key in keys {
+        if !names.is_empty() { names.push("、") }
+        names.push(key)
+        if names.len > 72u64 { break }
+    }
+    let prefix = if project.is_empty() { "" } else { "${project}   ·   " }
+    v.row("missing", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+        let ink = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+        v.text_box("keys", fit_line("${prefix}缺少 ${names}", 59u64), .Fill, .Fixed { pt: 20.0 }, ink)
+        action_button(mut v, "configure", "补齐 ${keys.len()} 个变量", .Secondary, false, .Work { action: .Configure { project: project.clone() } }, s.dark_mode)
+    })
+}
+
+priv fn draw_suite_variables(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    for row in s.suite.rows {
+        if !row.selected || row.missing.is_empty() { continue }
+        let owner = project_name(s.suite.snapshot.entries[row.index].path)
+        variable_hint(mut v, s, t, missing_for_project(s, owner), owner)
+        return
+    }
+}
+
+priv fn draw_request_context(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if !s.api.load_error.is_empty() {
+        let err = error_style(mut v, s.dark_mode)
+        v.text("env_error", s.api.load_error, err)
+    } else if !s.work.conflict.is_empty() {
+        v.row("conflict", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            let err = error_style(mut v, s.dark_mode)
+            v.text_box("change", "${s.work.conflict}，已保留本地内容", .Fill, .Fixed { pt: 22.0 }, err)
+            action_button(mut v, "keep", "用本地副本", .Secondary, false, .Work { action: .KeepCopy }, s.dark_mode)
+            if !s.work.removed {
+                action_button(mut v, "latest", "保留草稿并打开新版", .Primary, false, .Work { action: .Latest }, s.dark_mode)
+            }
+        })
+    } else {
+        let keys = missing_for_project(s, s.api.project)
+        if !keys.is_empty() { variable_hint(mut v, s, t, keys, s.api.project) }
+        else if s.http_url.contains("{{") {
+            let target = target_origin(s.http_url, active_vars(s.api))
+            small_label(mut v, "target", "发送至    ${target}", t)
+        }
+    }
+}
+
+priv fn sensitive_name(name: str) -> bool {
+    let key = std.text.lower(name)
+    for part in ["token", "secret", "pass", "key", "cookie", "auth", "signature", "credential", "session", "密码", "密钥", "令牌"] {
+        if key.contains(part) { return true }
+    }
+    false
+}

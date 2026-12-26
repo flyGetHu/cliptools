@@ -1,0 +1,104 @@
+namespace cliptools.http
+
+test "updates remain optional in old projects and reject malformed or dangling records" {
+    let original = Library { entries: [SavedRequest { path: "P/Q", request: HttpRequest { url: "{{base}}/q" } }] }
+    let source = encode_library(original)
+    assert !source.contains("\"updates\"")
+    let library = decode_library(cliptools.json.parse(source)?)?
+    assert library == original
+    record_update(mut library, "P/Q", "", true, 123u64)
+    let stored = encode_library(library)
+    assert decode_library(cliptools.json.parse(stored)?)? == library
+    for broken in [
+        stored.replace("\"at\":123", "\"at\":false"),
+        stored.replace("\"batch\":123", "\"other\":123"),
+        stored.replace("\"created\":true", "\"created\":\"true\""),
+        stored.replace("\"path\":\"P/Q\",\"group\"", "\"path\":\"P/Missing\",\"group\"")
+    ] {
+        let root = cliptools.json.parse(broken)?
+        assert (try { let _ = decode_library(root)?; false } catch { HttpStoreError { .. } => true })
+    }
+}
+
+test "automatic groups span short gaps per project and follow folder renames and removals" {
+    let library = Library {}
+    record_update(mut library, "P/A/one", "", true, 1u64)
+    record_update(mut library, "P/AB/two", "", true, 201u64)
+    record_update(mut library, "Other/C", "", true, 202u64)
+    record_update(mut library, "P/A/three", "", true, 301u64)
+    assert library.updates[0].batch == 1u64 && library.updates[1].batch == 202u64
+    record_update(mut library, "P/A/one", "", false, 800001u64)
+    assert library.updates.len() == 4u64 && library.updates[0].batch == 800001u64
+    remap_updates(mut library, "P/A", "P/New")
+    assert library.updates[0].path == "P/New/one" && library.updates[3].path == "P/AB/two"
+    remap_updates(mut library, "P/New", "")
+    remap_updates(mut library, "Other/C", "")
+    assert library.updates.len() == 1u64 && library.updates[0].path == "P/AB/two"
+}
+
+test "library requires complete project paths and protocol specific status codes" {
+    for name in ["", "\\", "A\\B", "/a", "a/", "a//b", "a/b/../c", "a/./b", " x", "y ", "a/\tb"] {
+        assert !valid_library_path(name)
+    }
+    assert valid_library_path("商城/售后 API/申请退款")
+    assert valid_expect_status("GRPC", "0")
+    assert !valid_expect_status("GRPC", "200")
+    assert valid_expect_status("WS", "101")
+    assert !valid_expect_status("GET", "0")
+    assert valid_expect_status("POST", "201")
+}
+
+test "library protects local data, persists tests and rejects stale snapshots or damaged files" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-project")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "http_library.json")
+        let library = load_library(dir)?
+        let stale = library.clone()
+        library.folders.push("商城/空目录")
+        library.entries.push(SavedRequest {
+            path: "商城/用户/详情"
+            request: HttpRequest { url: "{{base}}/users?name={{name}}" }
+            expect_status: "200"
+            expect_text: "abc"
+        })
+        library.envs.push(Environment {
+            project: "商城"
+            name: "本机"
+            vars: [Pair.new("name", "never_store_plaintext")]
+            active: true
+        })
+        save_library(dir, mut library)?
+        let disk = std.sys.Fs.read_text(file)?
+        assert !disk.contains("never_store_plaintext") && !disk.contains("users")
+        assert library.revision != 0u64
+        assert load_library(dir)? == library
+        let refused = try { save_library(dir, mut stale)?; false } catch { HttpStoreError { .. } => true }
+        assert refused && load_library(dir)? == library
+        library.entries.clear()
+        save_library(dir, mut library)?
+        assert load_library(dir)? == library
+        let damaged = "{\"version\":1,\"protected\":\"AAAA\"}"
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(damaged))?
+        assert (try { let _ = load_library(dir)?; false } catch { HttpStoreError { .. } => true })
+        assert (try { save_library(dir, mut library)?; false } catch { HttpStoreError { .. } => true })
+        assert std.sys.Fs.read_text(file)? == damaged
+    }
+}
+
+test "requests cannot shadow explicit or implied folder paths" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-path-collision")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let request = HttpRequest { url: "{{base}}/path" }
+        let library = Library { entries: [SavedRequest { path: "项目/目录", request: request.clone() }] }
+        library.folders.push("项目/目录")
+        assert (try { save_library(dir, mut library)?; false } catch { HttpStoreError { .. } => true })
+        library.folders.clear()
+        library.entries.push(SavedRequest { path: "项目/目录/请求", request })
+        assert (try { save_library(dir, mut library)?; false } catch { HttpStoreError { .. } => true })
+        assert load_library(dir)?.entries.is_empty()
+    }
+}

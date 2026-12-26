@@ -1,0 +1,115 @@
+/// JSON-RPC over inherited pipes only. This process never opens the tray,
+/// registers hotkeys, sees clipboard contents, or issues network requests.
+namespace cliptools.mcp
+
+priv const MAX_MESSAGE: u64 = 8u64 * 1024u64 * 1024u64
+priv const CURRENT_PROTOCOL: str = "2025-11-25"
+priv const INVALID_REQUEST: i64 = -32600i64
+priv const INVALID_PARAMS: i64 = -32602i64
+priv const UNKNOWN_METHOD: i64 = -32601i64
+priv const PARSE_ERROR: i64 = -32700i64
+
+@derive(Copy, Eq)
+priv enum Phase { Initial, Negotiating, Ready }
+
+priv fn rpc_error(id: str, code: i64, message: str) -> str {
+    let reason = cliptools.json_quote(message)
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"error\":{\"code\":${code},\"message\":${reason}}}"
+}
+
+priv fn result(id: str, data: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${data}}"
+}
+
+priv fn tool_result(id: str, text: str, failed: bool) -> str {
+    let quoted = cliptools.json_quote(text)
+    let error = if failed { "true" } else { "false" }
+    result(id, "{\"content\":[{\"type\":\"text\",\"text\":${quoted}}],\"isError\":${error}}")
+}
+
+priv fn string_field(value: cliptools.json.Value, key: str) -> Option<str> {
+    cliptools.http.str_of(value.object_get(key) ?? return .None)
+}
+
+priv fn handle(mut phase: Phase, data_dir: str, line: str) -> str needs { std.sys.Fs, cliptools.Win } {
+    let message = try { cliptools.json.parse(line)? } catch { cliptools.json.Error { .. } =>
+        return rpc_error("null", PARSE_ERROR, "Invalid JSON")
+    }
+    let method = string_field(message, "method") ?? ""
+    if (string_field(message, "jsonrpc") ?? "") != "2.0" || method.is_empty() {
+        return rpc_error("null", INVALID_REQUEST, "Invalid JSON-RPC request")
+    }
+    let raw_id = message.object_get("id")
+    if raw_id is .None {
+        if method == "notifications/initialized" && phase == .Negotiating { phase = .Ready }
+        return ""
+    }
+    let value = raw_id ?? return ""
+    let id = match value {
+        .Str { .. } => cliptools.json.format_compact(value)
+        .Number { .. } => cliptools.json.format_compact(value)
+        _ => return rpc_error("null", INVALID_REQUEST, "Invalid id")
+    }
+    let params = message.object_get("params") ?? cliptools.json.Value.Object { fields: [] }
+    if method == "ping" { return result(id, "{}") }
+    if method == "initialize" && phase == .Initial {
+        let requested = string_field(params, "protocolVersion") ?? return rpc_error(id, INVALID_PARAMS, "Missing protocolVersion")
+        let versions: Vec<str> = ["2024-11-05", "2025-03-26", "2025-06-18", CURRENT_PROTOCOL]
+        let version = if versions.contains(requested) { requested } else { CURRENT_PROTOCOL }
+        phase = .Negotiating
+        return result(id, "{\"protocolVersion\":\"${version}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cliptools-mcp\",\"version\":\"1.0.0\"}}")
+    }
+    if phase != .Ready { return rpc_error(id, INVALID_REQUEST, "Initialize the session first") }
+    if method == "tools/list" { return result(id, tools()) }
+    if method != "tools/call" { return rpc_error(id, UNKNOWN_METHOD, "Method not found") }
+    let name = string_field(params, "name") ?? return rpc_error(id, INVALID_PARAMS, "Missing tool name")
+    let args = params.object_get("arguments") ?? cliptools.json.Value.Object { fields: [] }
+    if name != "list_requests" && name != "save_request" { return rpc_error(id, INVALID_PARAMS, "Unknown tool") }
+    try {
+        let content = if name == "list_requests" { list_requests(data_dir, args)? } else { save_request(data_dir, args)? }
+        tool_result(id, content, false)
+    } catch { cliptools.http.HttpStoreError { message: reason } => tool_result(id, reason, true) }
+}
+
+priv fn serve(data_dir: str) needs { std.sys.Fs, std.sys.Stdio, cliptools.Win } fails { std.sys.IoError } {
+    let phase = Phase.Initial
+    let chunk = std.bytes.Bytes.new()
+    let pending = std.bytes.Bytes.new()
+    let oversize = false
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        if n == 0u64 { return }
+        let input = chunk.view_of()
+        let start = 0u64
+        for i in 0u64..n {
+            if input[i] != 10u8 { continue }
+            if !oversize { pending.push_bytes(input[start..i]) }
+            let reply = if oversize || pending.len() > MAX_MESSAGE {
+                rpc_error("null", INVALID_REQUEST, "Message exceeds 8 MiB")
+            } else {
+                let line = try { Option.Some(pending.to_str()?) } catch { std.Malformed { .. } => .None }
+                if line is .Some(text) { handle(mut phase, data_dir, text) }
+                else { rpc_error("null", PARSE_ERROR, "Invalid UTF-8") }
+            }
+            oversize = false
+            pending.clear()
+            start = i + 1u64
+            if !reply.is_empty() {
+                reply.push("\n")
+                std.sys.Stdio.write_out(reply)?
+            }
+        }
+        if !oversize {
+            pending.push_bytes(input[start..n])
+            if pending.len() > MAX_MESSAGE { oversize = true; pending.clear() }
+        }
+    }
+}
+
+pub fn run(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, cliptools.Win } {
+    try {
+        serve(data_dir)?
+        0u8
+    } catch { std.sys.IoError { .. } => 1u8 }
+}

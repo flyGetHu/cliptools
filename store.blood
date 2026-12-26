@@ -299,6 +299,7 @@ pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, cat
     let lower_q = std.text.lower(q)
     let total = 0i64
     let favorite_count = 0i64
+    let counts = [0u64, 0u64, 0u64, 0u64, 0u64]
     let entries: Vec<ClipboardEntry> = []
     let skipped = 0i64
     let taken = 0i64
@@ -306,7 +307,11 @@ pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, cat
     let safe_offset = if offset < 0i64 { 0i64 } else { offset }
     for entry in store.entries {
         let at = entry_match(entry, lower_q) ?? continue
-        if entry.pinned { favorite_count += 1i64 }
+        if entry.pinned { favorite_count += 1i64; counts[4u64] += 1u64 }
+        counts[0u64] += 1u64
+        if entry.kind is .Image { counts[2u64] += 1u64 }
+        else if entry.kind is .Files { counts[3u64] += 1u64 }
+        else { counts[1u64] += 1u64 }
         if !entry_matches_category(entry, category) { continue }
         total += 1i64
         if skipped < safe_offset {
@@ -318,7 +323,7 @@ pub fn Store.history_page(store: Store, limit: i64, offset: i64, query: str, cat
             taken += 1i64
         }
     }
-    HistoryPage { entries, total, favorite_count }
+    HistoryPage { entries, total, favorite_count, counts }
 }
 
 priv fn entry_match(entry: ClipboardEntry, lower_q: str) -> Option<u64> {
@@ -329,6 +334,7 @@ priv fn entry_match(entry: ClipboardEntry, lower_q: str) -> Option<u64> {
     for file in entry.files {
         if match_position(file, lower_q) is .Some(_) { return .Some(0u64) }
     }
+    if match_position(entry.source, lower_q) is .Some(_) { return .Some(0u64) }
     .None
 }
 
