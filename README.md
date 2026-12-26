@@ -1,6 +1,35 @@
 # cliptools
 
-cliptools 是一个原生桌面工具箱，内置剪贴板历史、JSON 格式化和 API 项目库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 共用 Blood 0.0.21、`pkg/ui` 与业务逻辑，系统功能由 `platform/win` 和 `platform/mac` 实现。
+cliptools 是一个原生桌面工具箱，内置剪贴板历史、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 共用 Blood 0.0.21、`pkg/ui` 与业务逻辑，系统功能由 `platform/win` 和 `platform/mac` 实现。
+
+## 个人密钥库
+
+面板内按 `⌘4` 或 `Ctrl+4`，也可以在菜单栏或托盘右键选择「密钥」。新建 KDBX 4.1 文件，或从另一台电脑打开同一份 cliptools 库。默认每次启动后手动解锁一次。开启本机自动解锁才会把主密码保存到系统凭据服务。原有 API 数据的系统保护继续保留。
+
+1. 新增一条密钥，或从 `.env`、`.env.*`、`secrets.zsh` 中选一项导入。原文件保持不变。
+2. 在详情点「管理引用」，填项目、环境、变量名与字段。在「项目目录」关联实际执行命令的文件夹。
+3. 进入该目录，粘贴「复制启动命令」生成的前缀，再接原命令，例如 `cliptools run -- npm run dev`。普通参数仍可保留在 `.env`。必须读取文件的旧项目可用 `cliptools env --output .env.local` 新建被 Git 忽略的明文副本。
+4. 要让 Agent 直接维护，打开「接入 MCP」并把生成的配置粘贴到本机私有配置。`--vault-mcp` 允许读取明文和修改，桌面支持撤销。「仅本人」条目不对 Agent 和项目开放。原 `--mcp` 只服务 API 项目库。
+
+参见[项目启动、Codex 授权、跨机同步与恢复](docs/playbook/vault.md)。两端构建都需要包含 Go 助手。
+
+## 在其他项目里使用 Codex Skill
+
+| Skill | 可以这样交代 |
+| --- | --- |
+| [`$cliptools-vault`](skills/cliptools-vault/SKILL.md) | “查一下 shop 的 dev 用了哪些变量，不要读值。” 或 “用已经绑定的环境运行 npm test。” |
+| [`$cliptools-http`](skills/cliptools-http/SKILL.md) | “按当前订单接口给 cliptools 建两条测试用例，带断言，只保存。” |
+
+两份 Skill 是使用说明。实际调用仍需对应的 MCP 或本机应用。只准备请求时无需授权密钥库。开发本工具用仓库已有的 [跨平台 Skill](.agents/skills/cliptools-cross-platform/SKILL.md)。
+
+修改 `skills/` 中的源文件，在仓库根目录执行以下命令。Windows 可将 `python3` 换成 `py -3`。
+
+```sh
+python3 scripts/sync_skills.py
+python3 scripts/sync_skills.py --check
+```
+
+默认复制到 `~/.codex/skills/`，自定义了 `CODEX_HOME` 时使用它下面的 `skills/`。每台电脑各自安装，复制后不依赖工作树路径。新会话可按名称或需求选用。同步工具只发布这两份正文和界面元数据，用 `.cliptools-skills.json` 记录文件摘要。`--check` 只检查，不写文件。全局副本有独立修改时会停止，请先核对差异。Agent 修改后按项目协作规则执行同步。手工修改时运行同一命令，无后台监听。
 
 ## 快速开始
 
@@ -21,7 +50,7 @@ open build/cliptools.app
 - 首次后台读取剪贴板时，系统可能会请求许可。选择每次询问或拒绝后，后台记录会暂停。恢复记录可在系统设置中允许 cliptools 读取剪贴板。没有辅助功能权限时，选中条目后用 `⌘V` 手动粘贴。开启自动回贴后，程序会核对原应用、窗口和剪贴板版本。
 - 登录自启默认关闭。需要时先把应用放到固定位置，再在设置里开启。系统如需批准，请在「系统设置 → 通用 → 登录项与扩展」中检查。登录启动只显示菜单栏图标。
 - 默认数据位于 `~/Library/Application Support/com.flygethu.cliptools/native`，与旧版数据库和图片目录隔离。开发可指定 `CLIPTOOLS_DATA_DIR`，主程序与 MCP 应使用同一目录和同一个应用二进制。测试脚本会创建临时目录、使用独立的钥匙串条目并清理。重新构建的临时签名程序访问原有钥匙串条目时，系统可能再次请求许可。
-- 需要单独运行 API 窗口时执行 `build/cliptools.app/Contents/MacOS/cliptools --http-window`。接入 MCP 时使用同一路径和 `--mcp`。使用本地安装的应用时，建议直接从 API 窗口复制配置，避免移动目录后路径失效。
+- 需要单独运行 API 窗口时执行 `build/cliptools.app/Contents/MacOS/cliptools --http-window`。接入 API 项目库 MCP 时使用同一路径和 `--mcp`。使用本地安装的应用时，建议直接从 API 窗口复制配置，避免移动目录后路径失效。
 
 ### Windows 10/11
 
@@ -72,7 +101,7 @@ Mac 的活动日志位于数据目录的 `logs/activity.log`，独立 API 窗口
 - **多屏唤醒**　首次启动或从隐藏状态唤醒时，面板默认在鼠标所在屏幕的可用工作区居中，避开任务栏。快捷键、托盘和重复启动均生效。面板打开后，移动鼠标或切换工具不会改变窗口位置。窗口可拖拽边缘调整大小（最小 560×480，最大不超过当前屏幕工作区 90%），尺寸按数据目录保存在 `window.json` 并在重新唤起时恢复；设置页提供「恢复默认窗口尺寸」。
 - **窗口焦点**　唤起时自动聚焦当前工具的主输入框。Windows 暂未允许切到前台时，顶部提示「点击面板激活」。激活后再切到其他应用，面板自动收起。
 - **外观**　面板和原生编辑框跟随系统的浅色与深色设置。蓝色标出当前工具、选中的记录和主要操作，搜索命中用暖色突出。安装包内置 JetBrains Mono（SIL OFL 1.1），中文使用系统回退字体。
-- **全局快捷键**　Windows 默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H` 唤起剪贴板、JSON 和 API 调试。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
+- **全局快捷键**　Windows 默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H` 唤起剪贴板、JSON 和 API 调试。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`、`Ctrl+4`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
 - **独立 API 窗口**　切回 IDE 后仍然可见。重复唤起会激活原窗口，最大化和位置独立记录在 `http-window.json`。也可直接运行 `cliptools.exe --http-window`。每个数据目录各有一个托盘主程序和一个 API 窗口，退出托盘主程序时同时关闭其 API 窗口。
 - **剪贴板**　输入正文、文件名或来源进程名搜索，分类数字跟随搜索结果更新。`Ctrl+F` 回到搜索框。`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 跳到首尾。`→` 查看全文、文件列表或图片。`Ctrl+C` 复制，`Ctrl+P` 收藏，`Enter` 粘贴。搜索框为空时，`Delete` 删除，`Ctrl+Z` 撤销最近一次删除。搜索框有内容时，`Delete` 清空搜索。Mac 的向前删除用 `Fn+⌫`。退格只编辑文字。Tab 移到按钮后，Enter 执行当前按钮的操作。
 - **JSON**　粘贴后按 `Ctrl+Enter` 格式化，`Ctrl+F` 查找原文，`Ctrl+Shift+C` 复制当前结果或类型。点「对比」或按 `Ctrl+Shift+M` 比较原文和剪贴板里的 JSON。`Esc` 逐层关闭查找、结果或对比，最后收起面板。
@@ -185,7 +214,7 @@ Mac 的活动日志位于数据目录的 `logs/activity.log`，独立 API 窗口
 
 - 可选单击或双击粘贴。三个全局快捷键支持直接输入或按键录制，点击保存生效。
 - Windows 开机自启开关：开启时写入当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\cliptools`，命令为 `"<程序完整路径>" --autostart`；登录 Windows 后以 `--autostart` 启动时只在托盘后台运行，不弹出面板。开关状态以注册表为准，会识别任务管理器/系统设置里的禁用状态，重新开启会清除禁用标记；正常启动时会刷新已有启动命令，设置隔离目录后跳过刷新。卸载时一并清理启动项。
-- `settings.json` 的 `pluginHotkeys` 保存三个内置工具的快捷键。为保留已有设置，文件中的键名仍为 `com.cliptools.clipboard`、`com.cliptools.json` 和 `com.cliptools.http`。
+- `settings.json` 的 `pluginHotkeys` 保存三个全局唤起快捷键。为保留已有设置，文件中的键名仍为 `com.cliptools.clipboard`、`com.cliptools.json` 和 `com.cliptools.http`。
 - `clipboardPasteGesture`、`clipboardPaused` 和 `retentionDays` 分别保存粘贴方式、暂停状态和保留天数。未知字段会被忽略。单个字段类型有误时保留其他可用设置。文件无法解析时使用默认值，并在设置页提示。
 
 ## 当前边界
@@ -206,6 +235,9 @@ package.blood            依赖、FFI 链接配置（ui / ui.app / ui.desktop + 
 main.blood               提供 Host / WindowHost / Platform，按 --mcp 选择本机服务或 ui.run
 types.blood              数据类型、HTML→文本、xxHash64、内容指纹
 settings.blood           设置读写（settings.json，当前格式，原子写入）
+ui/vault.blood           密钥页状态、项目关联、授权与复制
+ui/draw_vault.blood      密钥库列表与表单
+platform/grpc/vault/     双端 KDBX、MCP、进程启动与配置文件兼容
 hotkeys.blood            快捷键解析、冲突检测、虚拟键与双端修饰键映射
 store.blood              剪贴板历史（history.json + blobs，去重/收藏/搜索/分页/清理）
 drafts.blood             JSON/HTTP 草稿读写（json_draft.json / http_draft.json）

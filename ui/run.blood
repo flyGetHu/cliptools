@@ -83,6 +83,13 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     state.api.custom_data = !(std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").is_empty()
     state.initial_size = panel_size()
     state.workspace = workspace
+    if !workspace {
+        if cliptools.has_arg("--vault") { state.feature = FEATURE_VAULT }
+        if state.feature == FEATURE_VAULT || (std.sys.Fs.exists(std.path.join(data_dir, "vault-device/settings.json")) ?? false) {
+            state.vault.pending = .Some(.Startup)
+        }
+    }
+    defer cliptools.Platform.vault_close()
     if workspace {
         state.feature = FEATURE_HTTP
         open_http_history(mut state)
@@ -180,6 +187,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
             runner.wake_now()
         }
     }
+    expire_vault_copy(mut state.vault)
     dismiss_undo(mut state)
     0u8
 }
@@ -213,10 +221,26 @@ priv fn sync_mono_font(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State
     ok
 }
 
+// Tray commands are ABI values. Quit keeps its original number.
+priv const TRAY_CLIPBOARD: i32 = 1i32
+priv const TRAY_JSON: i32 = 2i32
+priv const TRAY_HTTP: i32 = 3i32
+priv const TRAY_QUIT: i32 = 4i32
+priv const TRAY_VAULT: i32 = 5i32
+
+priv fn tray_feature(command: i32) -> Option<u64> {
+    if command == TRAY_CLIPBOARD { return .Some(FEATURE_CLIPBOARD) }
+    if command == TRAY_JSON { return .Some(FEATURE_JSON) }
+    if command == TRAY_HTTP { return .Some(FEATURE_HTTP) }
+    if command == TRAY_VAULT { return .Some(FEATURE_VAULT) }
+    .None
+}
+
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.
 pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
     let changed = false
 
+    if vault_effects(mut s) { changed = true }
     if s.panel_size_reset {
         s.panel_size_reset = false
         cliptools.Platform.panel_reset_size()
@@ -420,12 +444,13 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
 
     // Tray menu actions.
     let tray_cmd = if s.workspace { 0i32 } else { cliptools.tray_poll() }
-    let tray_show = tray_cmd >= 1i32 && tray_cmd <= 3i32
-    if tray_show {
+    let tray_show = false
+    if tray_feature(tray_cmd) is .Some(feature) {
+        tray_show = true
         log_event(.Tray)
-        show_feature(mut s, (tray_cmd - 1i32).to_u64())
+        show_feature(mut s, feature)
         changed = true
-    } else if tray_cmd == 4i32 {
+    } else if tray_cmd == TRAY_QUIT {
         log_event(.TrayQuit)
         s.quit = true
         let _ = save_drafts(mut s, true)

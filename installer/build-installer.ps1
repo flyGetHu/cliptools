@@ -185,7 +185,11 @@ try {
     foreach ($module in ($modules | Sort-Object -Unique)) {
         $name, $moduleDir = $module.Split('|')
         $notices += $name
-        $notices += [IO.File]::ReadAllText((Join-Path $moduleDir 'LICENSE'))
+        $license = @('LICENSE', 'LICENSE.md', 'LICENCE') | ForEach-Object {
+            Join-Path $moduleDir $_
+        } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (-not $license) { throw "Missing license for $name" }
+        $notices += [IO.File]::ReadAllText($license)
         foreach ($file in Get-ChildItem -LiteralPath $moduleDir -Filter 'NOTICE*' -File) {
             $notices += [IO.File]::ReadAllText($file.FullName)
         }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "cliptools 密钥库"
+  short_description: "管理个人密钥、查询项目引用，并为本地开发进程注入环境变量"
+  default_prompt: "用 $cliptools-vault 查看当前项目开发环境的变量绑定，不读取密钥值。"

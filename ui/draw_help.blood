@@ -45,7 +45,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                         help_row(mut v, "find", "查找正文 / 复制响应", key_hint(s.macos, "Ctrl+F / Ctrl+Shift+C"), dark)
                     } else {
                         section_label(mut v, "grp_nav", "面板导航", t)
-                        help_row(mut v, "hr_tabs", "剪贴板、JSON、API 调试", key_hint(s.macos, "Ctrl+1 / Ctrl+2 / Ctrl+3"), dark)
+                        help_row(mut v, "hr_tabs", "剪贴板、JSON、API、密钥", key_hint(s.macos, "Ctrl+1 / 2 / 3 / 4"), dark)
                         help_row(mut v, "hr_settings", "打开设置 / 切换焦点", key_hint(s.macos, "Ctrl+,  /  Tab"), dark)
                         help_row(mut v, "hr_help", "快捷键速查 / 返回上一步", "F1  /  Esc", dark)
                         section_label(mut v, "grp_clip", "剪贴板", t)

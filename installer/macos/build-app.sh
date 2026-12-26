@@ -71,7 +71,10 @@ helper="$contents/Helpers/cliptools-grpc"
         while IFS='|' read -r name directory; do
             [[ -n "$name" ]] || continue
             printf '\n%s\n' "$name"
-            cat "$directory/LICENSE"
+            license="$directory/LICENSE"
+            if [[ ! -f "$license" ]]; then license="$directory/LICENSE.md"; fi
+            if [[ ! -f "$license" ]]; then license="$directory/LICENCE"; fi
+            cat "$license"
             for notice in "$directory"/NOTICE*; do
                 if [[ -f "$notice" ]]; then cat "$notice"; fi
             done

@@ -168,6 +168,18 @@ uint32_t ct_clip_write_concealed_text(const uint8_t *data, uint64_t length) {
     }
 }
 
+// Expire only our own concealed copy. A newer pasteboard always wins.
+void ct_clear_vault_copy(uint32_t expected) {
+    @autoreleasepool {
+        NSPasteboard *pb = board();
+        if (expected && expected == (uint32_t)writtenSequence && pb.changeCount == writtenSequence &&
+            [pb.types containsObject:concealedType] && pb.changeCount == writtenSequence) {
+            [pb clearContents];
+            writtenSequence = -1;
+        }
+    }
+}
+
 uint32_t ct_clip_write_rich(const uint8_t *text, uint64_t nt, const uint8_t *html, uint64_t nh,
                             const uint8_t *rtf, uint64_t nr) {
     @autoreleasepool {

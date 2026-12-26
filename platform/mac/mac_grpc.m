@@ -1,5 +1,7 @@
 #import "mac_transport.h"
 #include <fcntl.h>
+#include <crt_externs.h>
+#include <signal.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -10,24 +12,28 @@ enum { GRPC_REPLY_LIMIT = 6 * 1024 * 1024 };
 
 // Only the helper shipped with this bundle may run. No PATH search, shell,
 // arguments or temporary files. Both ends of the socket are private.
-static pid_t launch_helper(int channel) {
+static const char *helper_path(void) {
     NSURL *bundle = NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath;
-    if (![bundle.pathExtension.lowercaseString isEqualToString:@"app"]) return -1;
+    if (![bundle.pathExtension.lowercaseString isEqualToString:@"app"]) return NULL;
     NSURL *file = [bundle URLByAppendingPathComponent:@"Contents/Helpers/cliptools-grpc"];
-    if (![file.path isEqualToString:file.URLByResolvingSymlinksInPath.path]) return -1;
-    const char *path = file.fileSystemRepresentation;
+    if (![file.path isEqualToString:file.URLByResolvingSymlinksInPath.path]) return NULL;
+    return file.path.fileSystemRepresentation;
+}
+
+static pid_t launch_helper(int channel, bool vault) {
+    const char *path = helper_path();
     if (!path || access(path, X_OK)) return -1;
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions)) return -1;
     posix_spawnattr_t attrs;
     pid_t pid = -1;
     if (posix_spawnattr_init(&attrs) == 0) {
-        char *argv[] = { (char *)path, NULL };
+        char *argv[] = { (char *)path, vault ? "--vault-host" : NULL, NULL };
         if (!posix_spawnattr_setflags(&attrs, POSIX_SPAWN_CLOEXEC_DEFAULT) &&
             !posix_spawn_file_actions_adddup2(&actions, channel, STDIN_FILENO) &&
             !posix_spawn_file_actions_adddup2(&actions, channel, STDOUT_FILENO) &&
             !posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)) {
-            if (posix_spawn(&pid, path, &actions, &attrs, argv, NULL)) pid = -1;
+            if (posix_spawn(&pid, path, &actions, &attrs, argv, vault ? *_NSGetEnviron() : NULL)) pid = -1;
         }
         posix_spawnattr_destroy(&attrs);
     }
@@ -83,7 +89,7 @@ void ct_mac_grpc(CTRequest *request) {
     }
     pid_t pid = -1;
     if (!fcntl(pair[0], F_SETNOSIGPIPE, 1) && !fcntl(pair[0], F_SETFL, O_NONBLOCK) &&
-        !atomic_load(&request->cancelled)) pid = launch_helper(pair[1]);
+        !atomic_load(&request->cancelled)) pid = launch_helper(pair[1], false);
     close(pair[1]);
     if (pid <= 0) {
         close(pair[0]);
@@ -108,5 +114,75 @@ void ct_mac_grpc(CTRequest *request) {
         [request fail:CT_REQUEST_TIMEOUT message:@"gRPC 请求超时"];
     } else {
         [request fail:CT_REQUEST_FAILED message:@"内置 gRPC 客户端通信失败"];
+    }
+}
+
+// Vault commands use the same verified bundle location. The public executable
+// does not forward the host-only management mode.
+int32_t ct_vault_cli(void) {
+    char **args = *_NSGetArgv();
+    if (*_NSGetArgc() < 2 || (strcmp(args[1], "--vault-mcp") &&
+        strcmp(args[1], "run") && strcmp(args[1], "env"))) return -1;
+    @autoreleasepool {
+        const char *path = helper_path();
+        if (path) execv(path, args);
+    }
+    fprintf(stderr, "cliptools: use the installed app executable with its helper\n");
+    return 1;
+}
+
+static int vault_fd = -1;
+static pid_t vault_pid = -1;
+
+void ct_vault_close(void) {
+    if (vault_fd != -1) { close(vault_fd); vault_fd = -1; }
+    if (vault_pid > 0) {
+        for (int i = 0; i < 80; ++i) {
+            if (waitpid(vault_pid, NULL, WNOHANG) == vault_pid) { vault_pid = -1; return; }
+            usleep(10000);
+        }
+        kill(vault_pid, SIGTERM);
+        waitpid(vault_pid, NULL, 0);
+        vault_pid = -1;
+    }
+}
+
+static bool vault_start(void) {
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return false;
+    struct timeval timeout = {.tv_sec = 12};
+    if (!fcntl(pair[0], F_SETNOSIGPIPE, 1) && !fcntl(pair[0], F_SETFD, FD_CLOEXEC) &&
+        !setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) &&
+        !setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))) {
+        vault_pid = launch_helper(pair[1], true);
+    }
+    close(pair[1]);
+    if (vault_pid <= 0) { close(pair[0]); return false; }
+    vault_fd = pair[0];
+    return true;
+}
+
+static bool transfer_bytes(const void *send_bytes, void *receive_bytes, size_t count) {
+    for (size_t pos = 0; pos < count;) {
+        ssize_t n = send_bytes ? write(vault_fd, (const uint8_t *)send_bytes + pos, count - pos)
+                               : read(vault_fd, (uint8_t *)receive_bytes + pos, count - pos);
+        if (n == -1 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        pos += n;
+    }
+    return true;
+}
+
+uint64_t ct_vault_call(const uint8_t *request, uint64_t length, uint8_t *out, uint64_t capacity) {
+    if (!request || length == 0 || length >= 2 * 1024 * 1024 || memchr(request, '\n', length) || !out) return 0;
+    @autoreleasepool {
+        if (vault_fd == -1 && !vault_start()) return 0;
+        uint32_t n = 0;
+        if (transfer_bytes(request, NULL, length) && transfer_bytes("\n", NULL, 1) &&
+            transfer_bytes(NULL, &n, sizeof(n)) && n && n <= capacity &&
+            transfer_bytes(NULL, out, n)) return n;
+        // The last write may have committed. Never replay it after a timeout.
+        ct_vault_close();
+        return 0;
     }
 }

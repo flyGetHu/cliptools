@@ -13,6 +13,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_CLIPBOARD })
             v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_JSON })
             v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_HTTP })
+            v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_VAULT })
             v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .OpenSettings)
         }
         // In a narrow workspace the project tree can cover the request, but the tabs stay visible.
@@ -141,6 +142,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
         nav_tab(mut v, "tab_json", "JSON", if show_hints { json_hk.clone() } else { "" }, s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON }, s.dark_mode)
         action_divider(mut v, "tools_rule", t)
         nav_tab(mut v, "tab_http", "API 调试", if show_hints { http_hk.clone() } else { "" }, false, .FeaturePicked { feature: FEATURE_HTTP }, s.dark_mode)
+        nav_tab(mut v, "tab_vault", "密钥", "", s.feature == FEATURE_VAULT, .FeaturePicked { feature: FEATURE_VAULT }, s.dark_mode)
         v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
         if s.visible && !s.focus_pending && !s.had_foreground {
             let hint_st = v.style(ui.Style {
@@ -168,7 +170,8 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     } else if s.feature == FEATURE_HTTP {
         if s.api.page == .Editor { draw_http(s, mut v) } else { draw_library_page(mut v, s) }
     } else {
-        draw_settings(s, mut v)
+        if s.feature == FEATURE_VAULT { draw_vault(s.vault, s.dark_mode, mut v) }
+        else { draw_settings(s, mut v) }
     }
     v.rect("foot_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
     v.row("app_status", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }, { mut v =>
@@ -177,7 +180,9 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             clip_footer(s, mut v, t)
         } else {
             v.spacer("status_gap", .Fill, .Fixed { pt: 1.0 })
-            if s.feature == FEATURE_JSON && s.json_diff_open {
+            if s.feature == FEATURE_VAULT {
+                small_label(mut v, "vault_privacy", if s.vault.open { "已解锁  ·  仅在本机使用" } else { "KDBX 4.1" }, t)
+            } else if s.feature == FEATURE_JSON && s.json_diff_open {
                 if s.json_diff_mode == DIFF_TABLE {
                     shortcut_hint(mut v, "move", "↑ ↓", "选择差异", t)
                     shortcut_hint(mut v, "edit", "Enter", "定位并编辑", t)
@@ -194,7 +199,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
                     shortcut_hint(mut v, "save", key_hint(s.macos, "Ctrl+S"), "保存", t)
                 }
             } else {
-                shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+1 / 2 / 3"), "切换工具", t)
+                shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+1 / 2 / 3 / 4"), "切换工具", t)
             }
         }
     })
