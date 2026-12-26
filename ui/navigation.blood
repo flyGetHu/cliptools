@@ -2,7 +2,7 @@ namespace cliptools.ui
 
 pub fn primary_field_id(feature: u64) -> ui.Id {
     if feature == FEATURE_CLIPBOARD {
-        ui.key("root").child("clip").child("clip_search_row").child("clip_search")
+        ui.key("root").child("clip").child("clip_search_row").child("input").child("clip_search")
     } else if feature == FEATURE_JSON {
         ui.Id.none()
     } else if feature == FEATURE_HTTP {
@@ -13,11 +13,12 @@ pub fn primary_field_id(feature: u64) -> ui.Id {
 }
 
 priv fn open_text_view(mut s: State) {
+    s.clip_status = ""
     s.text_view = true
     s.text_find_open = false
-    s.text_find_text = ""
+    s.text_find_text = s.clip_query.trim()
     s.text_find_miss = false
-    s.text_find_next = false
+    s.text_find_next = !s.text_find_text.is_empty()
     s.focus_field_ticks = 0u64
 }
 

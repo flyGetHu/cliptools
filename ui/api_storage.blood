@@ -140,7 +140,7 @@ priv fn set_environment(api: ApiPanel, mut lib: cliptools.http.Library) fails { 
     lib.envs.push(env)
 }
 
-priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { cliptools.http.HttpStoreError } {
+priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpStoreError } {
     if !s.api.load_error.is_empty() { library_error(s.api.load_error)? }
     let lib = s.api.library.clone()
     let page = s.api.page
@@ -208,7 +208,7 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Win } fails { cli
     s.focus_field_ticks = 2u64
 }
 
-priv fn library_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win } {
+priv fn library_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
     if s.api.commit {
         s.api.commit = false
         try { commit_api(mut s)? } catch { cliptools.http.HttpStoreError { message } => {
@@ -230,7 +230,7 @@ priv fn library_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Win 
     if deferred { sync_active_request(mut s) }
     if !s.api.refresh && !checking && (!s.visible || s.feature != FEATURE_HTTP ||
         (s.api.page != .Library && s.api.page != .Editor && s.api.page != .Tests)) { return deferred }
-    let stamp = cliptools.Win.library_stamp(std.bytes.of_str(std.path.join(s.data_dir, "http_library.json")))
+    let stamp = cliptools.Platform.library_stamp(std.bytes.of_str(std.path.join(s.data_dir, "http_library.json")))
     if !checking && !s.api.refresh && stamp == s.api.stamp { return deferred }
     s.api.refresh = false
     s.api.stamp = stamp

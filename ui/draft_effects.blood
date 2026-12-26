@@ -72,19 +72,28 @@ priv fn restore_work(mut s: State, work: cliptools.HttpWorkDraft) {
     restore_draft(mut s, work.current)
 }
 
-priv fn read_http_draft(mut s: State, dir: str) -> Option<cliptools.HttpWorkDraft> needs { std.sys.Fs, cliptools.Win } {
+priv fn read_http_draft(mut s: State, dir: str) -> Option<cliptools.HttpWorkDraft> needs { std.sys.Fs, cliptools.Platform } {
     try { cliptools.load_http_work(dir)? } catch { cliptools.DraftError { message } => {
         s.http_draft_blocked = "HTTP 草稿暂停保存。$message"
         .None
     } }
 }
 
-pub fn load_drafts(mut s: State) needs { std.sys.Fs, cliptools.Win } {
+priv fn read_json_draft(mut s: State, dir: str, label: str) -> Option<cliptools.JsonDraft> needs { std.sys.Fs } {
+    try { cliptools.load_json_draft(dir)? } catch { cliptools.DraftError { message } => {
+        s.json_draft_blocked = "JSON ${label}${message}，已保留原文件。暂停自动保存，请先复制当前内容。"
+        .None
+    } }
+}
+
+pub fn load_drafts(mut s: State) needs { std.sys.Fs, cliptools.Platform } {
     let recovery = pending_dir(s)
     if s.workspace { load_work_drafts(mut s, recovery); return }
-    let json = cliptools.load_json_draft(recovery)
-    s.json_recovering = json is .Some(_)
-    if !s.json_recovering { json = cliptools.load_json_draft(s.data_dir) }
+    let data_dir = s.data_dir.clone()
+    let pending = read_json_draft(mut s, recovery, "恢复副本")
+    let primary = read_json_draft(mut s, data_dir, "主草稿")
+    s.json_recovering = pending is .Some(_)
+    let json = if s.json_recovering { move pending } else { move primary }
     if json is .Some(draft) {
         s.json_text = draft.text
         s.json_expr = draft.expr
@@ -95,7 +104,7 @@ pub fn load_drafts(mut s: State) needs { std.sys.Fs, cliptools.Win } {
     s.json_draft_dirty = s.json_recovering
 }
 
-priv fn load_work_drafts(mut s: State, recovery: str) needs { std.sys.Fs, cliptools.Win } {
+priv fn load_work_drafts(mut s: State, recovery: str) needs { std.sys.Fs, cliptools.Platform } {
     // Validate both files before allowing recovery to replace the primary.
     let data_dir = s.data_dir.clone()
     let pending = read_http_draft(mut s, recovery)
@@ -131,7 +140,7 @@ priv fn editor_draft(s: State) -> cliptools.HttpDraft {
     draft
 }
 
-priv fn write_http(s: State, dir: str) -> bool needs { std.sys.Fs, cliptools.Win } {
+priv fn write_http(s: State, dir: str) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let work = cliptools.HttpWorkDraft { current: editor_draft(s), active: s.tabs.active }
     for tab in s.tabs.others { work.others.push(tab.draft.clone()) }
     try { cliptools.save_http_work(dir, work)?; true }
@@ -150,7 +159,7 @@ priv fn finish_recovery(s: State, file: str) -> bool needs { std.sys.Fs } {
     catch { std.sys.IoError { .. } => false }
 }
 
-pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs, cliptools.Win } {
+pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let changed = false
     if s.workspace && s.http_draft_blocked.is_empty() &&
         s.http_draft_dirty && due(s, s.http_draft_due, s.http_retry_at, closing) {
@@ -165,7 +174,8 @@ pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs, clip
         else if closing && !s.http_recovering { s.http_recovering = write_http(s, pending_dir(s)) }
         changed = true
     }
-    if !s.workspace && s.json_draft_dirty && due(s, s.json_draft_due, s.json_retry_at, closing) {
+    if !s.workspace && s.json_draft_blocked.is_empty() &&
+        s.json_draft_dirty && due(s, s.json_draft_due, s.json_retry_at, closing) {
         let staged = !s.json_recovering || write_json(s, pending_dir(s))
         let saved = staged && write_json(s, s.data_dir)
         let done = saved && (!s.json_recovering || finish_recovery(s, "json_draft.json"))

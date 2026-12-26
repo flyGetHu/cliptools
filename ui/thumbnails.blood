@@ -33,7 +33,7 @@ priv fn next_thumb_request(s: State) -> Option<(str, u32, u32)> {
     .None
 }
 
-pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
+pub fn sync_one_thumbnail(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
     if handle == 0u64 || !s.visible || s.feature != FEATURE_CLIPBOARD { return false }
     let request = next_thumb_request(s) ?? return false
     let (path, ew, eh) = request
@@ -86,7 +86,7 @@ pub fn sync_image_viewer(
     mut s: State,
     handle: u64,
     previous: Option<ImageViewer>,
-) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
+) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
     let changed = false
     if handle != 0u64 {
         if previous is .Some(old) {
@@ -101,9 +101,9 @@ pub fn sync_image_viewer(
                 }
             }
         }
-        if s.image_view is .Some(view) && view.scale != cliptools.Win.panel_scale() {
+        if s.image_view is .Some(view) && view.scale != cliptools.Platform.panel_scale() {
             let current = view.clone()
-            current.scale = cliptools.Win.panel_scale()
+            current.scale = cliptools.Platform.panel_scale()
             s.image_view = .Some(current)
             changed = true
         }

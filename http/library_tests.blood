@@ -49,7 +49,7 @@ test "library requires complete project paths and protocol specific status codes
 }
 
 test "library protects local data, persists tests and rejects stale snapshots or damaged files" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-project")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -88,7 +88,7 @@ test "library protects local data, persists tests and rejects stale snapshots or
 }
 
 test "requests cannot shadow explicit or implied folder paths" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-path-collision")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()

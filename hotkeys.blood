@@ -126,8 +126,11 @@ pub fn validate(shortcut: str) -> Shortcut fails { ShortcutError } {
 }
 
 /// Reject invalid, reserved, or already assigned shortcuts.
-pub fn check_conflict(settings: Settings, target: HotkeyTarget, shortcut: str) fails { ShortcutError } {
+pub fn check_conflict(settings: Settings, target: HotkeyTarget, shortcut: str, macos: bool) fails { ShortcutError } {
     let parsed = validate(shortcut)?
+    if macos && parsed == parse_shortcut("cmd+shift+w")? {
+        fail_shortcut("该组合用于关闭 API 窗口，请换一个组合")?
+    }
     // Panel-internal accelerators and UI navigation keys stay reserved so global
     // hotkeys cannot swallow them or show contradictory hints.
     let reserved = [
@@ -137,7 +140,8 @@ pub fn check_conflict(settings: Settings, target: HotkeyTarget, shortcut: str) f
         "esc", "delete", "enter"
     ]
     for raw in reserved {
-        let key = try { Option.Some(parse_shortcut(raw)?) } catch { ShortcutError { .. } => .None }
+        let binding = if macos && !raw.ends_with("tab") { raw.replace("ctrl+", "cmd+") } else { raw.clone() }
+        let key = try { Option.Some(parse_shortcut(binding)?) } catch { ShortcutError { .. } => .None }
         if key is .Some(reserved_key) && reserved_key == parsed {
             fail_shortcut("该组合已由面板内功能保留，请换一个组合")?
         }
@@ -178,11 +182,12 @@ pub fn Shortcut.virtual_key(s: Shortcut) -> u32 {
 }
 
 /// ui.Mods on Windows: cmd maps to Ctrl, ctrl maps to the Super/Windows key, opt maps to Alt.
-pub fn Shortcut.ui_mods(s: Shortcut) -> ui.Mods {
+pub fn Shortcut.ui_mods(s: Shortcut, macos: bool) -> ui.Mods {
+    if macos { return ui.Mods { cmd: s.super, shift: s.shift, opt: s.alt, ctrl: s.ctrl } }
     ui.Mods { cmd: s.ctrl, shift: s.shift, opt: s.alt, ctrl: s.super }
 }
 
-priv fn Shortcut.key_name(s: Shortcut) -> str {
+pub fn Shortcut.key_name(s: Shortcut) -> str {
     match s.key {
         .Char { ch } => std.text.from_scalar(ch.to_u32())
         .Space => "space"

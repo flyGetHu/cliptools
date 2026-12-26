@@ -274,7 +274,7 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
     }
 }
 
-pub fn start_request(built: BuiltRequest) -> bool needs { cliptools.Win } {
+pub fn start_request(built: BuiltRequest) -> bool needs { cliptools.Platform } {
     cliptools.http_start_raw(built.method, built.url, built.headers_blob, built.body, built.has_body, built.timeout_ms, built.follow_redirects, built.insecure)
 }
 

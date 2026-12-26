@@ -1,7 +1,7 @@
 namespace cliptools.http
 
 test "query snapshots survive encrypted history and library without sending disabled rows" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-query-editor")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()

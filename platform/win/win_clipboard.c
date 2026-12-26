@@ -5,6 +5,7 @@ __attribute__((section(".drectve"), used))
 static const char ct_subsystem_directive[] = "-subsystem:windows -entry:mainCRTStartup";
 #endif
 #include <windows.h>
+#include <limits.h>
 #include <winreg.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -15,7 +16,6 @@ static const char ct_subsystem_directive[] = "-subsystem:windows -entry:mainCRTS
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <math.h>
 #include "cliptools_icon.h"
 #include "win_panel.h"
 
@@ -76,9 +76,19 @@ static int clip_open(void) {
     }
     return 0;
 }
+uint32_t ct_is_macos(void) { return 0; }
+uint32_t ct_clip_capture_blocked(void) { return 0; }
+uint32_t ct_hotkey_code(const uint8_t *name, uint64_t len, uint32_t vk) {
+    (void)name;
+    (void)len;
+    return vk;
+}
+
 // Capture checks privacy flags, sizes and data under one clipboard lock.
 // A busy clipboard is retried by the next UI tick, without blocking the panel.
 static _Thread_local int capturing_clipboard;
+static _Thread_local CtBuf captured_png;
+static _Thread_local DWORD written_sequence;
 
 uint32_t ct_clip_begin_capture(void) {
     if (capturing_clipboard || !OpenClipboard(clip_owner())) return 0;
@@ -88,6 +98,7 @@ uint32_t ct_clip_begin_capture(void) {
 
 void ct_clip_end_capture(void) {
     capturing_clipboard = 0;
+    buf_free(&captured_png);
     CloseClipboard();
 }
 
@@ -231,16 +242,45 @@ static HGLOBAL utf16_global(const uint8_t *data, size_t len) {
     return mem;
 }
 
-uint32_t ct_clip_write_text(const uint8_t *data, uint64_t len) {
-    if (len == 0) return 0;
+// Snapshot the revision at publication, before any history I/O. Closing may
+// synthesize formats, so only trust the final number while we still own it.
+static uint32_t finish_clip_write(int ok) {
+    written_sequence = 0;
+    if (!CloseClipboard() || !ok) return 0;
+    DWORD revision = GetClipboardSequenceNumber();
+    if (g_clip_owner && GetClipboardOwner() == g_clip_owner) written_sequence = revision;
+    return 1;
+}
+
+static uint32_t write_text(const uint8_t *data, uint64_t len, int concealed) {
+    if (!data || !len || len > INT_MAX) return 0;
+    if (concealed && (memchr(data, 0, len) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)data, (int)len, NULL, 0))) return 0;
     HGLOBAL mem = utf16_global(data, (size_t)len);
     if (!mem) return 0;
-    if (!clip_open()) { GlobalFree(mem); return 0; }
-    int ok = 0;
-    if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != NULL) ok = 1;
+    HGLOBAL marker = concealed ? GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD)) : NULL;
+    if ((concealed && (!marker || !fmt_excl())) || !clip_open()) {
+        if (marker) GlobalFree(marker);
+        GlobalFree(mem);
+        return 0;
+    }
+    // Never publish a sensitive command without its exclusion marker.
+    int ok = EmptyClipboard();
+    if (marker) {
+        ok = ok && SetClipboardData(fmt_excl(), marker) != NULL;
+        if (!ok) GlobalFree(marker);
+    }
+    ok = ok && SetClipboardData(CF_UNICODETEXT, mem) != NULL;
     if (!ok) GlobalFree(mem);
-    CloseClipboard();
-    return (uint32_t)ok;
+    return finish_clip_write(ok);
+}
+
+uint32_t ct_clip_write_text(const uint8_t *data, uint64_t len) {
+    return write_text(data, len, 0);
+}
+
+uint32_t ct_clip_write_concealed_text(const uint8_t *data, uint64_t len) {
+    return write_text(data, len, 1);
 }
 
 static HGLOBAL utf8_global(const uint8_t *data, size_t len, int nul_terminate) {
@@ -288,8 +328,7 @@ uint32_t ct_clip_write_rich(const uint8_t *text, uint64_t text_len, const uint8_
         HGLOBAL mem = utf8_global(rtf, (size_t)rtf_len, 1);
         if (!mem || !SetClipboardData(fmt_rtf(), mem)) { if (mem) GlobalFree(mem); ok = 0; }
     }
-    CloseClipboard();
-    return (uint32_t)ok;
+    return finish_clip_write(ok);
 }
 
 uint32_t ct_clip_write_files(const uint8_t *paths, uint64_t len) {
@@ -324,15 +363,16 @@ uint32_t ct_clip_write_files(const uint8_t *paths, uint64_t len) {
     int ok = 0;
     if (EmptyClipboard() && SetClipboardData(CF_HDROP, mem) != NULL) ok = 1;
     if (!ok) GlobalFree(mem);
-    CloseClipboard();
-    return (uint32_t)ok;
+    return finish_clip_write(ok);
 }
 
 // ---------- WIC PNG/DIB helpers ----------
-static int wic_factory(IWICImagingFactory **out) {
+static int wic_factory(IWICImagingFactory **out, int *uninitialize) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) return 0;
+    *uninitialize = SUCCEEDED(hr);
     hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)out);
+    if (FAILED(hr) && *uninitialize) CoUninitialize();
     return SUCCEEDED(hr);
 }
 
@@ -341,7 +381,8 @@ static int encode_png_from_bgra(const uint8_t *bgra, UINT w, UINT h, UINT stride
     IWICBitmap *bmp = NULL; IStream *stm = NULL;
     IWICBitmapEncoder *enc = NULL; IWICBitmapFrameEncode *frame = NULL;
     int ok = 0;
-    if (!wic_factory(&fac)) return 0;
+    int uninitialize = 0;
+    if (!wic_factory(&fac, &uninitialize)) return 0;
     WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
     if (SUCCEEDED(IWICImagingFactory_CreateBitmapFromMemory(fac, w, h, &GUID_WICPixelFormat32bppBGRA, stride, stride * h, (BYTE *)bgra, &bmp)) &&
         SUCCEEDED(CreateStreamOnHGlobal(NULL, TRUE, &stm)) &&
@@ -366,159 +407,120 @@ static int encode_png_from_bgra(const uint8_t *bgra, UINT w, UINT h, UINT stride
     if (stm) IStream_Release(stm);
     if (bmp) IWICBitmap_Release(bmp);
     IWICImagingFactory_Release(fac);
+    if (uninitialize) CoUninitialize();
     return ok;
 }
 
-static IStream *stream_from_bytes(const uint8_t *data, size_t len) {
-    if (!data || len == 0) return NULL;
-    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, len);
-    if (!hg) return NULL;
-    void *dst = GlobalLock(hg);
-    if (!dst) { GlobalFree(hg); return NULL; }
-    memcpy(dst, data, len);
-    GlobalUnlock(hg);
-    IStream *stm = NULL;
-    if (FAILED(CreateStreamOnHGlobal(hg, TRUE, &stm))) { GlobalFree(hg); return NULL; }
-    return stm;
+typedef struct {
+    IWICImagingFactory *factory;
+    IWICStream *stream;
+    IWICBitmapDecoder *decoder;
+    IWICBitmapFrameDecode *frame;
+    UINT width, height;
+    int uninitialize;
+} WicImage;
+
+static void close_wic_image(WicImage *image) {
+    if (image->frame) IWICBitmapFrameDecode_Release(image->frame);
+    if (image->decoder) IWICBitmapDecoder_Release(image->decoder);
+    if (image->stream) IWICStream_Release(image->stream);
+    IWICImagingFactory_Release(image->factory);
+    if (image->uninitialize) CoUninitialize();
 }
 
-// WIC auto-detects the container, so this handles PNG, JPEG, BMP, GIF, WebP, TIFF, ICO, etc.
+// The stream borrows the input for the duration of this synchronous decode.
+static int open_wic_image(WicImage *image, const uint8_t *data, uint64_t len) {
+    if (!data || !len || len > UINT32_MAX) return 0;
+    if (!wic_factory(&image->factory, &image->uninitialize)) return 0;
+    if (FAILED(IWICImagingFactory_CreateStream(image->factory, &image->stream)) ||
+        FAILED(IWICStream_InitializeFromMemory(image->stream, (BYTE *)data, (DWORD)len)) ||
+        FAILED(IWICImagingFactory_CreateDecoderFromStream(image->factory, (IStream *)image->stream, NULL,
+            WICDecodeMetadataCacheOnLoad, &image->decoder)) ||
+        FAILED(IWICBitmapDecoder_GetFrame(image->decoder, 0, &image->frame)) ||
+        FAILED(IWICBitmapFrameDecode_GetSize(image->frame, &image->width, &image->height)) ||
+        !image->width || !image->height) {
+        close_wic_image(image);
+        return 0;
+    }
+    return 1;
+}
+
+// Scale premultiplied pixels to avoid dark fringes around transparent edges.
+// WIC pulls from the frame rather than an application-owned full-size bitmap.
+static int copy_wic_pixels(WicImage *image, UINT width, UINT height, uint8_t *out) {
+    const int scaled = width != image->width || height != image->height;
+    const WICPixelFormatGUID *format = scaled ? &GUID_WICPixelFormat32bppPBGRA : &GUID_WICPixelFormat32bppBGRA;
+    IWICFormatConverter *converter = NULL;
+    IWICBitmapScaler *scaler = NULL;
+    int ok = SUCCEEDED(IWICImagingFactory_CreateFormatConverter(image->factory, &converter)) &&
+        SUCCEEDED(IWICFormatConverter_Initialize(converter, (IWICBitmapSource *)image->frame, format,
+            WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeMedianCut));
+    IWICBitmapSource *source = (IWICBitmapSource *)converter;
+    if (ok && scaled) {
+        ok = SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(image->factory, &scaler)) &&
+             SUCCEEDED(IWICBitmapScaler_Initialize(scaler, source, width, height, WICBitmapInterpolationModeFant));
+        source = (IWICBitmapSource *)scaler;
+    }
+    if (ok) ok = SUCCEEDED(IWICBitmapSource_CopyPixels(source, NULL, width * 4, width * height * 4, out));
+    if (scaler) IWICBitmapScaler_Release(scaler);
+    if (converter) IWICFormatConverter_Release(converter);
+    return ok;
+}
+
+// Only clipboard conversion and HICON creation need natural-size BGRA.
 static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT *out_h, CtBuf *out) {
-    IWICImagingFactory *fac = NULL;
-    IWICStream *wstm = NULL; IStream *stm = NULL;
-    IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *frame = NULL;
-    IWICFormatConverter *conv = NULL;
-    int ok = 0;
-    if (!wic_factory(&fac)) return 0;
-    stm = stream_from_bytes(png, len);
-    if (stm &&
-        SUCCEEDED(IWICImagingFactory_CreateStream(fac, &wstm)) &&
-        SUCCEEDED(IWICStream_InitializeFromIStream(wstm, stm)) &&
-        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)wstm, NULL, WICDecodeMetadataCacheOnLoad, &dec)) &&
-        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &frame)) &&
-        SUCCEEDED(IWICImagingFactory_CreateFormatConverter(fac, &conv))) {
-        UINT w = 0, h = 0;
-        if (SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0) {
-            if (SUCCEEDED(IWICFormatConverter_Initialize(conv, (IWICBitmapSource *)frame, &GUID_WICPixelFormat32bppBGRA,
-                    WICBitmapDitherTypeNone, NULL, 0.0, WICBitmapPaletteTypeMedianCut))) {
-                size_t stride = (size_t)w * 4;
-                if (buf_reserve(out, stride * h)) {
-                    if (SUCCEEDED(IWICFormatConverter_CopyPixels(conv, NULL, w * 4, (UINT)(stride * h), out->data))) {
-                        out->len = stride * h; *out_w = w; *out_h = h; ok = 1;
-                    }
-                }
-            }
-        }
+    WicImage image = {0};
+    if (!open_wic_image(&image, png, len)) return 0;
+    uint64_t pixels = (uint64_t)image.width * image.height;
+    int ok = pixels <= UINT32_MAX / 4 && buf_reserve(out, (size_t)pixels * 4) &&
+             copy_wic_pixels(&image, image.width, image.height, out->data);
+    if (ok) {
+        out->len = (size_t)pixels * 4;
+        *out_w = image.width;
+        *out_h = image.height;
+    } else {
+        buf_free(out);
     }
-    if (conv) IWICFormatConverter_Release(conv);
-    if (frame) IWICBitmapFrameDecode_Release(frame);
-    if (dec) IWICBitmapDecoder_Release(dec);
-    if (stm) IStream_Release(stm);
-    IWICImagingFactory_Release(fac);
+    close_wic_image(&image);
     return ok;
 }
 
-// Read natural dimensions of any WIC-supported image without decoding pixels.
-// Returns ((uint64_t)width << 32) | height, or 0 on failure.
 uint64_t ct_image_dimensions(const uint8_t *data, uint64_t len) {
-    if (!data || len == 0 || len > 0x7FFFFFFFu) return 0;
-    IWICImagingFactory *fac = NULL;
-    IWICStream *wstm = NULL; IStream *stm = NULL;
-    IWICBitmapDecoder *dec = NULL; IWICBitmapFrameDecode *frame = NULL;
-    uint64_t result = 0;
-    if (!wic_factory(&fac)) return 0;
-    stm = stream_from_bytes(data, (size_t)len);
-    if (stm &&
-        SUCCEEDED(IWICImagingFactory_CreateStream(fac, &wstm)) &&
-        SUCCEEDED(IWICStream_InitializeFromIStream(wstm, stm)) &&
-        SUCCEEDED(IWICImagingFactory_CreateDecoderFromStream(fac, (IStream *)wstm, NULL, WICDecodeMetadataCacheOnLoad, &dec)) &&
-        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &frame))) {
-        UINT w = 0, h = 0;
-        if (SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &w, &h)) && w > 0 && h > 0) {
-            result = ((uint64_t)w << 32) | (uint64_t)h;
-        }
-    }
-    if (frame) IWICBitmapFrameDecode_Release(frame);
-    if (dec) IWICBitmapDecoder_Release(dec);
-    if (wstm) IWICStream_Release(wstm);
-    if (stm) IStream_Release(stm);
-    IWICImagingFactory_Release(fac);
+    WicImage image = {0};
+    if (!open_wic_image(&image, data, len)) return 0;
+    uint64_t result = ((uint64_t)image.width << 32) | image.height;
+    close_wic_image(&image);
     return result;
 }
 
-static void scale_bgra_to_rgba(const uint8_t *bgra, UINT sw, UINT sh, uint32_t tw, uint32_t th, uint8_t *out) {
-    for (uint32_t y = 0; y < th; y++) {
-        double fy = ((double)y + 0.5) * (double)sh / (double)th - 0.5;
-        if (fy < 0.0) fy = 0.0;
-        if (fy > (double)(sh - 1u)) fy = (double)(sh - 1u);
-        int y0 = (int)floor(fy);
-        if (y0 >= (int)sh) y0 = (int)sh - 1;
-        int y1 = y0 + 1 < (int)sh ? y0 + 1 : y0;
-        double wy = fy - (double)y0;
-        for (uint32_t x = 0; x < tw; x++) {
-            double fx = ((double)x + 0.5) * (double)sw / (double)tw - 0.5;
-            if (fx < 0.0) fx = 0.0;
-            if (fx > (double)(sw - 1u)) fx = (double)(sw - 1u);
-            int x0 = (int)floor(fx);
-            if (x0 >= (int)sw) x0 = (int)sw - 1;
-            int x1 = x0 + 1 < (int)sw ? x0 + 1 : x0;
-            double wx = fx - (double)x0;
-            double w00 = (1.0 - wx) * (1.0 - wy);
-            double w10 = wx * (1.0 - wy);
-            double w01 = (1.0 - wx) * wy;
-            double w11 = wx * wy;
-            const uint8_t *p00 = bgra + ((size_t)y0 * sw + (size_t)x0) * 4u;
-            const uint8_t *p10 = bgra + ((size_t)y0 * sw + (size_t)x1) * 4u;
-            const uint8_t *p01 = bgra + ((size_t)y1 * sw + (size_t)x0) * 4u;
-            const uint8_t *p11 = bgra + ((size_t)y1 * sw + (size_t)x1) * 4u;
-            double a00 = p00[3], a10 = p10[3], a01 = p01[3], a11 = p11[3];
-            double alpha = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
-            double r = 0.0, g = 0.0, b = 0.0;
-            if (alpha > 0.5) {
-                r = (w00 * p00[2] * a00 + w10 * p10[2] * a10 + w01 * p01[2] * a01 + w11 * p11[2] * a11) / alpha;
-                g = (w00 * p00[1] * a00 + w10 * p10[1] * a10 + w01 * p01[1] * a01 + w11 * p11[1] * a11) / alpha;
-                b = (w00 * p00[0] * a00 + w10 * p10[0] * a10 + w01 * p01[0] * a01 + w11 * p11[0] * a11) / alpha;
-            }
-            uint8_t *dst = out + ((size_t)y * tw + x) * 4u;
-            dst[0] = (uint8_t)(r + 0.5);
-            dst[1] = (uint8_t)(g + 0.5);
-            dst[2] = (uint8_t)(b + 0.5);
-            dst[3] = (uint8_t)(alpha + 0.5);
+uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
+    if (!out || !tw || !th || tw > 4096u || th > 4096u) return 0;
+    uint64_t need = (uint64_t)tw * th * 4;
+    if (cap < need) return 0;
+    WicImage image = {0};
+    if (!open_wic_image(&image, png, len)) return 0;
+    int scaled = tw != image.width || th != image.height;
+    int ok = copy_wic_pixels(&image, tw, th, out);
+    close_wic_image(&image);
+    if (!ok) return 0;
+    // Blood uploads straight-alpha RGBA, whereas the scaler emits PBGRA.
+    for (size_t i = 0; i < need; i += 4) {
+        uint8_t blue = out[i];
+        out[i] = out[i + 2];
+        out[i + 2] = blue;
+        unsigned alpha = out[i + 3];
+        if (!scaled || !alpha || alpha == 255) continue;
+        for (size_t c = 0; c < 3; ++c) {
+            unsigned value = (out[i + c] * 255u + alpha / 2) / alpha;
+            out[i + c] = (uint8_t)(value > 255 ? 255 : value);
         }
     }
-}
-
-// Decode any WIC-supported image (PNG/JPEG/BMP/...) into straight-alpha RGBA,
-// scaled to tw x th for thumbnails/previews.
-uint64_t ct_decode_image_rgba(const uint8_t *png, uint64_t len, uint32_t tw, uint32_t th, uint8_t *out, uint64_t cap) {
-    if (!png || !out || tw == 0 || th == 0 || tw > 4096u || th > 4096u) return 0;
-    uint64_t need = (uint64_t)tw * (uint64_t)th * 4u;
-    if (cap < need) return 0;
-    UINT sw = 0, sh = 0;
-    CtBuf bgra = {0};
-    if (!decode_png_to_bgra(png, (size_t)len, &sw, &sh, &bgra) || sw == 0 || sh == 0) {
-        buf_free(&bgra);
-        return 0;
-    }
-    scale_bgra_to_rgba(bgra.data, sw, sh, tw, th, out);
-    buf_free(&bgra);
     return need;
 }
 
-// Rasterize the embedded original application icon for the in-panel brand mark.
 uint64_t ct_app_icon_rgba(uint32_t size, uint8_t *out, uint64_t cap) {
-    if (!out || size == 0 || size > 256u) return 0;
-    uint64_t need = (uint64_t)size * (uint64_t)size * 4u;
-    if (cap < need) return 0;
-    UINT sw = 0, sh = 0;
-    CtBuf bgra = {0};
-    if (!decode_png_to_bgra(ct_icon_png_32, sizeof(ct_icon_png_32), &sw, &sh, &bgra) || sw == 0 || sh == 0) {
-        buf_free(&bgra);
-        return 0;
-    }
-    scale_bgra_to_rgba(bgra.data, sw, sh, size, size, out);
-    buf_free(&bgra);
-    return need;
+    if (size > 256) return 0;
+    return ct_decode_image_rgba(ct_icon_png_32, sizeof(ct_icon_png_32), size, size, out, cap);
 }
 
 static HICON create_icon_from_png(const unsigned char *png, size_t len) {
@@ -647,9 +649,8 @@ static int dib_to_png(const uint8_t *dib, size_t len, CtBuf *out) {
     return ok;
 }
 
-uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
+static CtBuf read_png_locked(void) {
     CtBuf result = {0};
-    if (!clip_open_read()) return 0;
     CtBuf direct = {0};
     int have = get_global(fmt_png(), &direct);
     if (have && direct.len > 0) {
@@ -674,13 +675,21 @@ uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
             buf_free(&jpg);
         }
     }
+    return result;
+}
+
+uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
+    if (!clip_open_read()) return 0;
+    // Blood first probes the length, then requests the bytes under the same lock.
+    CtBuf image = captured_png.len ? captured_png : read_png_locked();
     clip_close_read();
-    uint64_t need = result.len;
-    if (out && cap > 0 && need > 0) {
-        size_t n = need <= cap ? (size_t)need : (size_t)cap;
-        memcpy(out, result.data, n);
+    uint64_t need = image.len;
+    if (out && cap && need) {
+        if (cap < need) need = 0;
+        else memcpy(out, image.data, image.len);
     }
-    buf_free(&result);
+    if (capturing_clipboard) captured_png = image;
+    else buf_free(&image);
     return need;
 }
 
@@ -724,8 +733,7 @@ uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
     } else {
         GlobalFree(png_mem); if (dib_mem) GlobalFree(dib_mem);
     }
-    CloseClipboard();
-    return (uint32_t)ok;
+    return finish_clip_write(ok);
 }
 
 // ---------- single instance per data directory ----------
@@ -977,11 +985,15 @@ uint32_t ct_schedule_paste(void) {
         notify_paste_failure(PASTE_NO_TARGET);
         return 0;
     }
+    if (!written_sequence || GetClipboardSequenceNumber() != written_sequence) {
+        notify_paste_failure(PASTE_CONTENT_CHANGED);
+        return 0;
+    }
     PasteTarget *target = malloc(sizeof *target);
     if (!target) { notify_paste_failure(PASTE_INPUT_FAILED); return 0; }
     target->target = dest;
     target->pid = pid;
-    target->sequence = GetClipboardSequenceNumber();
+    target->sequence = written_sequence;
     HANDLE t = CreateThread(NULL, 0, paste_thread, target, 0, NULL);
     if (!t) { free(target); notify_paste_failure(PASTE_INPUT_FAILED); return 0; }
     CloseHandle(t);
@@ -1102,34 +1114,48 @@ static volatile LONG g_tray_cmd = 0;
 #define CT_TRAY_MSG (WM_APP + 77)
 #define CT_TRAY_ID 1
 #define CT_PASTE_FAILURE (WM_APP + 78)
+#define CT_IMPORT_UNCONFIRMED (WM_APP + 79)
 
 static void notify_paste_failure(PasteFailure reason) {
     if (g_tray_hwnd) PostMessageW(g_tray_hwnd, CT_PASTE_FAILURE, reason, 0);
 }
 
+void ct_workspace_import_unconfirmed(void) {
+    if (g_tray_hwnd) PostMessageW(g_tray_hwnd, CT_IMPORT_UNCONFIRMED, 0, 0);
+}
+
 // Never include clipboard content or a window title in a notification.
-static void paste_notice(HWND h, PasteFailure reason) {
-    const wchar_t *tip;
+static const wchar_t *paste_notice(PasteFailure reason) {
     switch (reason) {
-        case PASTE_NO_TARGET: tip = L"没有找到原窗口。请在目标输入框中按 Ctrl+V。"; break;
-        case PASTE_FOCUS_CHANGED: tip = L"目标窗口已切换或关闭。请回到目标输入框后重新粘贴。"; break;
-        case PASTE_CONTENT_CHANGED: tip = L"剪贴板内容已变化。请重新选择要粘贴的记录。"; break;
-        case PASTE_KEYS_HELD: tip = L"请松开组合键，在目标输入框中按 Ctrl+V。"; break;
-        default: tip = L"未能发送粘贴快捷键。请在目标输入框中按 Ctrl+V。"; break;
+        case PASTE_NO_TARGET: return L"没有找到原窗口。请在目标输入框中按 Ctrl+V。";
+        case PASTE_FOCUS_CHANGED: return L"目标窗口已切换或关闭。请回到目标输入框后重新粘贴。";
+        case PASTE_CONTENT_CHANGED: return L"剪贴板内容已变化。请重新选择要粘贴的记录。";
+        case PASTE_KEYS_HELD: return L"请松开组合键，在目标输入框中按 Ctrl+V。";
+        default: return L"未能发送粘贴快捷键。请在目标输入框中按 Ctrl+V。";
     }
+}
+
+static void tray_notice(HWND h, const wchar_t *title, const wchar_t *tip) {
     NOTIFYICONDATAW nid = {0};
     nid.cbSize = sizeof(nid);
     nid.hWnd = h;
     nid.uID = CT_TRAY_ID;
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-    wcscpy_s(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), L"cliptools · 粘贴中断");
+    wcscpy_s(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), title);
     wcscpy_s(nid.szInfo, ARRAYSIZE(nid.szInfo), tip);
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == CT_PASTE_FAILURE) { paste_notice(h, (PasteFailure)w); return 0; }
+    if (m == CT_PASTE_FAILURE) {
+        tray_notice(h, L"cliptools · 粘贴中断", paste_notice((PasteFailure)w));
+        return 0;
+    }
+    if (m == CT_IMPORT_UNCONFIRMED) {
+        tray_notice(h, L"cliptools · 导入 cURL", L"API 窗口未确认接收，请检查后再试");
+        return 0;
+    }
     if (m == CT_TRAY_MSG) {
         if (l == WM_LBUTTONUP || l == WM_LBUTTONDBLCLK) {
             InterlockedExchange(&g_tray_cmd, 1);
@@ -1137,7 +1163,7 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             HMENU menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, 1, L"剪贴板历史");
             AppendMenuW(menu, MF_STRING, 2, L"JSON 格式化");
-            AppendMenuW(menu, MF_STRING, 3, L"HTTP 调试");
+            AppendMenuW(menu, MF_STRING, 3, L"API 调试");
             AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(menu, MF_STRING, 4, L"退出 cliptools");
             POINT pt; GetCursorPos(&pt);

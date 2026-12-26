@@ -7,9 +7,12 @@
 #include <wchar.h>
 
 extern uint32_t ct_has_arg(const uint8_t *arg, uint64_t len);
+extern void ct_log_event(const uint8_t *name, uint64_t len);
+extern void ct_workspace_import_unconfirmed(void);
 
 #define MAX_CURL (4u * 1024u * 1024u) // http/curl.blood
 #define TRANSFER_TIMEOUT 10000
+static const BYTE import_received = 1;
 
 static BOOL workspace;
 static HWND window;
@@ -108,9 +111,7 @@ static BOOL verify_pipe_peer(void) {
     return TRUE;
 }
 
-static void end_transfer(void) {
-    if (pipe_end != INVALID_HANDLE_VALUE) CloseHandle(pipe_end);
-    pipe_end = INVALID_HANDLE_VALUE;
+static void clear_outgoing(void) {
     if (outgoing) {
         SecureZeroMemory(outgoing, outgoing_len);
         free(outgoing);
@@ -119,11 +120,24 @@ static void end_transfer(void) {
     }
 }
 
+static void end_transfer(void) {
+    if (pipe_end != INVALID_HANDLE_VALUE) CloseHandle(pipe_end);
+    pipe_end = INVALID_HANDLE_VALUE;
+    clear_outgoing();
+}
+
+static void fail_transfer(void) {
+    static const uint8_t event[] = "workspace_transfer_failed";
+    end_transfer();
+    ct_log_event(event, sizeof(event) - 1);
+    ct_workspace_import_unconfirmed();
+}
+
 static BOOL prepare_import(const uint8_t *curl, DWORD len) {
     if (pipe_end != INVALID_HANDLE_VALUE || !curl || len > MAX_CURL) return FALSE;
-    pipe_end = CreateNamedPipeW(pipe_name, PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+    pipe_end = CreateNamedPipeW(pipe_name, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        1, len, 0, 0, NULL);
+        1, len, sizeof(import_received), 0, NULL);
     if (pipe_end == INVALID_HANDLE_VALUE) return FALSE;
     outgoing = malloc(len);
     if (!outgoing) {
@@ -139,25 +153,40 @@ static BOOL prepare_import(const uint8_t *curl, DWORD len) {
 // Advance the one-message pipe on the normal idle tick. Never wait for the
 // other window to finish creating a GPU surface or handling a modal dialog.
 void ct_workspace_pump(BOOL activated) {
-    if (pipe_end != INVALID_HANDLE_VALUE && GetTickCount64() >= expiry) end_transfer();
     if (workspace) {
+        if (pipe_end != INVALID_HANDLE_VALUE && GetTickCount64() >= expiry) end_transfer();
         if (activated) check_import = TRUE;
         return;
     }
-    if (!outgoing) return;
-    if (!ConnectNamedPipe(pipe_end, NULL)) {
-        DWORD error = GetLastError();
-        if (error == ERROR_PIPE_LISTENING) return;
-        if (error != ERROR_PIPE_CONNECTED) {
-            end_transfer();
-            return;
+    if (pipe_end == INVALID_HANDLE_VALUE) return;
+    if (!outgoing) {
+        // The write only reached the kernel. Confirm the API read the entire
+        // command, even if this tick ran late, and never retry an uncertain send.
+        BYTE receipt;
+        DWORD got = 0;
+        if (ReadFile(pipe_end, &receipt, sizeof(receipt), &got, NULL)) {
+            if (got == sizeof(receipt) && receipt == import_received) end_transfer();
+            else fail_transfer();
+        } else if (GetLastError() != ERROR_NO_DATA || GetTickCount64() >= expiry) {
+            fail_transfer();
         }
+        return;
     }
-    if (verify_pipe_peer()) {
-        DWORD sent;
-        if (WriteFile(pipe_end, outgoing, outgoing_len, &sent, NULL) && !sent) return;
+    if (GetTickCount64() >= expiry) {
+        fail_transfer();
+        return;
     }
-    end_transfer();
+    if (ConnectNamedPipe(pipe_end, NULL)) return;
+    DWORD error = GetLastError();
+    if (error == ERROR_PIPE_LISTENING) return;
+    DWORD sent = 0;
+    if (error != ERROR_PIPE_CONNECTED || !verify_pipe_peer() ||
+        !WriteFile(pipe_end, outgoing, outgoing_len, &sent, NULL) || (sent && sent != outgoing_len)) {
+        fail_transfer();
+        return;
+    }
+    // PIPE_NOWAIT message writes report zero while the full message cannot fit.
+    if (sent) clear_outgoing();
 }
 
 uint64_t ct_workspace_curl(uint8_t *out, uint64_t cap) {
@@ -165,7 +194,7 @@ uint64_t ct_workspace_curl(uint8_t *out, uint64_t cap) {
     if (pipe_end == INVALID_HANDLE_VALUE) {
         if (!check_import) return 0;
         check_import = FALSE;
-        pipe_end = CreateFileW(pipe_name, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+        pipe_end = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
                                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
         if (pipe_end == INVALID_HANDLE_VALUE) return 0;
         if (!verify_pipe_peer()) {
@@ -180,10 +209,18 @@ uint64_t ct_workspace_curl(uint8_t *out, uint64_t cap) {
         return 0;
     }
     if (!len || !out || cap < len) return len;
-    DWORD got;
-    BOOL ok = ReadFile(pipe_end, out, len, &got, NULL);
+    DWORD got = 0;
+    BOOL ok = ReadFile(pipe_end, out, len, &got, NULL) && got == len;
+    if (ok) {
+        DWORD sent = 0;
+        if (!WriteFile(pipe_end, &import_received, sizeof(import_received), &sent, NULL) || sent != sizeof(import_received)) {
+            // Keep the imported text. The launcher reports an unconfirmed handoff.
+            static const uint8_t event[] = "workspace_receipt_failed";
+            ct_log_event(event, sizeof(event) - 1);
+        }
+    }
     end_transfer();
-    return ok && got == len ? len : 0;
+    return ok ? len : 0;
 }
 
 static BOOL starting(void) {

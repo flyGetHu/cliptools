@@ -8,21 +8,21 @@ test "validates modifiers and detects equivalent combinations" {
     let bad2 = try { Option.Some(cliptools.validate("not+a+hotkey")?) } catch { cliptools.ShortcutError { .. } => .None }
     assert bad2 is .None
     let settings = cliptools.Settings { clipboard_hotkey: "ctrl+alt+v" }
-    let conflict = try { Option.Some(cliptools.check_conflict(settings, .Json, "Alt+Control+KeyV")?) } catch { cliptools.ShortcutError { .. } => .None }
+    let conflict = try { Option.Some(cliptools.check_conflict(settings, .Json, "Alt+Control+KeyV", false)?) } catch { cliptools.ShortcutError { .. } => .None }
     assert conflict is .None
-    let same = try { Option.Some(cliptools.check_conflict(settings, .Clipboard, "alt+ctrl+v")?) } catch { cliptools.ShortcutError { .. } => .None }
+    let same = try { Option.Some(cliptools.check_conflict(settings, .Clipboard, "alt+ctrl+v", false)?) } catch { cliptools.ShortcutError { .. } => .None }
     assert same is .Some(_)
-    let distinct = try { Option.Some(cliptools.check_conflict(settings, .Json, "ctrl+alt+j")?) } catch { cliptools.ShortcutError { .. } => .None }
+    let distinct = try { Option.Some(cliptools.check_conflict(settings, .Json, "ctrl+alt+j", false)?) } catch { cliptools.ShortcutError { .. } => .None }
     assert distinct is .Some(_)
 }
 
 test "reserved panel shortcuts cannot be assigned as global hotkeys" {
     let settings = cliptools.Settings {}
     for raw in ["ctrl+1", "ctrl+3", "ctrl+,", "ctrl+f", "ctrl+z", "ctrl+shift+e", "ctrl+shift+m", "ctrl+shift+h", "alt+5", "esc"] {
-        let outcome = try { Option.Some(cliptools.check_conflict(settings, .Clipboard, raw)?) } catch { cliptools.ShortcutError { .. } => .None }
+        let outcome = try { Option.Some(cliptools.check_conflict(settings, .Clipboard, raw, false)?) } catch { cliptools.ShortcutError { .. } => .None }
         assert outcome is .None
     }
-    let free = try { Option.Some(cliptools.check_conflict(settings, .Clipboard, "ctrl+alt+q")?) } catch { cliptools.ShortcutError { .. } => .None }
+    let free = try { Option.Some(cliptools.check_conflict(settings, .Clipboard, "ctrl+alt+q", false)?) } catch { cliptools.ShortcutError { .. } => .None }
     assert free is .Some(_)
 }
 
@@ -45,4 +45,29 @@ test "ui key conversion records modifier shortcuts only" {
     assert recorded == .Some("ctrl+alt+j")
     let plain = shortcut_from_ui(ui.KeyIn.Char { ch: 106u32 }, ui.Mods {})
     assert plain is .None
+}
+
+test "macOS distinguishes the control modifier from app command shortcuts" {
+    let settings = defaults_for(true)
+    let cmd = cliptools.parse_shortcut("Command+Option+J")?
+    let ctrl = cliptools.parse_shortcut("Control+Shift+V")?
+    assert cmd.ui_mods(true).cmd && cmd.ui_mods(true).opt && !cmd.ui_mods(true).ctrl
+    assert ctrl.ui_mods(true).ctrl && !ctrl.ui_mods(true).cmd
+    assert ctrl.ui_mods(false).cmd && !ctrl.ui_mods(false).ctrl
+    check_conflict(settings, .Clipboard, "ctrl+shift+w", true)?
+    check_conflict(settings, .Clipboard, "ctrl+shift+w", false)?
+    for target in HOTKEY_TARGETS {
+        check_conflict(settings, target, settings.hotkey_for(target), true)?
+    }
+    for reserved in ["cmd+1", "cmd+w", "cmd+shift+w", "cmd+shift+h", "cmd+enter", "option+4", "control+tab"] {
+        let rejected = try { check_conflict(settings, .Clipboard, reserved, true)?; false } catch { ShortcutError { .. } => true }
+        assert rejected
+    }
+}
+
+test "macOS defaults only fill missing settings" {
+    let settings = parse_settings(r#"{"pluginHotkeys":{"com.cliptools.clipboard":"cmd+option+n"}}"#, true)?
+    assert settings.clipboard_hotkey == "cmd+option+n"
+    assert settings.json_hotkey == "ctrl+shift+j"
+    assert settings.http_hotkey == "ctrl+shift+h"
 }

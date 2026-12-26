@@ -190,23 +190,23 @@ priv fn decode_library(root: cliptools.json.Value) -> Library fails { HttpStoreE
     library
 }
 
-pub fn load_library(data_dir: str) -> Library needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn load_library(data_dir: str) -> Library needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     let text = read_http_file(std.path.join(data_dir, "http_library.json"))? ?? return Library {}
     let library = decode_library(read_http_document(text, false)?)?
     library.revision = cliptools.xxhash64(text)
     library
 }
 
-pub fn save_library(data_dir: str, mut library: Library) needs { std.sys.Fs, cliptools.Win } fails { HttpStoreError } {
+pub fn save_library(data_dir: str, mut library: Library) needs { std.sys.Fs, cliptools.Platform } fails { HttpStoreError } {
     validate_library(library)?
     let text = std.bytes.of_str(protect_http_document(encode_library(library))?)
     let path = std.path.join(data_dir, "http_library.json")
     try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } =>
         fail HttpStoreError { message: "创建项目目录失败" }
     }
-    let lock = cliptools.Win.library_lock(std.bytes.of_str(std.path.join(data_dir, "http_library.lock")))
+    let lock = cliptools.Platform.library_lock(std.bytes.of_str(std.path.join(data_dir, "http_library.lock")))
     if lock == 0u64 { fail HttpStoreError { message: "无法锁定项目库，请检查权限或稍后重试" } }
-    defer cliptools.Win.library_unlock(lock)
+    defer cliptools.Platform.library_unlock(lock)
     let previous = read_http_file(path)?
     let revision = if previous is .Some(old) { cliptools.xxhash64(std.bytes.of_str(old)) } else { 0u64 }
     if revision != library.revision {

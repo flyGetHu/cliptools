@@ -220,6 +220,8 @@ pub struct State {
     pub clip_tool: ClipTool = .None,
     pub json_visit: Option<JsonVisit> = .None,
     pub clip_detail: Option<cliptools.ClipboardEntry> = .None,
+    pub macos: bool = false,
+    pub capture_blocked: bool = false,
     pub clip_status: str = "",
     pub history_load_error: str = "",
     pub reload_history: bool = false,
@@ -234,6 +236,7 @@ pub struct State {
     pub confirm_clear: bool = false,
     pub last_click_id: i64 = 0i64,
     pub last_click_tick: u64 = 0u64,
+    pub pending_copy_concealed: bool = false,
     pub pending_copy_text: Option<str> = .None,
     pub pending_copy_entry: i64 = 0i64,
     pub pending_paste_entry: i64 = 0i64,
@@ -298,6 +301,7 @@ pub struct State {
     pub body_find_text: str = "",
     pub body_find_next: bool = false,
     pub resp_finding: bool = false,
+    pub focus_resp_find: bool = false,
     pub resp_find_text: str = "",
     pub resp_find_next: bool = false,
     pub http_send_start_ms: i64 = 0i64,
@@ -342,6 +346,7 @@ pub struct State {
     pub http_draft_due: u64 = 0u64,
     pub http_retry_at: u64 = 0u64,
     pub http_recovering: bool = false,
+    pub json_draft_blocked: str = "",
     pub json_draft_dirty: bool = false,
     pub json_draft_due: u64 = 0u64,
     pub json_retry_at: u64 = 0u64,
@@ -367,6 +372,18 @@ pub fn refresh_clipboard(mut s: State) {
     s.clip_entries = page.entries
     s.clip_counts = page.counts
     s.clip_total = page.total
+    // Prune against the filtered list, never the visible slice. A surviving
+    // single item must also become the current entry for Enter.
+    if !s.clip_multi.is_empty() {
+        let remaining: Vec<i64> = []
+        for id in s.clip_multi {
+            if clip_index_of(s, id) is .Some(_) { remaining.push(id) }
+        }
+        if !remaining.is_empty() && !has_id(remaining, s.clip_selected) {
+            s.clip_selected = remaining[remaining.len() - 1u64]
+        }
+        s.clip_multi = if remaining.len() >= 2u64 { remaining } else { [] }
+    }
     if clip_index_of(s, s.clip_selected) is .None {
         s.clip_selected = if s.clip_entries.is_empty() { 0i64 } else { s.clip_entries[0].id }
     }

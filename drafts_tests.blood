@@ -1,7 +1,7 @@
 namespace cliptools
 
 test "http and json drafts round trip through disk" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -27,7 +27,7 @@ test "http and json drafts round trip through disk" {
             assert false
         }
         cliptools.save_json_draft(dir, "{\"a\":1}", ".a", .Some("{\"a\":1}"))?
-        if cliptools.load_json_draft(dir) is .Some(draft) {
+        if cliptools.load_json_draft(dir)? is .Some(draft) {
             assert draft.text == "{\"a\":1}"
             assert draft.expr == ".a"
             if draft.original is .Some(original) {
@@ -42,7 +42,7 @@ test "http and json drafts round trip through disk" {
 }
 
 test "legacy HTTP drafts remain readable and are protected only on their next save" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-legacy-draft")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -61,7 +61,7 @@ test "legacy HTTP drafts remain readable and are protected only on their next sa
 }
 
 test "unreadable primary draft cannot be silently overwritten by recovery or exit" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-blocked-draft")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -83,7 +83,7 @@ test "unreadable primary draft cannot be silently overwritten by recovery or exi
 }
 
 test "history restores the project and a dirty draft keeps its original baseline across Agent edits" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-api-draft")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -125,15 +125,15 @@ test "history restores the project and a dirty draft keeps its original baseline
     }
 }
 
-test "missing and broken drafts are ignored" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+test "missing drafts open empty and explicitly blank JSON drafts round trip" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts-missing")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
         assert cliptools.load_http_work(dir)? is .None
-        assert cliptools.load_json_draft(dir) is .None
+        assert cliptools.load_json_draft(dir)? is .None
         cliptools.save_json_draft(dir, "", "", .None)?
-        if cliptools.load_json_draft(dir) is .Some(draft) {
+        if cliptools.load_json_draft(dir)? is .Some(draft) {
             assert draft.text == ""
             assert draft.expr == ""
             assert draft.original is .None
@@ -144,7 +144,7 @@ test "missing and broken drafts are ignored" {
 }
 
 test "workspace restart keeps ordered drafts and current tab but never persists responses, uploads, or connections" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-work-tabs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -200,7 +200,7 @@ test "workspace restart keeps ordered drafts and current tab but never persists 
 }
 
 test "tray and HTTP windows recover and replace only their own pending drafts" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-owner-draft")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -220,12 +220,12 @@ test "tray and HTTP windows recover and replace only their own pending drafts" {
         work.json_draft_dirty = true
         assert cliptools.ui.save_drafts(mut work, true)
         assert cliptools.load_http_work(pending)? is .None
-        assert cliptools.load_json_draft(dir) is .Some(json) && json.text == "42"
+        assert cliptools.load_json_draft(dir)? is .Some(json) && json.text == "42"
     }
 }
 
 test "a damaged inactive HTTP tab prevents a destructive partial save" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Win } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-invalid-tabs")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
@@ -239,6 +239,63 @@ test "a damaged inactive HTTP tab prevents a destructive partial save" {
             s.http_draft_dirty = true
             assert !cliptools.ui.save_drafts(mut s, true)
             assert std.sys.Fs.read_text(file)? == invalid
+        }
+    }
+}
+
+test "invalid JSON drafts protect both files on idle and exit without hiding the other copy" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-protect-json")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let pending = std.path.join(dir, "pending")
+        std.sys.Fs.make_dir_all(pending)?
+        let primary_file = std.path.join(dir, "json_draft.json")
+        let recovery_file = std.path.join(pending, "json_draft.json")
+        let good = r#"{"version":1,"text":"123"}"#
+        for damaged in ["{}", "", "broken", "null", "[]", r#"{"version":1}"#,
+            r#"{"version":1,"text":null}"#, r#"{"version":2,"text":"new"}"#,
+            r#"{"version":1,"text":"","unsupported":"old"}"#, r#"{"version":1,"text":"","expr":[]}"#,
+            r#"{"version":1,"text":"","original":false}"#] {
+            for bad_primary in [true, false] {
+                let primary = if bad_primary { damaged } else { good }
+                let recovery = if bad_primary { good } else { damaged }
+                std.sys.Fs.write_atomic(primary_file, std.bytes.of_str(primary))?
+                std.sys.Fs.write_atomic(recovery_file, std.bytes.of_str(recovery))?
+                let s = cliptools.ui.State { data_dir: dir.clone() }
+                cliptools.ui.load_drafts(mut s)
+                assert !s.json_draft_blocked.is_empty() && s.json_text == "123"
+                assert s.json_recovering == bad_primary
+                s.tick_count = 10u64
+                assert !cliptools.ui.save_drafts(mut s, false)
+                s.json_text = "edit"
+                s.json_draft_dirty = true
+                assert !cliptools.ui.save_drafts(mut s, true)
+                assert std.sys.Fs.read_text(primary_file)? == primary
+                assert std.sys.Fs.read_text(recovery_file)? == recovery
+            }
+        }
+    }
+}
+
+test "valid empty and unfinished JSON drafts recover over the primary" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-recover-json")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let pending = std.path.join(dir, "pending")
+        for value in ["", "{", "123"] {
+            cliptools.save_json_draft(dir, "old", "", .None)?
+            cliptools.save_json_draft(pending, value, "", .None)?
+            let s = cliptools.ui.State { data_dir: dir.clone() }
+            cliptools.ui.load_drafts(mut s)
+            assert s.json_draft_blocked.is_empty() && s.json_text == value
+            assert s.json_recovering && s.json_draft_dirty
+            s.tick_count = 10u64
+            assert cliptools.ui.save_drafts(mut s, false)
+            assert !s.json_recovering && !s.json_draft_dirty
+            assert cliptools.load_json_draft(dir)? is .Some(json) && json.text == value
+            assert cliptools.load_json_draft(pending)? is .None
         }
     }
 }

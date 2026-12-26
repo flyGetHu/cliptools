@@ -3,19 +3,21 @@ namespace cliptools.ui
 
 priv const POLL_MS: u64 = 180u64
 
-priv fn panel_size() -> ui.app.Size needs { cliptools.Win } {
-    let packed = cliptools.Win.panel_size()
+priv fn panel_size() -> ui.app.Size needs { cliptools.Platform } {
+    let packed = cliptools.Platform.panel_size()
     let w = (packed >> 32u64).to_u32()
     let h = packed.to_u32()
     ui.app.Size { w: w.to_f32(), h: h.to_f32() }
 }
 
-pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+priv fn window_spec(s: State) -> ui.app.WindowSpec {
     // After creation Win32 owns the frame. Reapplying its outer size here as
     // client dimensions would grow the window by another border on each drag.
-    let spec = ui.app.WindowSpec {
+    ui.app.WindowSpec {
         kind: if s.workspace {
             ui.app.WindowKind.Standard {
+                // Let Cmd+W reach the tab handler. AppKit keeps Cmd+Shift+W for the window.
+                tabbed: s.macos
                 initial_size: s.initial_size
                 min: .Some(ui.app.Size { w: 740.0, h: 500.0 })
                 visible: s.visible && !s.focus_pending
@@ -30,7 +32,10 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
         theme: if s.dark_mode { .Dark } else { .Light }
         capacity: 512u64
     }
-    sh.window_with(ui.app.MAIN, if s.workspace { "cliptools · API" } else { "cliptools" }, spec)
+}
+
+pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window_with(ui.app.MAIN, if s.workspace { "cliptools · API" } else { "cliptools" }, window_spec(s))
     // Window-manager close (Alt+F4, installer/upgrade, taskbar close) exits the tray app cleanly.
     sh.on_close(.QuitApp)
     // Only retry focus while the receiving field is being mounted. Normal polling
@@ -41,10 +46,14 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     }
 }
 
-pub fn data_directory() -> str needs { std.sys.Env } {
+pub fn data_directory() -> str needs { std.sys.Env, cliptools.Platform } {
     let custom = std.sys.Env.var("CLIPTOOLS_DATA_DIR")
     if custom is .Some(path) && path.len > 0u64 {
         return path
+    }
+    if cliptools.Platform.is_macos() != 0u32 {
+        let home = std.sys.Env.var("HOME") ?? "."
+        return std.path.join(home, "Library/Application Support/com.flygethu.cliptools/native")
     }
     let base = std.sys.Env.var("APPDATA") ?? ""
     if base.len == 0u64 {
@@ -53,20 +62,22 @@ pub fn data_directory() -> str needs { std.sys.Env } {
     std.path.join(base, "com.flygethu.cliptools")
 }
 
-pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win } {
+pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Platform } {
     let data_dir = data_directory()
     if !cliptools.single_instance(data_dir) {
         return 0u8
     }
     let workspace = cliptools.has_arg("--http-window")
     let log_dir = if workspace { std.path.join(data_dir, "http-window") } else { data_dir.clone() }
-    cliptools.Win.log_start(std.bytes.of_str(log_dir))
-    defer cliptools.Win.workspace_close()
-    defer cliptools.Win.log_stop()
-    cliptools.Win.panel_size_init(std.bytes.of_str(data_dir))
-    let _ = cliptools.Win.fonts_prepare(std.bytes.of_str(data_dir))
-    let settings = cliptools.SettingsStore.open(data_dir)
+    cliptools.Platform.log_start(std.bytes.of_str(log_dir))
+    defer cliptools.Platform.workspace_close()
+    defer cliptools.Platform.log_stop()
+    cliptools.Platform.panel_size_init(std.bytes.of_str(data_dir))
+    let _ = cliptools.Platform.fonts_prepare(std.bytes.of_str(data_dir))
+    let macos = cliptools.Platform.is_macos() != 0u32
+    let settings = cliptools.SettingsStore.open(data_dir, macos)
     let state = new_state(cliptools.Store {}, move settings)
+    state.macos = macos
     state.data_dir = data_dir.clone()
     state.api.app_path = app_path()
     state.api.custom_data = !(std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").is_empty()
@@ -83,7 +94,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     state.dark_mode = cliptools.system_dark()
     cliptools.editor_theme(state.dark_mode)
     state.launch_at_startup = cliptools.autostart_enabled()
-    if !workspace && state.launch_at_startup && (std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").len == 0u64 {
+    if !macos && !workspace && state.launch_at_startup && (std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").len == 0u64 {
         // Refresh the registered command path after updates/moves.
         let _ = cliptools.autostart_set(true)
     }
@@ -91,11 +102,10 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     state.visible = !background_launch
     state.focus_pending = !background_launch
     log_event(if background_launch { .Background } else { .Launch })
-    if !workspace { let _ = cliptools.tray_start() }
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
-    defer cliptools.Win.ws_shutdown()
-    defer cliptools.Win.http_shutdown()
+    defer cliptools.Platform.ws_shutdown()
+    defer cliptools.Platform.http_shutdown()
     defer cliptools.tray_stop()
     let panes = Editors {}
     let feedback = Feedback {}
@@ -110,6 +120,10 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         state.tick_count = runner.now_ns() / (POLL_MS * 1000000u64)
         let edited = false
         while panes.read_input(mut state) { edited = true }
+        if state.tabs.pending is .Some(action) && action is .Close {
+            let from_body = cliptools.Platform.editor_take_body_close() != 0u32
+            if !state.tabs.confirm_close { state.tabs.resume_body = from_body }
+        }
         if apply_work_tab(mut state) { edited = true }
         if !keep {
             log_event(.RunnerStop)
@@ -119,7 +133,9 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         let h = runner.window_handle(ui.app.MAIN)
         if h != 0u64 {
             if handle == 0u64 {
-                cliptools.Win.panel_attach()
+                cliptools.Platform.panel_attach(h)
+                // Install menu/reopen handlers after the native shell has finished launching.
+                if !workspace { let _ = cliptools.tray_start() }
                 cliptools.set_window_icon(h)
                 // Mount the initial field focus before Win32 can deliver the
                 // first keystroke. A timer can lose input on the reveal frame.
@@ -158,7 +174,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
         let brand_ready = sync_brand_icon(mut runner, mut state, handle)
         let fonts_ready = sync_mono_font(mut runner, mut state, handle)
         let synced = handle != 0u64 && panes.sync(mut runner, mut state)
-        let resized = cliptools.Win.panel_take_resized() != 0u32
+        let resized = cliptools.Platform.panel_take_resized() != 0u32
         if faded || edited || synced || changed || uploaded_thumb || viewer_changed || brand_ready || fonts_ready || resized {
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
@@ -168,7 +184,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Win
     0u8
 }
 
-priv fn sync_brand_icon(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Win } {
+priv fn sync_brand_icon(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Platform } {
     if handle == 0u64 || s.brand_loaded { return false }
     s.brand_loaded = true
     let bytes = cliptools.app_icon_rgba(44u32)
@@ -184,7 +200,7 @@ priv fn sync_brand_icon(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: Stat
     false
 }
 
-priv fn sync_mono_font(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Win } {
+priv fn sync_mono_font(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Platform } {
     if handle == 0u64 || s.fonts_loaded { return false }
     s.fonts_loaded = true
     let path = std.path.join(std.path.join(s.data_dir, "fonts"), "JetBrainsMono-Regular.ttf")
@@ -193,17 +209,17 @@ priv fn sync_mono_font(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State
         ok = win.font(ui.FACE_USER, path, 0u8)
     })
     if ok { s.mono_face = ui.FACE_USER }
-    cliptools.Win.log_event(std.bytes.of_str(if ok { "font_ui_ok" } else { "font_ui_fail" }))
+    cliptools.Platform.log_event(std.bytes.of_str(if ok { "font_ui_ok" } else { "font_ui_fail" }))
     ok
 }
 
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.
-pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Win } {
+pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
     let changed = false
 
     if s.panel_size_reset {
         s.panel_size_reset = false
-        cliptools.Win.panel_reset_size()
+        cliptools.Platform.panel_reset_size()
         s.settings_message = "已恢复默认窗口尺寸"
         changed = true
     }
@@ -211,7 +227,10 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     // Pending clipboard text write (JSON/HTTP copy).
     if s.pending_copy_text is .Some(text) {
         let error = "复制失败，请稍后重试"
-        if cliptools.write_clipboard_text(text) {
+        let written = if s.pending_copy_concealed { cliptools.write_concealed_clipboard_text(text) }
+            else { cliptools.write_clipboard_text(text) }
+        s.pending_copy_concealed = false
+        if written {
             s.clipboard_seq = cliptools.clip_sequence()
             if s.feature == FEATURE_CLIPBOARD { s.clip_error = "" }
             if s.feature == FEATURE_JSON && s.json_error == error { s.json_error = "" }
@@ -279,10 +298,6 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             let written = if plain { cliptools.write_clipboard_text(entry.text ?? "") } else { cliptools.write_clipboard_entry(entry) }
             if written {
                 s.clipboard_seq = cliptools.clip_sequence()
-                let touched = try {
-                    Option.Some(s.store.touch(id, cliptools.epoch_ms().to_i64())?)
-                } catch { cliptools.StoreError { .. } => .None }
-                if touched is .Some(_) { refresh_clipboard(mut s) }
                 s.clip_error = ""
                 log_event(.Paste)
                 let _ = cliptools.schedule_paste()
@@ -291,6 +306,12 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
                     let _ = ui.WindowHost.set_visible(handle, 0u64)
                 }
                 s.visible = false
+                // Start the guarded paste and restore focus before rewriting history.
+                // Keep writes serialized so a later capture cannot be overwritten.
+                let touched = try { s.store.touch(id, cliptools.epoch_ms().to_i64())? }
+                    catch { cliptools.StoreError { .. } => false }
+                if touched { refresh_clipboard(mut s) }
+                else { s.clip_error = "已复制，未能保存使用顺序" }
             } else {
                 s.clip_status = ""
                 s.clip_error = if is_image { "写入剪贴板失败：图片文件缺失或无法读取" } else { "写入剪贴板失败" }
@@ -444,7 +465,11 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     }
     if s.visible && handle != 0u64 {
         let focused = cliptools.foreground_is_ours()
-        if focused && !s.had_foreground { log_event(.Focused); changed = true }
+        if focused && !s.had_foreground {
+            s.had_foreground = true
+            log_event(.Focused)
+            changed = true
+        }
         if !s.workspace && panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
             s.visible = false
             s.confirm_clear = false

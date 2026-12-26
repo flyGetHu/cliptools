@@ -1,0 +1,22 @@
+namespace cliptools.ui
+
+test "JSON draft editor is suspended while visiting and restored or replaced on purpose" {
+    let panes = Editors {}
+    panes.source.text = .Some("unfinished")
+    panes.source.error = "syntax"
+    assert panes.switch_source(true, true) == .Some(cliptools.SOURCE_EDITOR)
+    assert panes.source.slot == cliptools.VISIT_EDITOR && panes.source.text is .None
+    panes.source.text = .Some("temporary")
+    assert panes.switch_source(true, false) is .None && panes.source.text == .Some("temporary")
+    assert panes.switch_source(false, true) == .Some(cliptools.VISIT_EDITOR)
+    assert panes.source.slot == cliptools.SOURCE_EDITOR
+    assert panes.source.text == .Some("unfinished") && panes.source.error == "syntax"
+    assert panes.switch_source(true, true) == .Some(cliptools.SOURCE_EDITOR)
+    panes.source.text = .Some("kept")
+    assert panes.switch_source(false, false) == .Some(cliptools.SOURCE_EDITOR)
+    assert panes.source.slot == cliptools.VISIT_EDITOR && panes.source.text == .Some("kept")
+    assert panes.switch_source(true, true) == .Some(cliptools.VISIT_EDITOR)
+    assert panes.source.slot == cliptools.SOURCE_EDITOR && panes.source.text is .None
+    assert panes.switch_source(false, true) == .Some(cliptools.SOURCE_EDITOR)
+    assert panes.source.slot == cliptools.VISIT_EDITOR && panes.source.text == .Some("kept")
+}

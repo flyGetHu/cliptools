@@ -99,10 +99,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .MoveSelection { delta } => {
             s.clip_multi = []
             move_selection(mut s, delta)
+            s.focus_field_ticks = 3u64
         }
         .MoveSelectionEdge { end } => {
             s.clip_multi = []
             move_selection_edge(mut s, end)
+            s.focus_field_ticks = 3u64
         }
         .ClipPage { delta } => {
             s.clip_multi = []
@@ -112,10 +114,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClipToggleExpand => s.clip_expanded = !s.clip_expanded
         .CopySelected => {
             if s.clip_multi.len() > 1u64 {
-                let merged = merge_selected_text(s)
-                if merged.len > 0u64 {
-                    s.pending_copy_text = .Some(merged)
-                    s.clip_status = "已复制 ${s.clip_multi.len()} 条记录"
+                let merged = merged_selection(s)
+                if merged.count > 0u64 {
+                    let skipped = s.clip_multi.len() - merged.count
+                    s.clip_status = if skipped > 0u64 { "已复制 ${merged.count} 条，跳过 ${skipped} 条" }
+                        else { "已复制 ${merged.count} 条记录" }
+                    s.pending_copy_text = .Some(merged.text)
                 } else { s.clip_status = "所选记录没有可复制的文本" }
                 s.clip_multi = []
             } else if s.clip_selected != 0i64 {
@@ -352,23 +356,33 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HttpFormRemove { index } => { remove_form(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
         .BodyFind => {
             s.body_finding = !s.body_finding
+            s.body_find_next = false
+            s.focus_resp_find = false
             s.focus_body = !s.body_finding
             s.focus_field_ticks = if s.body_finding { 2u64 } else { 0u64 }
         }
-        .BodyFindChanged { value } => s.body_find_text = value
+        .BodyFindChanged { value } => {
+            s.focus_resp_find = false
+            s.body_find_text = value
+        }
         .BodyFindNext => s.body_find_next = true
         .BodyFormat => format_body(mut s)
         .RespFind => {
             s.resp_finding = !s.resp_finding
+            s.focus_resp_find = s.resp_finding
+            s.focus_body = false
             s.resp_find_next = false
             s.http_message = ""
             s.http_error = ""
             s.focus_field_ticks = if s.resp_finding { 2u64 } else { 0u64 }
         }
-        .RespFindChanged { value } => s.resp_find_text = value
+        .RespFindChanged { value } => {
+            s.focus_resp_find = true
+            s.resp_find_text = value
+        }
         .RespFindNext => s.resp_find_next = true
         .HttpBodyTypePicked { index } => {
-            if index <= BODY_MULTIPART {
+            if index <= BODY_MULTIPART && index != s.http_body_type {
                 s.body_finding = false
                 s.focus_body = index == BODY_RAW
                 s.http_body_type = index
@@ -378,7 +392,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .HttpBodyChanged { value } => { s.http_body = value; s.http_error = ""; s.body_error = ""; mark_http_draft(mut s) }
         .HttpAuthPicked { index } => {
-            if index <= AUTH_BEARER {
+            if index <= AUTH_BEARER && index != s.http_auth_kind {
                 s.http_auth_kind = index
                 s.http_error = ""
                 mark_http_draft(mut s)
@@ -447,6 +461,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let request = http_request_from_state(s)
             let exported = cliptools.http.export_curl(request)
             s.http_message = if exported.contains("{{") { "已复制 cURL 模板，变量未展开" } else { "已复制 cURL" }
+            s.pending_copy_concealed = private_curl(request)
             s.pending_copy_text = .Some(exported)
         }
         .HttpImportCurlClipboard => s.pending_import_curl = true
@@ -463,9 +478,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             else { s.focus_field_ticks = 0u64; ui.Id.none() }
         } else if s.text_view && s.text_find_open {
             ui.key("viewer_root").child("text_viewer").child("text_viewer_sheet").child("text_find_bar").child("query")
-        } else if s.feature == FEATURE_JSON && s.finding {
+        } else if s.feature == FEATURE_JSON && s.finding && !s.json_diff_open {
             ui.key("root").child("json_view").child("find_bar").child("query")
-        } else if body_visible(s) && s.body_finding {
+        } else if body_visible(s) && s.body_finding && !(s.resp_finding && s.focus_resp_find) {
             http_view_id().child("http_request_card").child("body_editor").child("find_bar").child("query")
         } else if s.feature == FEATURE_HTTP && s.resp_finding && s.http_response is .Some(_) {
             http_view_id().child("http_response_card").child("resp_find_bar").child("query")

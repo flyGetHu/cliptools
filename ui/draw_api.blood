@@ -1,24 +1,26 @@
 namespace cliptools.ui
 
 priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
-    let hover = v.style(ui.Style {
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.11))
-        radius: 7.0
-        pad: ui.Insets.xy(10.0, 6.0)
-    })
-    let accent = v.style(ui.Style { bg: .Some(t.border) })
-    v.spacer_styled("rule", .Fill, .Fixed { pt: 1.0 }, accent)
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
     section_label(mut v, "heading", "快速开始", t)
     for method in ["POST", "WS", "GRPC"] {
-        let note = if method == "POST" { "发送 JSON 请求" } else if method == "WS" { "连接服务器，收发文本消息" } else { "发现服务或通过 .proto 调用方法" }
+        let note = if method == "POST" { "创建 JSON 请求" } else if method == "WS" { "连接服务器，收发文本消息" } else { "发现服务或通过 .proto 调用方法" }
         let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
+        let hover = v.style(ui.Style {
+            hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.11))
+            focus_for: v.scope_id().child(method)
+            radius: 7.0
+            pad: ui.Insets.xy(10.0, 10.0)
+        })
         v.row(method, ui.Box { w: .Fill, align: .Center, gap: 12.0, style: hover }, { mut v =>
             v.on_click(msg.clone())
             let ink = text_style(mut v, method_ink(s.dark_mode, method), 13.0, ui.FACE_SEMIBOLD)
             v.text_box("label", method_label(method), .Fixed { pt: 84.0 }, .Hug, ink)
-            small_label(mut v, "note", note, t)
-            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "create", "使用", .Secondary, false, msg.clone(), s.dark_mode)
+            let body = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
+            v.text("note", note, body)
+            icon(mut v, .ChevronRight, t.muted)
+            v.describe(ui.SELECTABLE, "${method_label(method)}  ${note}")
         })
     }
 }
@@ -29,13 +31,22 @@ priv fn draw_upload(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         let spec = field_spec(mut v, t, .Fixed { pt: 104.0 })
         v.field("name", "file", s.api.file_field, spec, |move value| .Api { action: .FileField { value } })
         if s.api.upload is .Some(file) {
-            small_label(mut v, "file", fit_line(file.name, 19u64), t)
+            // Leave room for the field, byte count and both actions even at the narrowest split.
+            let cells = std.num.clamp((editor_width(s, v.width()) - 510.0) / 8.0, 12.0, 72.0).to_u64()
+            let name = fit_line(one_line(file.name, cells), cells)
+            small_label(mut v, "file", "$name  ·  ${file.data.len()} 字节", t)
             api_button(mut v, "remove", "移除", .Ghost, .DropFile, s.dark_mode)
+        } else {
+            small_label(mut v, "empty", "未选择文件", t)
         }
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        api_button(mut v, "pick", "选择文件", .Secondary, .PickFile, s.dark_mode)
+        let pick = if s.api.upload is .Some(_) { "更换文件" } else { "选择文件" }
+        api_button(mut v, "pick", pick, .Secondary, .PickFile, s.dark_mode)
     })
-    small_label(mut v, "note", "请求总计最多 4 MiB。文件只用于当前请求，重新载入后需再次选择。", t)
+    let note = if s.macos && s.api.upload is .None {
+        "可直接从文件列表中选取。请求总计最多 4 MiB，重新载入后需重选。"
+    } else { "请求总计最多 4 MiB。文件只用于当前请求，重新载入后需重选。" }
+    small_label(mut v, "note", note, t)
 }
 
 priv fn draw_parameters(mut v: ui.View<Msg>, s: State, t: ui.Theme) {

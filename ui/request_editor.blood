@@ -25,12 +25,11 @@ priv fn copy_response(mut s: State) {
 
 priv fn choose_method(mut s: State, move value: str) {
     s.http_method_open = false
-    if s.http_method != value {
-        invalidate_response(mut s)
-        s.api.expect_status = ""
-        if value == "WS" { s.api.json_check = cliptools.http.JsonCheck {} }
-        s.api.upload = .None
-    }
+    if s.http_method == value { return }
+    invalidate_response(mut s)
+    s.api.expect_status = ""
+    if value == "WS" { s.api.json_check = cliptools.http.JsonCheck {} }
+    s.api.upload = .None
     s.http_method = value
     if s.http_method == "WS" || s.http_method == "GRPC" {
         s.http_body_type = BODY_RAW
@@ -55,6 +54,7 @@ priv fn edit_address(mut s: State, move value: str) {
     let scheme = cliptools.http.scheme_lower(input)
     let changed_scheme = scheme != cliptools.http.scheme_lower(s.http_url)
     if s.http_url != value {
+        if s.http_url.trim() != input { s.work.curl_error = "" }
         invalidate_response(mut s)
         s.api.upload = .None
     }
@@ -73,6 +73,10 @@ priv fn edit_address(mut s: State, move value: str) {
 priv fn queue_request(mut s: State) {
     if s.http_sending || s.api.page != .Editor || s.suite.active || s.pending_import_curl || s.http_pending_load != 0i64 { return }
     if s.api.ws_state == WS_CONNECTING || s.api.ws_state == WS_CLOSING { return }
+    if !s.work.curl_error.is_empty() {
+        s.focus_field_ticks = 2u64
+        return
+    }
     s.http_method_open = false
     s.http_show_headers = false
     s.http_pending_send = true

@@ -3,7 +3,7 @@ namespace cliptools.ui
 // Resolve the complete selection once, outside the draw loop.
 pub enum ClipTool {
     None
-    Json { formatted: str }
+    Json
     Curl { command: str }
 }
 
@@ -11,11 +11,14 @@ pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
     if entry.kind is .Files || entry.kind is .Image { return .None }
     let raw = entry.text ?? return .None
     let text = raw.trim()
-    if text.starts_with("{") || text.starts_with("[") {
-        return try { ClipTool.Json { formatted: cliptools.json.format(text, false)? } }
+    if (text.starts_with("{") && text.ends_with("}")) || (text.starts_with("[") && text.ends_with("]")) {
+        // Small snippets get exact classification. Never expand indentation
+        // while browsing, or parse a large document on each selection.
+        if text.len > 64u64 * 1024u64 { return .Json }
+        return try { let _ = cliptools.json.parse(text)?; ClipTool.Json }
             catch { cliptools.json.Error { .. } => .None }
     }
-    if text.starts_with("curl") || text.starts_with("CURL") {
+    if cliptools.http.starts_curl_command(text) {
         return try { let _ = cliptools.http.import_curl(text)?; ClipTool.Curl { command: text.clone() } }
             catch { cliptools.http.CurlError { .. } => .None }
     }
@@ -76,9 +79,18 @@ pub fn paste_multi(mut s: State) {
     }
 }
 
+priv struct MergedSelection {
+    text: str
+    count: u64
+}
+
 pub fn merge_selected_text(s: State) -> str {
+    merged_selection(s).text
+}
+
+priv fn merged_selection(s: State) -> MergedSelection {
     let out = ""
-    let first = true
+    let count = 0u64
     for entry in s.store.entries {
         if has_id(s.clip_multi, entry.id) {
             let part = if entry.kind is .Files {
@@ -90,16 +102,17 @@ pub fn merge_selected_text(s: State) -> str {
                 joined
             } else { entry.text ?? "" }
             if part.len > 0u64 {
-                if !first { out.push("\n") }
+                if count > 0u64 { out.push("\n") }
                 out.push(part)
-                first = false
+                count += 1u64
             }
         }
     }
-    out
+    MergedSelection { text: out, count }
 }
 
 pub struct JsonVisit {
+    pub source_id: i64
     pub draft: cliptools.JsonDraft
     pub types: Option<str>
     pub error: str
@@ -116,10 +129,19 @@ priv fn current_http_draft(s: State) -> cliptools.http.HttpRequest {
 priv fn open_clip_tool(mut s: State) {
     match s.clip_tool.clone() {
         .None => return
-        .Json { formatted } => {
+        .Json => {
+            let entry = s.clip_detail ?? return
+            let raw = entry.text ?? return
+            let formatted = try { cliptools.json.format(raw.trim(), false)? }
+                catch { cliptools.json.Error { .. } => {
+                    s.clip_status = ""
+                    s.clip_error = "无法打开 JSON，请查看全文检查格式"
+                    return
+                } }
+            s.clip_error = ""
             if s.json_visit is .None {
                 let draft = cliptools.JsonDraft { text: s.json_text.clone(), expr: s.json_expr.clone(), original: s.json_original.clone() }
-                s.json_visit = .Some(JsonVisit { draft, types: s.json_types.clone(), error: s.json_error.clone() })
+                s.json_visit = .Some(JsonVisit { source_id: s.clip_selected, draft, types: s.json_types.clone(), error: s.json_error.clone() })
             }
             s.reset_source = true
             s.json_text = formatted
@@ -147,6 +169,18 @@ priv fn return_to_clip(mut s: State) {
         s.json_error = old.error.clone()
         s.json_message = ""
         s.finding = false
+        // Captures may have arrived during the visit. Never silently
+        // substitute a different record when the original has disappeared.
+        if s.clip_selected != old.source_id {
+            if clip_index_of(s, old.source_id) is .Some(_) {
+                s.clip_selected = old.source_id
+                ensure_clip_visible(mut s)
+            } else {
+                s.clip_selected = 0i64
+                s.clip_status = "原记录已移除，请重新选择"
+            }
+            refresh_detail(mut s)
+        }
         s.json_visit = .None
     } else { return }
     s.feature = FEATURE_CLIPBOARD
@@ -154,7 +188,7 @@ priv fn return_to_clip(mut s: State) {
 }
 
 priv fn keep_clip_draft(mut s: State) {
-    if s.feature == FEATURE_JSON && s.json_visit is .Some(_) {
+    if s.feature == FEATURE_JSON && s.json_visit is .Some(_) && s.json_draft_blocked.is_empty() {
         s.json_visit = .None
         mark_json_draft(mut s)
         s.json_message = "已设为草稿"

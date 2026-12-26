@@ -12,12 +12,12 @@ priv const PICK_TOO_LARGE: i64 = -2i64
 priv const NAME_CAP: u64 = 1024u64
 priv const BOUNDARY_BYTES: u64 = 32u64
 
-pub fn pick_file() -> Option<Upload> needs { cliptools.Win } fails { HttpError } {
+pub fn pick_file() -> Option<Upload> needs { cliptools.Platform } fails { HttpError } {
     let name = std.bytes.Bytes.zeroed(NAME_CAP)
     let data = std.bytes.Bytes.zeroed(MAX_HTTP_BODY)
     let name_out: [u8] = name.slice_mut(0u64, NAME_CAP)
     let data_out: [u8] = data.slice_mut(0u64, MAX_HTTP_BODY)
-    let packed = cliptools.Win.upload_pick(mut name_out, mut data_out)
+    let packed = cliptools.Platform.upload_pick(mut name_out, mut data_out)
     if packed == PICK_CANCELLED { return .None }
     if packed == PICK_TOO_LARGE { fail HttpError { message: "文件超过 4 MiB，请选择较小的文件" } }
     if packed < 0i64 { fail HttpError { message: "无法读取文件，请检查文件权限或占用情况" } }
@@ -69,15 +69,15 @@ priv fn multipart_body(boundary: str, fields: [Pair], field_name: str, upload: U
     std.bytes.Bytes.into_vec(move body)
 }
 
-pub fn start_multipart(req: BuiltRequest, fields: [Pair], field_name: str, upload: Upload) -> bool needs { cliptools.Win } fails { HttpError } {
+pub fn start_multipart(req: BuiltRequest, fields: [Pair], field_name: str, upload: Upload) -> bool needs { cliptools.Platform } fails { HttpError } {
     let id = std.bytes.Bytes.zeroed(BOUNDARY_BYTES)
     let dst: [u8] = id.slice_mut(0u64, BOUNDARY_BYTES)
-    if cliptools.Win.upload_boundary(mut dst).to_u64() != BOUNDARY_BYTES {
+    if cliptools.Platform.upload_boundary(mut dst).to_u64() != BOUNDARY_BYTES {
         fail HttpError { message: "无法生成表单分隔符，请重试" }
     }
     let boundary = "----cliptools${id.into_str_lossy()}"
     let body = multipart_body(boundary, fields, field_name, upload)?
     let headers = "${req.headers_blob}Content-Type: multipart/form-data; boundary=$boundary\r\n"
-    cliptools.Win.http_start(req.method, req.url, headers, body, 1u32, req.timeout_ms.to_u32(),
+    cliptools.Platform.http_start(req.method, req.url, headers, body, 1u32, req.timeout_ms.to_u32(),
         if req.follow_redirects { 1u32 } else { 0u32 }, if req.insecure { 1u32 } else { 0u32 }) == 0i32
 }

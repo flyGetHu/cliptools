@@ -16,9 +16,50 @@ priv fn row_title(entry: cliptools.ClipboardEntry, text: str, query: str, limit:
     }
     let line = fit_line(one_line(text, limit), limit)
     if query.len > 0u64 && line.ends_with("…") && cliptools.match_position(line, std.text.lower(query)) is .None {
-        if search_window(text, query, limit, 10u64) is .Some(hit) { return fit_line(hit, limit) }
+        let at = cliptools.match_position(text, std.text.lower(query)) ?? return line
+        // Keep an identifying prefix alongside a late match. Leave the
+        // transcript and the full-text match offsets untouched.
+        if !text.starts_with("…") && limit >= 32u64 {
+            let prefix = preview_prefix(text, limit / 2u64)
+            let room = limit - display_cells(prefix) - 1u64
+            let needed = display_cells(query)
+            if room >= needed + 6u64 {
+                let before = std.num.min(10u64, (room - needed - 2u64) / 2u64)
+                let context = one_line(cliptools.excerpt(text, at, before, room), room)
+                return fit_line("${prefix} ${context}", limit)
+            }
+        }
+        return fit_line(one_line(cliptools.excerpt(text, at, 10u64, limit), limit), limit)
     }
     line
+}
+
+priv fn display_cells(text: str) -> u64 {
+    let cells = 0u64
+    for ch in std.text.chars(text) { cells += if ch < 128u32 { 1u64 } else { 2u64 } }
+    cells
+}
+
+priv fn preview_prefix(text: str, limit: u64) -> str {
+    // The list contains bounded previews. Only use a parsed URL for a
+    // complete command, and never add its userinfo or query to the title.
+    if cliptools.http.starts_curl_command(text) && !text.contains("…") {
+        let req = try { Option.Some(cliptools.http.import_curl(text)?) }
+            catch { cliptools.http.CurlError { .. } => .None }
+        if req is .Some(request) {
+            let url = request.url
+            let scheme = url.find("://") ?? url.len
+            let host = if scheme < url.len { scheme + 3u64 } else { 0u64 }
+            let stop = std.num.min(url.find("?") ?? url.len, url.find("#") ?? url.len)
+            let start = url.find_from("/", host) ?? url.len
+            if start < stop {
+                return fit_line("${request.method} ${url[start..stop]}", limit)
+            }
+        }
+    }
+    let start = one_line(text, limit)
+    let label = fit_line(start, limit)
+    if label.ends_with("…") { label[0u64..label.len - "…".len].clone() } else { label }
 }
 
 // Budget two cells for a full-width glyph in a single-line preview.

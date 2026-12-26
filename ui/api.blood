@@ -223,7 +223,7 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         }
         .CopySetup { codex } => {
             s.pending_copy_text = .Some(mcp_setup(s, codex))
-            s.http_message = if codex { "已复制 PowerShell 命令" } else { "已复制 MCP 配置" }
+            s.http_message = if codex { "已复制 Codex 命令" } else { "已复制 MCP 配置" }
         }
         .Browse => {
             s.api.page = .Library

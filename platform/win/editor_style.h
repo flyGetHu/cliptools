@@ -1,5 +1,5 @@
 // RichEdit positions index UTF-16 code units with a single CR per line.
-static COLORREF editor_bg = RGB(29,32,41);
+static COLORREF editor_bg = RGB(32,33,41);
 static COLORREF editor_fg = RGB(226,230,242);
 static COLORREF editor_gutter_ink = RGB(143,151,177);
 static COLORREF editor_fold_ink = RGB(160,180,255);
@@ -81,6 +81,7 @@ static void style_document(Pane *p,const WCHAR *s,LONG from,LONG to) {
         if (font) ITextFont_Release(font);
         if (range) ITextRange_Release(range);
     }
+    if (s && p->fold_end) format_range(p,p->fold_start,p->fold_end,EDITOR_FG,TRUE);
     SendMessageW(h,EM_EXSETSEL,0,(LPARAM)&saved);
     // Clear the insertion format when there is no text.
     if (s && !*s) format_range(p,0,0,EDITOR_FG,FALSE);
@@ -118,19 +119,42 @@ static LONG opener(const WCHAR *s,LONG start) {
 static void toggle_fold(Pane *p,const WCHAR *s,LONG open) {
     if (open+1==p->fold_start) { fold(p,0,0); return; }
     int depth=1;
+    LONG lines=0;
     BOOL quoted=FALSE;
     for (LONG i=open+1;s[i];i++) {
+        if (s[i]=='\n') lines++;
         if (quoted && s[i]=='\\' && s[i+1]) { ++i; continue; }
         if (s[i]=='"') quoted=!quoted;
         if (quoted) continue;
         if (s[i]=='{' || s[i]=='[') ++depth;
         if ((s[i]=='}' || s[i]==']') && --depth==0) {
+            LONG end = s[i+1] == ',' ? i+2 : i+1;
+            p->folded_lines = lines;
+            p->fold_tail = !s[end] || s[end] == '\n' ? end : 0;
             select_range(p->edit,open,open);
             fold(p,open+1,i);
             return;
         }
     }
 }
+// Draw after the closing punctuation. RichEdit keeps its original text
+// and undo history, and a non-empty suffix must never be covered.
+static void paint_fold_hint(Pane *p) {
+    if (!p->fold_tail || !p->folded_lines) return;
+    POINTL pt = {0};
+    if (SendMessageW(p->edit, EM_POSFROMCHAR, (WPARAM)&pt, p->fold_tail) < 0) return;
+    HDC dc = GetDC(p->edit);
+    if (!dc) return;
+    HGDIOBJ old = SelectObject(dc, p->font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, editor_fold_ink);
+    WCHAR label[48];
+    int n = swprintf(label, 48, L"  …  已折叠 %ld 行", p->folded_lines);
+    if (n > 0) TextOutW(dc, pt.x, pt.y, label, n);
+    SelectObject(dc, old);
+    ReleaseDC(p->edit, dc);
+}
+
 static LRESULT CALLBACK gutter_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     Pane *p=(Pane *)GetWindowLongPtrW(h,GWLP_USERDATA);
     if (!p) return DefWindowProcW(h,msg,w,l);

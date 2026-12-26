@@ -2,16 +2,20 @@
 namespace cliptools
 
 /// Leave the sequence pending if another application still owns the clipboard lock.
-pub fn poll_clipboard(mut sequence: u32) -> Option<NewEntry> needs { cliptools.Win } {
-    if clip_sequence() == sequence || Win.clip_begin_capture() == 0u32 { return .None }
-    defer Win.clip_end_capture()
+pub fn poll_clipboard(mut sequence: u32) -> Option<NewEntry> needs { cliptools.Platform } {
+    let start = clip_sequence()
+    if start == sequence || Platform.clip_begin_capture() == 0u32 { return .None }
+    defer Platform.clip_end_capture()
     let entry = read_clipboard_entry()
-    sequence = clip_sequence()
+    // NSPasteboard has no read lock. Never combine markers and contents from
+    // different copies, and leave the replacement pending for the next tick.
+    if start != clip_sequence() { return .None }
+    sequence = start
     entry
 }
 
 /// Reads the current clipboard into a history record, or None when concealed or unsupported.
-pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
+pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Platform } {
     if clip_is_concealed() { return .None }
     let source = foreground_source()
     let files = clipboard_files()
@@ -75,7 +79,7 @@ pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Win } {
 }
 
 /// Writes a history entry back to the system clipboard in its original formats.
-pub fn write_clipboard_entry(entry: ClipboardEntry) -> bool needs { cliptools.Win, std.sys.Fs } {
+pub fn write_clipboard_entry(entry: ClipboardEntry) -> bool needs { cliptools.Platform, std.sys.Fs } {
     match entry.kind {
         .Files => write_clipboard_files(entry.files)
         .Image => {

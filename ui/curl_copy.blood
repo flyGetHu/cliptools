@@ -1,0 +1,29 @@
+namespace cliptools.ui
+
+// A single unexpanded variable contains no literal secret. A templated URL
+// alone says nothing about a different, directly entered credential.
+priv fn literal_credential(value: str) -> bool {
+    let text = value.trim()
+    if text.is_empty() { return false }
+    if text.len <= 4u64 || !text.starts_with("{{") || !text.ends_with("}}") { return true }
+    let key = text[2u64..text.len - 2u64].trim()
+    key.is_empty() || key.contains("{") || key.contains("}")
+}
+
+priv fn private_pairs(rows: [cliptools.http.Pair]) -> bool {
+    for row in rows {
+        if row.enabled && sensitive_name(row.name) && literal_credential(row.value) { return true }
+    }
+    false
+}
+
+priv fn private_curl(request: cliptools.http.HttpRequest) -> bool {
+    if request.auth.kind is .Basic && (literal_credential(request.auth.password) || literal_credential(request.auth.username)) { return true }
+    let scheme = request.url.find("://") ?? request.url.len
+    let host = if scheme < request.url.len { scheme + 3u64 } else { 0u64 }
+    let end = std.num.min(request.url.find_from("/", host) ?? request.url.len, request.url.find("?") ?? request.url.len)
+    if host < end && request.url[host..end].contains("@") { return true }
+    if request.auth.kind is .Bearer && literal_credential(request.auth.token) { return true }
+    if private_pairs(request.headers) || private_pairs(cliptools.http.query_pairs(request.url)) { return true }
+    request.body_type is .Form && private_pairs(request.form)
+}

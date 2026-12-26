@@ -1,7 +1,7 @@
 namespace cliptools.ui
 
 pub enum WorkMsg {
-    Search, Updates, Latest, KeepCopy, Repeat, Previous, Minimize
+    Search, Updates, Latest, KeepCopy, Repeat, Previous, Minimize, ReturnRequest
     ToggleTree { overlay: bool }
     Configure { project: str }
     Resize { fraction: f32 }
@@ -12,11 +12,12 @@ pub enum WorkMsg {
 pub struct Workbench {
     pub launch: Option<str> = .None
     pub import_curl: str = ""
+    pub curl_error: str = ""
     pub minimize: bool = false
     pub focus_tree: bool = false
     pub collapsed: bool = false
     pub sidebar: f32 = 244.0
-    pub split: f32 = 0.52
+    pub split: Option<f32> = .None
     pub conflict: str = ""
     pub removed: bool = false
     pub changed_in_flight: bool = false
@@ -47,7 +48,11 @@ priv fn work_update(mut s: State, move action: WorkMsg) {
         .Repeat => review_suite(mut s, prepare_selection(s.api.library, s.suite.folder, s.suite.paths))
         .Previous => restore_result(mut s)
         .Configure { project } => configure_variables(mut s, project)
-        .Resize { fraction } => s.work.split = std.num.max(0.30, std.num.min(0.72, fraction))
+        .ReturnRequest => {
+            s.work.curl_error = ""
+            s.focus_field_ticks = 2u64
+        }
+        .Resize { fraction } => s.work.split = .Some(std.num.max(0.30, std.num.min(0.72, fraction)))
         .Sidebar { width } => s.work.sidebar = std.num.max(184.0, std.num.min(390.0, width))
         .Minimize => s.work.minimize = true
         .Reveal { index } => {

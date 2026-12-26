@@ -20,7 +20,7 @@ pub fn HotkeyTarget.label(target: HotkeyTarget) -> str {
     match target {
         .Clipboard => "剪贴板历史"
         .Json => "JSON 格式化"
-        .Http => "HTTP 调试"
+        .Http => "API 调试"
     }
 }
 
@@ -46,11 +46,21 @@ pub fn Settings.hotkey_for(s: Settings, target: HotkeyTarget) -> str {
     }
 }
 
-pub fn parse_settings(text: str) -> Settings fails { SettingsError } {
+priv fn defaults_for(macos: bool) -> Settings {
+    if macos {
+        Settings {
+            clipboard_hotkey: "ctrl+shift+v"
+            json_hotkey: "ctrl+shift+j"
+            http_hotkey: "ctrl+shift+h"
+        }
+    } else { Settings {} }
+}
+
+pub fn parse_settings(text: str, macos: bool) -> Settings fails { SettingsError } {
     let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
         fail SettingsError { message: "设置文件不是有效 JSON：${message}" }
     }
-    let settings = Settings {}
+    let settings = defaults_for(macos)
     match value {
         .Object { fields } => {
             for field in fields {
@@ -121,12 +131,12 @@ pub struct SettingsStore {
     pub load_error: str = ""
 }
 
-pub fn SettingsStore.open(data_dir: str) -> SettingsStore needs { std.sys.Fs } {
+pub fn SettingsStore.open(data_dir: str, macos: bool) -> SettingsStore needs { std.sys.Fs } {
     let path = std.path.join(data_dir, "settings.json")
-    let store = SettingsStore { path, settings: Settings {}, load_error: "" }
+    let store = SettingsStore { path, settings: defaults_for(macos), load_error: "" }
     let loaded = std.sys.Fs.read_text(store.path) ?? ""
     if loaded.len > 0u64 {
-        let parsed = try { Option.Some(parse_settings(loaded)?) } catch { SettingsError { .. } => .None }
+        let parsed = try { Option.Some(parse_settings(loaded, macos)?) } catch { SettingsError { .. } => .None }
         if parsed is .Some(value) {
             store.settings = value
         } else {

@@ -18,30 +18,36 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
         v.row("actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             action_button(mut v, "json_fmt", "格式化", .Primary, empty, .JsonFormat { compact: false }, s.dark_mode)
             action_button(mut v, "json_min", "压缩", .Secondary, empty, .JsonFormat { compact: true }, s.dark_mode)
+            action_divider(mut v, "format_rule", t)
             action_button(mut v, "json_escape", "转义", .Ghost, empty, .JsonEscape, s.dark_mode)
             action_button(mut v, "json_unescape", "反转义", .Ghost, empty, .JsonUnescape, s.dark_mode)
-            action_button(mut v, "json_ts", if compact { "类型" } else { "TypeScript 类型" }, .Ghost, empty, .JsonTypescript, s.dark_mode)
+            action_button(mut v, "json_ts", if compact { "TS 类型" } else { "TypeScript 类型" }, .Ghost, empty, .JsonTypescript, s.dark_mode)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "compare", "对比", .Secondary, empty, .JsonDiffToggle, s.dark_mode)
-            action_button(mut v, "json_import", if compact { "导入" } else { "从剪贴板导入" }, .Secondary, false, .JsonImportClipboard, s.dark_mode)
+            action_button(mut v, "compare", "对比 JSON", .Secondary, empty, .JsonDiffToggle, s.dark_mode)
+            action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard, s.dark_mode)
         })
         let spec = field_spec(mut v, t, .Fill)
         v.row("json_filter_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-            small_label(mut v, "label", "过滤", t)
+            section_label(mut v, "label", "路径过滤", t)
             v.field("json_expr", "例如 .items[0].name", s.json_expr, spec, |move value| .JsonExprChanged { value })
-            action_button(mut v, "search", "查找", .Ghost, false, .JsonFind, s.dark_mode)
             if s.json_expr.len > 0u64 {
                 if filtering && !failed && !types {
                     action_button(mut v, "adopt", "采用结果", .Secondary, false, .JsonAdoptFilter, s.dark_mode)
                 }
                 action_button(mut v, "reset", "清除过滤", .Ghost, false, .JsonResetFilter, s.dark_mode)
             }
+            if !s.finding {
+                action_button(mut v, "search", "查找原文", .Ghost, false, .JsonFind, s.dark_mode)
+            }
         })
         if s.json_error.len > 0u64 {
             let err_st = error_style(mut v, s.dark_mode)
             v.text("json_error", s.json_error, err_st)
         }
-        if s.json_retry_at > 0u64 {
+        if !s.json_draft_blocked.is_empty() {
+            let err_st = error_style(mut v, s.dark_mode)
+            v.text("json_blocked", s.json_draft_blocked, err_st)
+        } else if s.json_retry_at > 0u64 {
             let err_st = error_style(mut v, s.dark_mode)
             v.text("json_persist_error", "JSON 草稿未保存，请检查目录权限或文件占用。将自动重试。", err_st)
         }
@@ -51,7 +57,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext)
                 v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
                 action_button(mut v, "next", "下一个", .Secondary, s.find_text.len == 0u64, .JsonFindNext, s.dark_mode)
-                action_button(mut v, "close", "关闭", .Ghost, false, .JsonFind, s.dark_mode)
+                action_button(mut v, "close", "收起查找", .Ghost, false, .JsonFind, s.dark_mode)
             })
         }
         v.spacer("editor", .Fill, .Fill)
@@ -64,7 +70,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
                 if length > 16384u64 {
                     small_label(mut v, "hint", "大文本已简化高亮", t)
                 } else {
-                    small_label(mut v, "hint", "点击行号旁的减号折叠内容", t)
+                    small_label(mut v, "hint", "点击行号旁的 − 折叠，+ 展开", t)
                 }
             }
             if s.json_message.len > 0u64 && s.json_error.len == 0u64 {
@@ -77,7 +83,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             }
             if !failed || types {
                 let copy = if types { "复制类型" } else { "复制结果" }
-                action_button(mut v, "copy", if compact { copy } else { "${copy}  Ctrl+Shift+C" }, .Secondary, empty, .JsonCopy, s.dark_mode)
+                action_button(mut v, "copy", if compact { copy } else { key_hint(s.macos, "${copy}  Ctrl+Shift+C") }, .Secondary, empty, .JsonCopy, s.dark_mode)
             }
         })
         if types || (filtering && !failed) {

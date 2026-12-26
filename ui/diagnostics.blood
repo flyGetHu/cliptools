@@ -20,7 +20,7 @@ priv enum LogEvent {
     RunnerStop
 }
 
-priv fn log_event(event: LogEvent) needs { cliptools.Win } {
+priv fn log_event(event: LogEvent) needs { cliptools.Platform } {
     let name = match event {
         .Launch => "launch"
         .Background => "background"
@@ -39,10 +39,10 @@ priv fn log_event(event: LogEvent) needs { cliptools.Win } {
         .TrayQuit => "tray_quit"
         .RunnerStop => "runner_stop"
     }
-    cliptools.Win.log_event(std.bytes.of_str(name))
+    cliptools.Platform.log_event(std.bytes.of_str(name))
 }
 
-priv fn log_feature(feature: u64) needs { cliptools.Win } {
+priv fn log_feature(feature: u64) needs { cliptools.Platform } {
     if feature == FEATURE_CLIPBOARD { log_event(.Clipboard) }
     else if feature == FEATURE_JSON { log_event(.Json) }
     else if feature == FEATURE_HTTP { log_event(.Http) }

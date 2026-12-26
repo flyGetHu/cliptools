@@ -1,0 +1,109 @@
+namespace cliptools.ui
+
+test "API flow failed cURL blocks both send routes until the original request is explicitly resumed" {
+    for macos in [true, false] {
+        let s = State {
+            workspace: true, macos, feature: FEATURE_HTTP, http_method: "POST"
+            http_url: "https://example.org/old", http_body_type: BODY_RAW, http_body: "before"
+        }
+        let commands = ui.Cmds.new<Msg>()
+        update(mut s, .HttpSend, mut commands)
+        assert s.http_pending_send
+        update(mut s, .HttpUrlChanged { value: "curl -X POST" }, mut commands)
+        assert !s.http_pending_send && s.work.curl_error.contains("URL")
+        update(mut s, .HttpBodyChanged { value: "after" }, mut commands)
+        let scene = ui.Scene.new<Msg>(740.0, 500.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let card = http_view_id().child("http_request_card")
+        let send = scene.rect_of(card.child("http_url_row").child("http_send")) ?? ui.Rect.zero()
+        let resume = scene.rect_of(card.child("import_error").child("resume")) ?? ui.Rect.zero()
+        assert send.w > 0.0 && resume.w > 0.0 && resume.y + resume.h <= 500.0
+        scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+        assert !s.http_pending_send && !s.work.curl_error.is_empty()
+        click_test_button(mut scene, mut s, send)
+        assert !s.http_pending_send && !s.work.curl_error.is_empty()
+        click_test_button(mut scene, mut s, resume)
+        assert !s.http_pending_send && s.work.curl_error.is_empty()
+        update(mut s, .HttpSend, mut commands)
+        assert s.http_pending_send && s.http_method == "POST" && s.http_url.ends_with("/old") && s.http_body == "after"
+    }
+}
+
+test "API flow failed clipboard imports stay with their tab and retrying never sends" {
+    let s = State { workspace: true, feature: FEATURE_HTTP, http_url: "https://example.org/old" }
+    http_import_curl(mut s, "not a command")
+    assert !s.work.curl_error.is_empty()
+    switch_editor(mut s, .New { folder: "" })
+    assert s.work.curl_error.is_empty()
+    switch_editor(mut s, .Previous)
+    queue_request(mut s)
+    assert !s.work.curl_error.is_empty() && !s.http_pending_send
+    edit_address(mut s, "curl https://example.org/new")
+    assert s.work.curl_error.is_empty() && s.http_url.ends_with("/new") && !s.http_pending_send
+    queue_request(mut s)
+    assert s.http_pending_send
+    s.http_pending_send = false
+    switch_editor(mut s, .Select { index: 0u64 })
+    assert s.http_url.ends_with("/old") && s.work.curl_error.is_empty()
+    http_import_curl(mut s, "curl -X POST")
+    edit_address(mut s, "https://example.org/other")
+    assert s.work.curl_error.is_empty() && !s.http_pending_send
+}
+
+test "API flow only advertises project search where history will not take the key" {
+    let search = ui.key("root").child("work_status").child("search")
+    for macos in [true, false] {
+        let s = State { workspace: true, macos, feature: FEATURE_HTTP }
+        let scene = ui.Scene.new<Msg>(740.0, 676.0)
+        let shell = ui.FakeShell {}
+        for mode in [HTTP_LIST_RESPONSE, HTTP_LIST_HISTORY, HTTP_LIST_FAVORITES] {
+            s.http_list_mode = mode
+            for overlay in [false, true] {
+                s.tree_open = overlay
+                scene.invalidate()
+                let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+                assert (scene.rect_of(search) is .Some(_)) == (overlay || mode == HTTP_LIST_RESPONSE)
+            }
+        }
+    }
+}
+
+test "API flow empty GET headers give room to results and honor a manual split" {
+    let s = State {
+        workspace: true, feature: FEATURE_HTTP, http_url: "https://example.org/one", resp_finding: true
+        http_response: .Some(cliptools.http.HttpResponse { status: 200u32, body: "test" })
+    }
+    let w = ui.Scene.new<Msg>(740.0, 676.0)
+    let shell = ui.FakeShell {}
+    let card = http_view_id().child("http_request_card")
+    let response = http_view_id().child("http_response_card")
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let add = w.rect_of(card.child("empty_headers").child("http_headers_head").child("http_header_add")) ?? ui.Rect.zero()
+    let roomy = w.rect_of(response) ?? ui.Rect.zero()
+    assert add.w > 0.0 && add.h > 0.0 && add.y + add.h <= roomy.y
+    work_update(mut s, .Resize { fraction: 0.52 })
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let manual = w.rect_of(response) ?? ui.Rect.zero()
+    assert manual.h > 0.0 && roomy.h > manual.h + 60.0
+    s.http_headers.push(cliptools.http.Pair.new("Accept", "application/json"))
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let edited = w.rect_of(response) ?? ui.Rect.zero()
+    assert edited.h == manual.h
+}
+
+test "API flow a stopped batch skips a long unselected prefix without starting a request" {
+    provide { cliptools.Platform } {
+        let s = State { workspace: true, feature: FEATURE_HTTP }
+        s.suite.stop = true
+        s.suite.active = true
+        s.suite.snapshot.entries.push(cliptools.http.SavedRequest { path: "Demo/case" })
+        for i in 0u64..1000u64 {
+            s.suite.rows.push(ApiCase { index: 0u64, target: "", selected: i == 999u64 })
+        }
+        assert suite_effects(mut s)
+        assert !s.suite.active && s.suite.rows[998].state == .Ready && s.suite.rows[999].state == .Stopped
+    }
+}
