@@ -13,10 +13,11 @@ priv fn project_strip(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         if s.suite.started {
             action_button(mut v, "results", "返回结果", .Secondary, live, .Api { action: .Results }, s.dark_mode)
         }
-        let label = if s.api.loaded.path.is_empty() { "未命名请求" } else { s.api.loaded.path.replace("/", "  /  ") }
-        let dirty = if s.api.dirty { "  ·  未保存" } else { "" }
+        let limit = if compact { 24u64 } else { 46u64 }
+        let label = if s.api.loaded.path.is_empty() { "未命名请求" } else { location_label(s.api.loaded.path, limit) }
         let st = text_style(mut v, t.text, 12.5, ui.FACE_MEDIUM)
-        v.text_box("name", fit_line("${label}${dirty}", if compact { 23u64 } else { 46u64 }), .Fill, .Fixed { pt: 19.0 }, st)
+        v.text_box("name", label, .Fill, .Fixed { pt: 19.0 }, st)
+        if s.api.dirty { small_label(mut v, "dirty", "未保存", t) }
         let name = if env_index(s.api) is .Some(i) { s.api.library.envs[i].name.clone() } else { "" }
         let env = if name.is_empty() { "环境" } else { "环境  ${fit_line(name, 14u64)}" }
         action_button(mut v, "environment", env, if name.is_empty() { .Ghost } else { .Secondary }, live, .Api { action: .Environment }, s.dark_mode)
@@ -28,11 +29,11 @@ priv fn project_strip(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 priv fn draw_library_page(mut v: ui.View<Msg>, s: State) {
     let t = panel_theme(s.dark_mode)
     let api = s.api
+    if api.page == .Save { draw_save_page(mut v, s, t); return }
     let title = match api.page {
         .Library => "项目库"
         .Connect => "连接 Agent"
         .Tests => if s.suite.inspect is .Some(_) { "本次响应" } else { "运行测试" }
-        .Save => "保存请求"
         .Folder => "修改路径"
         .EditEnv => if api.original.is_empty() { "新建环境" } else { "编辑环境" }
         .Environment => "项目环境"
@@ -70,8 +71,6 @@ priv fn draw_library_page(mut v: ui.View<Msg>, s: State) {
             draw_environments(mut v, s, t)
         } else if api.page == .EditEnv {
             draw_env_form(mut v, s, t)
-        } else if api.page == .Save {
-            draw_save_form(mut v, s, t)
         } else if api.page == .Folder {
             section_label(mut v, "path_label", "项目 / 文件夹路径", t)
             v.field("path", "例如  商城/订单", api.path, spec, |move value| .Api { action: .Path { value } })
@@ -83,48 +82,6 @@ priv fn draw_library_page(mut v: ui.View<Msg>, s: State) {
             danger_confirm(mut v, "remove", "删除后无法撤销", "确认删除", s.dark_mode, .Api { action: .Apply }, .Api { action: .Back })
         }
     })
-}
-
-priv fn draw_save_form(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
-    let api = s.api
-    let spec = field_spec(mut v, t, .Fill)
-    small_label(mut v, "request", fit_line("${s.http_method}    ${s.http_url}", 68u64), t)
-    v.row("destination", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
-        let label = if api.save_full { "完整路径" } else if api.save_to.is_empty() { "项目名称" }
-            else { let location = api.save_to.replace("/", "  ›  "); "保存到    $location" }
-        section_label(mut v, "location", fit_line(label, 40u64), t)
-        v.spacer("gap", .Fill, .Hug)
-        if !api.save_full && (!api.library.folders.is_empty() || !api.library.entries.is_empty() || !api.library.envs.is_empty()) {
-            api_button(mut v, "choose", if api.save_choose { "收起" } else { "选择位置" }, .Secondary, .ChooseLocation, s.dark_mode)
-        }
-        api_button(mut v, "mode", if api.save_full { "按名称保存" } else { "填写完整路径" }, .Ghost, .FullPath, s.dark_mode)
-    })
-    if api.save_choose {
-        v.scroll("locations", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }, { mut v =>
-            api_button(mut v, "project", "新建项目", .Secondary, .SaveTo { folder: "" }, s.dark_mode)
-            for branch in project_tree(api.library, WorkTree {}) {
-                let path = branch.prefix[0u64..branch.prefix.len - 1u64].clone()
-                let label = fit_line(path.replace("/", "  ›  "), 60u64)
-                api_button(mut v, branch.prefix, label, if api.save_to == path { .Secondary } else { .Ghost },
-                    .SaveTo { folder: path.clone() }, s.dark_mode)
-            }
-        })
-        return
-    }
-    if api.save_full {
-        v.field("path", "例如  商城/订单/查询详情", api.path, spec, |move value| .Api { action: .Path { value } })
-        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .Apply })
-        small_label(mut v, "note", "用 / 分隔层级。缺少的文件夹会自动创建。", t)
-    } else {
-        if api.save_to.is_empty() {
-            v.field("project", "例如  商城", api.save_project, spec, |move value| .Api { action: .SaveProject { value } })
-            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .FocusPrimary)
-        }
-        section_label(mut v, "name", "请求名称", t)
-        v.field("path", "例如  查询详情", api.save_name, spec, |move value| .Api { action: .SaveName { value } })
-        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .Apply })
-    }
-    api_button(mut v, "apply", "保存请求", .Primary, .Apply, s.dark_mode)
 }
 
 priv fn child_folder(path: str, folder: str) -> str {
@@ -224,7 +181,7 @@ priv fn draw_folders(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                         let width = ((v.width() - 250.0) / 7.5).to_u64()
                         let name = if root || !q.is_empty() { entry.path.clone() } else { file_basename(entry.path) }
                         v.text_box("name", fit_line(name, width), .Fill, .Fixed { pt: 20.0 }, st)
-                        small_label(mut v, "url", fit_line(entry.request.url, width), t)
+                        small_label(mut v, "url", fit_line(request_summary_url(entry.request.url), width), t)
                     })
                     if v.width() >= COMPACT_WIDTH && (!entry.expect_status.is_empty() || !entry.expect_text.is_empty() || !entry.json_check.path.is_empty()) {
                         small_label(mut v, "test", "已设断言", t)

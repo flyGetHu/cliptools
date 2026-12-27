@@ -1,0 +1,266 @@
+namespace cliptools.ui
+
+priv const LOCATION_ROW_HEIGHT: f32 = 36.0
+priv const SAVE_SHEET_WIDTH: f32 = 660.0
+priv const COPY_HINT: str = "请更换名称或位置，原请求将保留。"
+
+priv fn save_sheet_id() -> ui.Id {
+    workspace_root().child("api_page").child("save_sheet")
+}
+
+// A pending child folder is only a path component. Saving the request and
+// creating its inferred folder use the same locked library commit.
+priv fn save_destination(api: ApiPanel) -> str {
+    let parent = if api.save_to.is_empty() { api.save_project.trim() } else { api.save_to.clone() }
+    if api.save_folder is .Some(raw) && !raw.trim().is_empty() {
+        let child = raw.trim()
+        parent = if parent.is_empty() { child } else { "$parent/$child" }
+    }
+    let name = api.save_name.trim()
+    if parent.is_empty() { name } else { "$parent/$name" }
+}
+
+priv fn valid_component(name: str) -> bool {
+    !name.contains("/") && cliptools.http.valid_library_path(name)
+}
+
+priv fn save_problem(api: ApiPanel) -> str {
+    if !api.save_full {
+        if api.save_to.is_empty() && !valid_component(api.save_project.trim()) { return "请选择保存位置或填写有效的项目名称" }
+        if api.save_folder is .Some(folder) && !valid_component(folder.trim()) {
+            return "请填写单层文件夹名称，或取消新建"
+        }
+        if !valid_component(api.save_name.trim()) { return "请输入有效的请求名称" }
+    }
+    let path = if api.save_full { api.path.trim() } else { save_destination(api) }
+    if !path.contains("/") || !cliptools.http.valid_library_path(path) { return "请填写有效路径，例如 商城/订单/查询详情" }
+    if api.save_copy && api.loaded.path == path { return COPY_HINT }
+    let prefix = "$path/"
+    for entry in api.library.entries {
+        if entry.path == path && path != api.loaded.path { return "此位置已有同名请求，请更换名称或保存位置" }
+        if path.starts_with("${entry.path}/") { return "上级路径已被请求占用，请换个文件夹名" }
+        if entry.path.starts_with(prefix) { return "此位置已有同名文件夹，请换个请求名称" }
+    }
+    for folder in api.library.folders {
+        if folder == path || folder.starts_with(prefix) { return "此位置已有同名文件夹，请换个请求名称" }
+    }
+    ""
+}
+
+priv fn save_focus(api: ApiPanel) -> ui.Id {
+    let page = save_sheet_id()
+    if api.save_choose { return page.child("filter").child("search") }
+    if !api.save_full {
+        if api.save_to.is_empty() && api.save_project.trim().is_empty() { return page.child("project") }
+        if api.save_folder is .Some(folder) && folder.trim().is_empty() { return page.child("folder") }
+    }
+    page.child("path")
+}
+
+priv fn has_locations(lib: cliptools.http.Library) -> bool {
+    !lib.folders.is_empty() || !lib.entries.is_empty() || !lib.envs.is_empty()
+}
+
+priv fn location_matches(lib: cliptools.http.Library, query: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    let filter = std.text.lower(query.trim())
+    for branch in project_tree(lib, WorkTree {}) {
+        let path = branch.prefix[0u64..branch.prefix.len - 1u64]
+        if filter.is_empty() || cliptools.match_position(path, filter) is .Some(_) { paths.push(path.clone()) }
+    }
+    paths
+}
+
+priv fn open_locations(mut s: State) {
+    s.api.save_choose = true
+    s.api.location_filter = ""
+    s.api.location_cursor.reset()
+    let paths = location_matches(s.api.library, "")
+    for i in 0u64..paths.len() {
+        if paths[i] == s.api.save_to { s.api.location_cursor.index = i; break }
+    }
+    s.focus_field_ticks = 2u64
+}
+
+priv fn close_locations(mut s: State) {
+    s.api.save_choose = false
+    s.api.location_filter = ""
+    s.api.error = ""
+    s.focus_field_ticks = 2u64
+}
+
+// Keep the destination visible even when several folders share a long prefix.
+priv fn location_label(path: str, cells: u64) -> str {
+    let label = path.replace("/", " › ")
+    if display_cells(label) <= cells || !path.contains("/") { return fit_line(label, cells) }
+    let project = fit_line(project_name(path), cells / 3u64)
+    let prefix = "${project} … "
+    let parts = path.split("/")
+    let index = parts.len() - 1u64
+    let tail = parts[index].clone()
+    while index > 1u64 {
+        index -= 1u64
+        let longer = "${parts[index]} › ${tail}"
+        if display_cells(prefix) + display_cells(longer) > cells { break }
+        tail = longer
+    }
+    fit_line("${prefix}${tail}", cells)
+}
+
+priv fn location_keys(mut v: ui.View<Msg>, paths: Vec<str>, cursor: ListCursor) {
+    let count = paths.len()
+    if count == 0u64 { return }
+    let rows = cursor.visible
+    let prev = if cursor.index == 0u64 { count - 1u64 } else { cursor.index - 1u64 }
+    let next = if cursor.index + 1u64 == count { 0u64 } else { cursor.index + 1u64 }
+    v.on_key(ui.KeyIn.Up, ui.Mods {}, .Api { action: .LocationSelect { index: prev, count, rows } })
+    v.on_key(ui.KeyIn.Down, ui.Mods {}, .Api { action: .LocationSelect { index: next, count, rows } })
+    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .SaveTo { folder: paths[cursor.index].clone() } })
+}
+
+priv fn draw_locations(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let api = s.api
+    let paths = location_matches(api.library, api.location_filter)
+    let count = paths.len()
+    let rows = std.num.clamp((std.num.max(0.0f32, v.height() - 208.0) / LOCATION_ROW_HEIGHT).to_u64(), 1u64, 10u64)
+    let cursor = api.location_cursor
+    cursor.visible = rows
+    cursor.fit(count)
+    v.stack("filter", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }, { mut v =>
+        let empty = api.location_filter.is_empty()
+        let spec = search_spec(mut v, t, empty, 34.0)
+        v.field("search", "搜索项目或文件夹", api.location_filter, spec, |move value| .Api { action: .LocationFilter { value } })
+        location_keys(mut v, paths, cursor)
+        search_controls(mut v, t, empty, .Api { action: .LocationFilter { value: "" } })
+    })
+    v.row("summary", ui.Box { w: .Fill, align: .Center }, { mut v =>
+        let hint = if count == 0u64 { "未找到位置，试试其他名称" } else { "${cursor.index + 1u64} / ${count}    ↑ ↓ 选择，Enter 确认位置" }
+        small_label(mut v, "hint", hint, t)
+        v.spacer("gap", .Fill, .Hug)
+        api_button(mut v, "project", "新建项目", .Secondary, .SaveTo { folder: "" }, s.dark_mode)
+    })
+    v.col("locations", ui.Box { w: .Fill, h: .Fixed { pt: rows.to_f32() * LOCATION_ROW_HEIGHT } }, { mut v =>
+        let end = std.num.min(count, cursor.first + rows)
+        for i in cursor.first..end {
+            let path = paths[i]
+            let st = row_ink(mut v, t, i == cursor.index)
+            v.row("location_${path}", ui.Box { w: .Fill, h: .Fixed { pt: LOCATION_ROW_HEIGHT }, gap: 8.0, align: .Center, style: st }, { mut v =>
+                v.on_click(.Api { action: .SaveTo { folder: path.clone() } })
+                icon(mut v, .Folder, accent_ink(s.dark_mode))
+                let style = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+                let room = (std.num.max(160.0f32, std.num.min(v.width(), SAVE_SHEET_WIDTH) - 148.0) / 8.0).to_u64()
+                v.text_box("name", location_label(path, room), .Fill, .Fixed { pt: 20.0 }, style)
+                if path == api.save_to { icon(mut v, .Check, accent_ink(s.dark_mode)) }
+            })
+            v.describe(if i == cursor.index { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, path.clone())
+        }
+    })
+    v.on_input(|move e| {
+        if e.kind is .Wheel { dy, precise, .. } && dy != 0.0 {
+            let points = wheel_points(dy, precise, LOCATION_ROW_HEIGHT)
+            return .Send(.Api { action: .LocationScroll { points, count, rows } })
+        }
+        .Pass
+    })
+}
+
+// Match the privacy boundary of the tab strip. Never echo raw cURL,
+// URL credentials, query values or fragments on secondary surfaces.
+priv fn request_summary_url(url: str) -> str {
+    if url.trim().is_empty() { return "尚未填写请求地址" }
+    let preview = request_caption("", url, 0u64, "", false)
+    if preview.detail.is_empty() { "地址已隐藏" } else { preview.detail.clone() }
+}
+
+priv fn draw_save_page(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let api = s.api
+    let panel = panel_style(mut v, t, 18.0)
+    v.col("api_page", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(14.0) }, { mut v =>
+        v.col("save_sheet", ui.Box { w: .Fill, max_w: SAVE_SHEET_WIDTH, h: .Hug, gap: 12.0, style: panel }, { mut v =>
+            v.row("top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+                let st = text_style(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+                v.text("title", if api.save_choose { "选择保存位置" } else if api.save_copy { "另存请求" } else { "保存请求" }, st)
+                v.spacer("space", .Fill, .Hug)
+                api_button(mut v, "back", if api.save_choose { "返回保存页" } else { "取消" }, .Ghost, .Back, s.dark_mode)
+            })
+            if api.save_choose { draw_locations(mut v, s, t) }
+            else { draw_save_form(mut v, s, t) }
+        })
+    })
+}
+
+priv fn draw_save_form(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let api = s.api
+    let room = std.num.clamp((v.width() - 88.0) / 8.0, 30.0, 75.0).to_u64()
+    let summary = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(10.0, 6.0), radius: 7.0 })
+    v.row("request", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: summary }, { mut v =>
+        let verb = text_style(mut v, method_ink(s.dark_mode, s.http_method), 12.0, ui.FACE_SEMIBOLD)
+        v.text("method", method_label(s.http_method), verb)
+        let text = text_style(mut v, t.muted, 12.5, ui.FACE_MEDIUM)
+        let url = fit_line(request_summary_url(s.http_url), room - 12u64)
+        v.text_box("url", url, .Fill, .Fixed { pt: 20.0 }, text)
+    })
+    v.row("destination", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
+        let label = if api.save_full { "完整路径" } else if api.save_to.is_empty() { "项目名称" }
+            else { let location = location_label(api.save_to, std.num.clamp((v.width() - 375.0) / 8.0, 14.0, 34.0).to_u64()); "保存到    $location" }
+        let st = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
+        v.text_box("location", label, .Fill, .Fixed { pt: 20.0 }, st)
+        if !api.save_full {
+            if has_locations(api.library) {
+                if !s.help_open { v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .Api { action: .ChooseLocation }) }
+                api_button(mut v, "choose", "选择位置", .Secondary, .ChooseLocation, s.dark_mode)
+            }
+            api_button(mut v, "add", if api.save_folder.is_some() { "取消新建" } else { "新建文件夹" }, .Secondary, .ToggleSaveFolder, s.dark_mode)
+        }
+        api_button(mut v, "mode", if api.save_full { "按名称保存" } else { "完整路径" }, .Ghost, .FullPath, s.dark_mode)
+    })
+    if api.save_full {
+        let spec = input_spec(mut v, t, api.path)
+        v.field("path", "例如  商城/订单/查询详情", api.path, spec, |move value| .Api { action: .Path { value } })
+        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .Apply })
+        small_label(mut v, "note", "用 / 分隔层级。保存时自动创建缺少的文件夹。", t)
+    } else {
+        if api.save_to.is_empty() {
+            let spec = input_spec(mut v, t, api.save_project)
+            v.field("project", "例如  商城", api.save_project, spec, |move value| .Api { action: .SaveProject { value } })
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .FocusPrimary)
+        }
+        if api.save_folder is .Some(folder) {
+            section_label(mut v, "folder_label", "文件夹名称", t)
+            let spec = input_spec(mut v, t, folder)
+            v.field("folder", "例如  订单", folder, spec, |move value| .Api { action: .SaveFolder { value } })
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .FocusPrimary)
+        }
+        section_label(mut v, "name", "请求名称", t)
+        let spec = input_spec(mut v, t, api.save_name)
+        v.field("path", "例如  查询详情", api.save_name, spec, |move value| .Api { action: .SaveName { value } })
+        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .Apply })
+    }
+    let problem = save_problem(api)
+    let pending = if api.save_full { api.path.trim().is_empty() }
+        else { (api.save_to.is_empty() && api.save_project.trim().is_empty()) ||
+            (api.save_folder is .Some(folder) && folder.trim().is_empty()) || api.save_name.trim().is_empty() }
+    let message = if !api.load_error.is_empty() { api.load_error.clone() } else if !api.error.is_empty() { api.error.clone() }
+        else if !pending && problem != COPY_HINT { problem.clone() } else { "" }
+    if !message.is_empty() {
+        let error = error_style(mut v, s.dark_mode)
+        v.text("problem", message, error)
+    }
+    let disabled = !problem.is_empty() || api.commit || !api.load_error.is_empty() || s.http_url.trim().is_empty()
+    if !disabled && !s.help_open { v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, .Api { action: .Apply }) }
+    v.row("footer", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
+        let hint = if s.http_url.trim().is_empty() { "请返回编辑器填写请求地址" }
+            else if !message.is_empty() { "" }
+            else if problem == COPY_HINT { COPY_HINT }
+            else if !pending && !api.save_full {
+                let target = location_label(save_destination(api), room - 20u64)
+                "将保存到    $target"
+            } else if api.save_full { "" }
+            else if api.save_folder.is_some() { "保存时创建文件夹，同名文件夹会直接使用。" }
+            else if api.save_to.is_empty() { "选择已有位置，或填写新项目名称。" }
+            else { "填好名称后按 Enter 保存" }
+        let st = text_style(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+        v.text_box("preview", hint, .Fill, .Fixed { pt: 18.0 }, st)
+        action_button(mut v, "apply", if api.save_copy { "另存请求" } else { "保存请求" }, .Primary, disabled, .Api { action: .Apply }, s.dark_mode)
+    })
+}

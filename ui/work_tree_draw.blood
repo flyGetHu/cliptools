@@ -34,7 +34,7 @@ pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                 let spec = search_spec(mut v, t, empty, 32.0)
                 v.field("search", if inside < 196.0 { "搜索请求" } else { "搜索请求或 URL" }, s.tree.search, spec, |move value| .WorkTree { action: .Search { value } })
                 v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Noop)
-                if !empty { match_keys(mut v, s, matches, selection.index) }
+                if !empty && !project_popup_open(s) && !s.help_open { match_keys(mut v, s, matches, selection.index) }
                 search_controls(mut v, t, empty, .WorkTree { action: .Search { value: "" } })
             })
             if s.tree.search.trim().is_empty() {
@@ -180,6 +180,7 @@ priv fn match_keys(mut v: ui.View<Msg>, s: State, matches: Vec<u64>, cursor: u64
         let selected = s.api.library.entries[matches[cursor]].path.clone()
         v.on_key(ui.KeyIn.Up, ui.Mods {}, .WorkTree { action: .Select { index: up, count } })
         v.on_key(ui.KeyIn.Down, ui.Mods {}, .WorkTree { action: .Select { index: down, count } })
+        v.on_key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, .Project { action: .Rename { path: selected.clone() } })
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, .WorkTree { action: .Open { path: selected } })
     }
     v.on_key(ui.KeyIn.Escape, ui.Mods {}, .WorkTree { action: .Search { value: "" } })
@@ -190,7 +191,7 @@ priv fn draw_matches(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32, mat
     let count = matches.len()
     v.row("summary", ui.Box { w: .Fill, align: .Center }, { mut v =>
         let hint = if count == 0u64 { "未找到请求" } else if width < 200.0 { "${cursor + 1u64} / ${count}" }
-            else { "${cursor + 1u64} / ${count}   Enter 打开" }
+            else { "${cursor + 1u64}/${count}  Enter 打开  F2 改名" }
         let ink = text_style(mut v, t.muted, 11.5, ui.FACE_REGULAR)
         v.text_box("count", hint, .Fill, .Fixed { pt: 19.0 }, ink)
         if count > 0u64 && !tree_busy(s) {

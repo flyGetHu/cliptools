@@ -1,0 +1,170 @@
+namespace cliptools.ui
+
+test "location picker filters inferred and empty folders and Escape backs out one layer" {
+    let s = sample_tree()
+    s.workspace = true
+    s.api.folder = "P/Tree"
+    s.http_url = "{{host}}/draft"
+    s.http_body = "line 1\nline 2"
+    api_update(mut s, .Save)
+    api_update(mut s, .SaveName { value: "查询" })
+    api_update(mut s, .ToggleSaveFolder)
+    api_update(mut s, .SaveFolder { value: "订单" })
+    api_update(mut s, .ChooseLocation)
+    let paths = location_matches(s.api.library, "")
+    assert paths[s.api.location_cursor.index] == "P/Tree"
+    assert location_matches(s.api.library, "  tReE/  ") == ["P/Tree/Deep", "P/Tree/Empty"]
+    assert location_matches(s.api.library, "env") == ["Env"]
+    api_update(mut s, .LocationFilter { value: "deep" })
+    api_update(mut s, .Apply)
+    assert !s.api.commit && !s.http_pending_send
+    dispatch(mut s, .Escape)
+    assert s.api.save_choose && s.api.location_filter.is_empty()
+    dispatch(mut s, .Escape)
+    assert !s.api.save_choose && s.api.page == .Save && save_destination(s.api) == "P/Tree/订单/查询"
+    dispatch(mut s, .Escape)
+    assert s.api.save_folder.is_none() && save_destination(s.api) == "P/Tree/查询"
+    dispatch(mut s, .Escape)
+    assert s.api.page == .Editor && s.http_body == "line 1\nline 2" && s.http_url == "{{host}}/draft"
+    assert !s.api.commit && !s.http_pending_send
+}
+
+test "one save creates the project, folder and request together, cancellation leaves no directory" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-save-folder")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = State { workspace: true, feature: FEATURE_HTTP, http_url: "https://example.test/items" }
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        for cancel in [true, false] {
+            api_update(mut s, .QuickSave)
+            api_update(mut s, .SaveProject { value: " 商城 " })
+            api_update(mut s, .ToggleSaveFolder)
+            api_update(mut s, .SaveName { value: " 查询 " })
+            for invalid in [" ", "a/b", "..", "a\\b"] {
+                api_update(mut s, .SaveFolder { value: invalid.clone() })
+                api_update(mut s, .Apply)
+                assert !s.api.commit && !s.api.error.is_empty()
+            }
+            api_update(mut s, .SaveFolder { value: " 订单 " })
+            assert save_destination(s.api) == "商城/订单/查询" && save_problem(s.api).is_empty()
+            if cancel {
+                api_update(mut s, .Back)
+                assert s.api.page == .Editor && s.api.library.folders.is_empty()
+                assert !std.sys.Fs.exists(std.path.join(s.data_dir, "http_library.json"))?
+            } else {
+                api_update(mut s, .Apply)
+                assert s.api.commit && library_effects(mut s) && s.api.page == .Editor && !s.http_pending_send
+                let saved = cliptools.http.load_library(s.data_dir)?
+                assert saved.entries.len() == 1u64 && saved.entries[0].path == "商城/订单/查询"
+                assert s.api.folder == "商城/订单" && s.api.loaded.path == saved.entries[0].path
+                assert location_matches(saved, "") == ["商城", "商城/订单"]
+            }
+        }
+    }
+}
+
+test "save preview rejects name collisions and keeps the leaf in a long destination" {
+    let s = sample_tree()
+    s.api.folder = "P/Tree"
+    api_update(mut s, .Save)
+    for name in ["two", "Deep", "Empty"] {
+        api_update(mut s, .SaveName { value: name.clone() })
+        api_update(mut s, .Apply)
+        assert !s.api.commit && !s.api.error.is_empty()
+    }
+    api_update(mut s, .ToggleSaveFolder)
+    api_update(mut s, .SaveFolder { value: "two" })
+    api_update(mut s, .SaveName { value: "订单" })
+    assert !save_problem(s.api).is_empty()
+    api_update(mut s, .SaveFolder { value: "Empty" })
+    assert save_problem(s.api).is_empty()
+    api_update(mut s, .FullPath)
+    assert s.api.save_full && s.api.path == "P/Tree/Empty/订单"
+    api_update(mut s, .FullPath)
+    assert save_destination(s.api) == "P/Tree/Empty/订单" && s.api.save_folder.is_none()
+    assert location_label("商城/很长很长的中间层/查询详情", 24u64).ends_with("查询详情")
+}
+
+test "location picker keys only choose a destination and keep the name, including narrow layouts" {
+    for width in [560.0f32, 740.0f32, 1220.0f32] {
+        let s = sample_tree()
+        s.workspace = true
+        s.visible = true
+        s.dark_mode = width == 740.0
+        s.http_url = "https://example.test"
+        for i in 0u64..35u64 { s.api.library.folders.push("more/folder_$i") }
+        api_update(mut s, .Save)
+        api_update(mut s, .SaveName { value: "draft" })
+        api_update(mut s, .ToggleSaveFolder)
+        let page = save_sheet_id()
+        let scene = ui.Scene.new<Msg>(width, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let apply = tab_button_rect(scene, page.child("footer").child("apply"))
+        assert apply.y + apply.h <= 480.0
+        let bar = page.child("destination")
+        let mode = tab_button_rect(scene, bar.child("mode"))
+        assert mode.x + mode.w <= width
+        click_test_button(mut scene, mut s, tab_button_rect(scene, bar.child("choose")))
+        assert s.api.save_choose
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let input = page.child("filter").child("search")
+        click_test_button(mut scene, mut s, tab_button_rect(scene, input))
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Up }, root_test_draw, root_test_update)
+        assert s.api.location_cursor.first > 0u64
+        dispatch(mut s, .Api { action: .LocationFilter { value: "tree/" } })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert s.api.location_cursor.index == 0u64
+        scene.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        assert s.api.save_to == "P/Tree/Empty" && !s.api.save_choose && !s.api.commit
+        assert s.api.save_name == "draft" && s.api.save_folder == .Some("") && !s.http_pending_send
+    }
+}
+
+test "save as cannot overwrite the original, even by pasting the original path" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-save-copy")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = sample_tree()
+        s.workspace = true
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        cliptools.http.save_library(s.data_dir, mut s.api.library)?
+        let original = s.api.library.clone()
+        load_saved(mut s, "P/Tree/two")
+        s.http_url = "https://example.test/unsaved"
+        s.api.dirty = true
+        api_update(mut s, .Save)
+        api_update(mut s, .Apply)
+        assert s.api.save_copy && !s.api.commit && s.api.error == COPY_HINT
+        api_update(mut s, .FullPath)
+        api_update(mut s, .Path { value: "  P/Tree/two  " })
+        api_update(mut s, .Apply)
+        assert !s.api.commit && cliptools.http.load_library(s.data_dir)? == original
+        api_update(mut s, .Path { value: "P/Tree/copy" })
+        api_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.loaded.path == "P/Tree/copy"
+        s.http_url = "https://example.test/updated"
+        api_update(mut s, .QuickSave)
+        assert !s.api.save_copy && s.api.commit && library_effects(mut s)
+        let current = cliptools.http.load_library(s.data_dir)?
+        assert current.entries.len() == original.entries.len() + 1u64
+        assert current.entries[1] == original.entries[1] && s.api.loaded.request.url == s.http_url
+        assert !s.http_pending_send
+    }
+}
+
+test "save summaries hide query values, credentials, fragments and pasted commands without editing the draft" {
+    assert request_summary_url("https://example.test/path?key=private#token") == "https://example.test/path"
+    assert request_summary_url("https://user:pass@example.test/path") == "地址已隐藏"
+    assert request_summary_url("curl -H 'X-Test: example' https://example.test") == "地址已隐藏"
+    let s = sample_tree()
+    s.api.folder = "P/Tree"
+    api_update(mut s, .Save)
+    api_update(mut s, .SaveName { value: "query" })
+    api_update(mut s, .Apply)
+    assert !s.api.commit && s.api.error.contains("请求地址")
+}

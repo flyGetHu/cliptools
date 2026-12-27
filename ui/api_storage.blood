@@ -12,6 +12,7 @@ priv fn library_error(message: str) fails { cliptools.http.HttpStoreError } {
 
 priv fn write_entry(s: State, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
     let path = s.api.path.trim()
+    if s.api.save_copy && path == s.api.loaded.path { library_error(COPY_HINT)? }
     let request = http_request_from_state(s)
     if !path.contains("/") { library_error("请填写项目和请求名，例如 商城/订单/查询详情")? }
     if (s.http_sending || s.http_pending_send) && project_name(path) != s.api.project {
@@ -36,23 +37,30 @@ priv fn write_entry(s: State, mut lib: cliptools.http.Library) fails { cliptools
     lib.entries.push(saved)
 }
 
+// Use the same collision rules for live feedback and the commit path.
+// An inferred folder also owns its name, even if it has no explicit record.
+priv fn occupied_path(lib: cliptools.http.Library, path: str) -> str {
+    let prefix = "$path/"
+    for entry in lib.entries {
+        if entry.path == path { return "该名称已被请求占用" }
+        if entry.path.starts_with(prefix) { return "该文件夹已存在" }
+    }
+    for folder in lib.folders {
+        if folder == path || folder.starts_with(prefix) { return "该文件夹已存在" }
+    }
+    for env in lib.envs {
+        if env.project == path { return "目标项目已有环境，请换个名称" }
+    }
+    ""
+}
+
 priv fn folder_change(api: ApiPanel, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
     let path = api.path.trim()
     let old = api.original.clone()
     if !cliptools.http.valid_library_path(path) { library_error("路径不能为空，请用 / 分隔项目和子文件夹")? }
     if path == old { return }
-    for entry in lib.entries {
-        if entry.path == path { library_error("该名称已被请求占用")? }
-    }
-    for folder in lib.folders {
-        if folder == path || folder.starts_with("${path}/") { library_error("该文件夹已存在")? }
-    }
-    for env in lib.envs {
-        if env.project == path { library_error("目标项目已有环境，请换个名称")? }
-    }
-    for entry in lib.entries {
-        if entry.path.starts_with("${path}/") { library_error("该文件夹已存在")? }
-    }
+    let conflict = occupied_path(lib, path)
+    if !conflict.is_empty() { library_error(conflict)? }
     if old.is_empty() { lib.folders.push(path); return }
     if old.contains("/") != path.contains("/") || (old.contains("/") && project_name(old) != project_name(path)) ||
         path.starts_with("${old}/") {

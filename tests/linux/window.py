@@ -97,7 +97,7 @@ def round_trip(env, wayland):
     with server(UnexpectedConnection) as base:
         edit_tree(env, wayland, base)
     assert not contacted.is_set(), "preparing or reopening a request contacted the server"
-    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 updates, rename and no send")
+    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 updates, F2 rename, location search, inline folder and no send")
 
 
 def edit_tree(env, wayland, base):
@@ -149,6 +149,29 @@ def edit_tree(env, wayland, base):
             submit(name)
             expected = sorted([(original, "GET"), ("shop/orders/more/" + name, "GET")])
             wait_for(lambda: tree() == expected, app, "persisted tree after " + name)
+            if restart:
+                # F2 must edit only the selected search result, then Esc must
+                # return to the same draft without submitting it.
+                input_event("key", "ctrl+p")
+                input_event("type", "--delay", 30, "reopened")
+                input_event("key", "F2")
+                input_event("key", "ctrl+a")
+                submit("renamed")
+                expected = sorted([(original, "GET"), ("shop/orders/more/renamed", "GET")])
+                wait_for(lambda: tree() == expected, app, "F2 on a filtered request")
+                input_event("key", "Escape")
+                input_event("key", "ctrl+n")
+                input_event("type", "--delay", 26, base + "/extra")
+                input_event("key", "ctrl+s")
+                input_event("key", "ctrl+p")
+                input_event("type", "--delay", 30, "orders")
+                input_event("key", "Return")  # Select shop/orders without saving.
+                input_event("mousemove", 815, 393, "sleep", ".15", "click", 1)
+                submit("claims")
+                assert tree() == expected
+                submit("lookup")
+                expected = sorted(expected + [("shop/orders/claims/lookup", "GET")])
+                wait_for(lambda: tree() == expected, app, "inline folder on save")
         assert tree() == expected
 
 

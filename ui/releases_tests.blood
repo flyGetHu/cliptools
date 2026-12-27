@@ -97,3 +97,32 @@ test "release controls are reachable on all three desktops without sending a req
         assert !s.help_open
     }
 }
+
+test "release checks distinguish a newer development version, failures and a cancelled retry" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let s = State { workspace: true, linux: true, feature: FEATURE_HTTP }
+        s.releases.current = "v0.2.31"
+        assert finish_release(mut s.releases, "v0.2.30") && s.releases.status.contains("高于")
+        assert finish_release(mut s.releases, "v0.2.31") && s.releases.status.contains("已是最新")
+        assert finish_release(mut s.releases, "v0.2.32") && has_release(s.releases)
+        assert !finish_release(mut s.releases, "bad") && s.releases.retry && has_release(s.releases)
+        s.releases.daily = true
+        s.releases.last_ms = 500i64
+        s.clock_ms = 520i64
+        s.releases.checking = true
+        s.help_open = true
+        let scene = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let sheet = ui.key("viewer_root").child("help_overlay").child("help_center").child("help_sheet")
+        let row = sheet.child("help_API 调试").child("version")
+        click_test_button(mut scene, mut s, tab_button_rect(scene, row.child("cancel_check")))
+        assert s.releases.pending is .Some(.CancelCheck) && s.releases.checking
+        assert release_effects(mut s) && !s.releases.checking && s.releases.retry && s.releases.daily
+        assert s.releases.last_ms == 500i64 && !release_due(s) && has_release(s.releases)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, tab_button_rect(scene, row.child("check")))
+        assert s.releases.pending is .Some(.Check) && !s.http_pending_send
+    }
+}

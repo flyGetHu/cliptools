@@ -91,7 +91,8 @@ test "project names build one level, reject duplicates and preserve the current 
         }
         project_update(mut s, .Name { value: "Empty" })
         project_update(mut s, .Apply)
-        assert library_effects(mut s) && !s.api.error.is_empty() && s.tree.popup.name == "Empty"
+        assert !s.api.commit && !s.api.error.is_empty() && s.tree.popup.name == "Empty"
+        assert !std.sys.Fs.exists(std.path.join(s.data_dir, "http_library.json"))?
         project_update(mut s, .Name { value: "  售后  " })
         project_update(mut s, .Apply)
         assert library_effects(mut s) && !project_popup_open(s)
@@ -236,7 +237,7 @@ test "the popup preserves the scrolled project tree and targets the clicked Agen
 }
 
 test "first save accepts a pasted full path and preserves a multiline draft" {
-    let s = State { feature: FEATURE_HTTP, workspace: true, linux: true, http_body: "one\r\ntwo\n" }
+    let s = State { feature: FEATURE_HTTP, workspace: true, linux: true, http_url: "https://example.test", http_body: "one\r\ntwo\n" }
     let commands = ui.Cmds.new<Msg>()
     update(mut s, .HttpBodyChanged { value: "one\r\n第二行\n" }, mut commands)
     assert s.http_body == "one\r\n第二行\n" && s.api.dirty && !s.http_pending_send
@@ -270,4 +271,53 @@ test "right clicking blank space creates a project or a folder at the current lo
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
     click_test_button(mut scene, mut s, tab_button_rect(scene, project_card().child("folder")))
     assert s.tree.popup.step == .Create && s.tree.popup.path == "App" && !s.api.commit
+}
+
+test "project keyboard navigation skips blocked actions and deletion still requires confirmation" {
+    let s = sample_tree()
+    s.workspace = true
+    let scene = ui.Scene.new<Msg>(1000.0, 676.0)
+    let shell = ui.FakeShell {}
+    for path in ["P/Tree", "P/Tree/two"] {
+        project_update(mut s, .Show { path: path.clone(), x: 30.0, y: 150.0 })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Up }, root_test_draw, root_test_update)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        if path == "P/Tree" {
+            assert s.tree.popup.step == .Rename
+            project_update(mut s, .Apply)
+            assert !s.api.commit && !s.api.error.is_empty()
+            project_update(mut s, .Name { value: "修改" })
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            click_test_button(mut scene, mut s, ui.Rect { x: 1.0, y: 1.0, w: 4.0, h: 4.0 })
+            assert s.tree.popup.step == .Rename && s.tree.popup.name == "修改"
+        } else {
+            assert s.tree.popup.step == .Delete && s.tree.popup.request && !s.api.commit
+        }
+        project_update(mut s, .Cancel)
+        assert !s.api.commit && !s.http_pending_send && s.tabs.pending.is_none()
+    }
+}
+
+test "F2 renames the selected search hit, Escape preserves query and original draft" {
+    let s = sample_tree()
+    s.workspace = true
+    s.tree.search = "Orders"
+    s.http_body = "unsaved"
+    let scene = ui.Scene.new<Msg>(1000.0, 676.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    click_test_button(mut scene, mut s, tab_button_rect(scene, tree_search_id()))
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    scene.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    scene.input_with(mut s, .Key { key: .F { n: 2u8 } }, root_test_draw, root_test_update)
+    assert s.tree.popup.step == .Rename && s.tree.popup.path == "P/Tree/two"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+    assert !project_popup_open(s) && s.tree.search == "Orders" && s.tree.selection.index == 1u64
+    assert s.http_body == "unsaved" && !s.api.commit && !s.http_pending_send
 }

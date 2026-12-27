@@ -4,6 +4,7 @@ namespace cliptools.ui
 @derive(Copy, Eq)
 pub enum ReleaseAction {
     Check
+    CancelCheck
     ToggleDaily
     Open
 }
@@ -15,6 +16,7 @@ pub struct ReleaseState {
     pub last_ms: i64 = 0i64
     pub blocked: bool = false
     pub checking: bool = false
+    pub retry: bool = false
     pub start_tick: u64 = 0u64
     pub pending: Option<ReleaseAction> = .None
     pub status: str = ""
@@ -101,18 +103,31 @@ priv fn save_policy(mut s: State, daily: bool, time: i64) -> bool needs { std.sy
 
 priv fn finish_release(mut a: ReleaseState, tag: str) -> bool {
     a.checking = false
-    if release_number(tag) < 0i64 {
-        a.status = "检查失败，请确认网络、gh 登录和仓库读取权限"
+    let latest = release_number(tag)
+    a.retry = latest < 0i64
+    if a.retry {
+        a.status = "检查失败，请确认网络、GitHub CLI 登录和仓库读取权限"
         return false
     }
     a.latest = tag.clone()
-    a.status = if has_release(a) { "发现新版 ${tag}，请在发布页核对校验文件后安装" } else { "已是最新版本" }
+    let current = release_number(a.current)
+    a.status = if latest > current { "发现新版 ${tag}，请在发布页核对校验文件后安装" }
+        else if latest < current { "当前版本高于最新正式版 ${tag}" }
+        else { "已是最新正式版 ${tag}" }
     true
 }
 
 priv fn release_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let action = s.releases.pending
     s.releases.pending = .None
+    if action is .Some(.CancelCheck) {
+        if !s.releases.checking { return false }
+        cliptools.Platform.update_stop()
+        s.releases.checking = false
+        s.releases.retry = true
+        s.releases.status = "已取消本次检查"
+        return true
+    }
     if action is .Some(.Open) {
         if cliptools.Platform.update_open() == 0u32 { s.releases.status = "无法打开浏览器，请访问 GitHub 的 cliptools 发布页" }
         return true
@@ -133,6 +148,7 @@ priv fn release_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Plat
         if s.tick_count >= s.releases.start_tick + (15000u64 + POLL_MS - 1u64) / POLL_MS {
             cliptools.Platform.update_stop()
             s.releases.checking = false
+            s.releases.retry = true
             s.releases.status = "检查超时，可稍后重试"
             return true
         }
@@ -159,6 +175,7 @@ priv fn release_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Plat
     }
     let result = cliptools.Platform.update_start()
     s.releases.checking = result == 1i32
+    s.releases.retry = !s.releases.checking
     s.releases.start_tick = s.tick_count
     s.releases.status = if result == -2i32 { "请安装并登录 GitHub CLI，或直接访问发布页" }
         else if result != 1i32 { "无法启动 GitHub CLI，请访问发布页" }
@@ -177,14 +194,23 @@ priv fn release_controls(mut v: ui.View<Msg>, s: State) {
     let version = if a.current.is_empty() { "开发版" } else { a.current.clone() }
     v.row("version", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
         section_label(mut v, "name", "cliptools ${version}", t)
-        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        action_button(mut v, "check", "检查更新", .Secondary, a.checking, .Release { action: .Check }, s.dark_mode)
-        action_button(mut v, "open", if has_release(a) { "下载新版" } else { "发布页" }, .Secondary, false, .Release { action: .Open }, s.dark_mode)
+        let elapsed = relative_time(s.clock_ms, a.last_ms)
+        let detail = if has_release(a) { "新版 ${a.latest}" }
+            else if a.daily && !a.checking && !elapsed.is_empty() { "上次检查  ${elapsed}" } else { "" }
+        let st = text_style(mut v, if has_release(a) { accent_ink(s.dark_mode) } else { t.muted }, 12.0, ui.FACE_MEDIUM)
+        v.text_box("detail", detail, .Fill, .Fixed { pt: 18.0 }, st)
+        if a.checking {
+            action_button(mut v, "cancel_check", "取消检查", .Secondary, false, .Release { action: .CancelCheck }, s.dark_mode)
+        } else {
+            action_button(mut v, "check", if a.retry { "重新检查" } else { "检查更新" }, .Secondary, a.current.is_empty(), .Release { action: .Check }, s.dark_mode)
+        }
+        action_button(mut v, "open", if has_release(a) { "查看新版" } else { "发布页" }, .Secondary, false, .Release { action: .Open }, s.dark_mode)
     })
-    if release_owner(s) && !a.blocked {
+    if release_owner(s) && !a.blocked && !a.current.is_empty() {
         mac_switch(mut v, "daily", "每天通过 GitHub CLI 检查更新，仅提醒", a.daily, .Release { action: .ToggleDaily }, s.dark_mode)
     }
     if a.blocked { small_label(mut v, "blocked", "无法读取 updates.txt，已保留文件并暂停自动检查", t) }
     if !a.status.is_empty() { small_label(mut v, "release_status", a.status, t) }
-    else if has_release(a) { small_label(mut v, "release_status", "发现新版 ${a.latest}，请在发布页核对校验文件后安装", t) }
+    else if a.current.is_empty() { small_label(mut v, "release_status", "开发构建没有版本信息，可直接查看发布页", t) }
+    else if has_release(a) { small_label(mut v, "release_status", "上次检查发现新版，请在发布页核对校验文件后安装", t) }
 }

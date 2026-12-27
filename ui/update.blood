@@ -527,8 +527,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         } else if s.feature == FEATURE_HTTP && s.api.page != .Editor {
             let page = workspace_root().child("api_page")
             if s.api.page == .Library { page.child("search") }
-            else if s.api.page == .Save && s.api.save_to.is_empty() && s.api.save_project.is_empty() && !s.api.save_full { page.child("project") }
-            else if s.api.page == .Save || s.api.page == .Folder { page.child("path") }
+            else if s.api.page == .Save { save_focus(s.api) }
+            else if s.api.page == .Folder { page.child("path") }
             else if s.api.page == .EditEnv && s.work.reveal is .Some(i) { page.child("variables").index(i).child("value") }
             else { s.focus_field_ticks = 0u64; ui.Id.none() }
         } else if s.text_view && s.text_find_open {

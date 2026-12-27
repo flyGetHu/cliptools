@@ -9,6 +9,7 @@ pub struct ProjectPopup {
     pub path: str = ""
     pub request: bool = false
     pub stale: bool = false
+    pub highlighted: Option<u64> = .None
     pub name: str = ""
     pub x: f32 = 0.0
     pub y: f32 = 0.0
@@ -20,6 +21,7 @@ pub enum ProjectMsg {
     Rename { path: str }
     Delete { path: str }
     Name { value: str }
+    Highlight { index: u64 }
     Open, New, Review, Apply, Cancel
 }
 
@@ -46,6 +48,22 @@ priv fn delete_reason(lib: cliptools.http.Library, path: str) -> str {
         if env.project == path { return "请先移除项目中的环境" }
     }
     ""
+}
+
+priv fn project_destination(p: ProjectPopup) -> str {
+    let parent = if p.step == .Create { p.path.clone() } else { parent_folder(p.path) }
+    let name = p.name.trim()
+    if parent.is_empty() { name } else { "$parent/$name" }
+}
+
+priv fn project_problem(lib: cliptools.http.Library, p: ProjectPopup) -> str {
+    let name = p.name.trim()
+    if name.is_empty() { return "名称不能为空" }
+    if !valid_component(name) { return "请输入有效名称，不能包含 / 或反斜杠" }
+    let path = project_destination(p)
+    if p.step == .Rename && path == p.path { return "请先修改名称" }
+    if !cliptools.http.valid_library_path(path) { return "路径过长，请缩短名称" }
+    occupied_path(lib, path)
 }
 
 priv fn set_project_popup(mut s: State, step: ProjectStep, path: str, x: f32, y: f32) {
@@ -75,6 +93,7 @@ priv fn project_update(mut s: State, move action: ProjectMsg) {
         .Rename { path } => set_project_popup(mut s, .Rename, path, 0.0, 0.0)
         .Delete { path } => set_project_popup(mut s, .Delete, path, 0.0, 0.0)
         .Name { value } => { s.tree.popup.name = value; s.api.error = "" }
+        .Highlight { index } => if popup.step == .Menu { s.tree.popup.highlighted = .Some(index) }
         .Open | .New | .Review => {
             if popup.step != .Menu { return }
             let path = popup.path.clone()
@@ -86,13 +105,9 @@ priv fn project_update(mut s: State, move action: ProjectMsg) {
         }
         .Apply => {
             if popup.step == .Create || popup.step == .Rename {
-                let name = popup.name.trim()
-                if name.contains("/") || !cliptools.http.valid_library_path(name) {
-                    s.api.error = "请输入有效名称，不能包含 / 或反斜杠"
-                    return
-                }
-                let parent = if popup.step == .Create { popup.path.clone() } else { parent_folder(popup.path) }
-                s.api.path = if parent.is_empty() { name } else { "$parent/$name" }
+                let problem = project_problem(s.api.library, popup)
+                if !problem.is_empty() { s.api.error = problem; return }
+                s.api.path = project_destination(popup)
                 s.api.original = if popup.step == .Create { "" } else { popup.path.clone() }
             } else if popup.step == .Delete {
                 s.api.path = popup.path.clone()

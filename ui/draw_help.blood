@@ -111,6 +111,20 @@ priv fn panel_help(mut v: ui.View<Msg>, s: State) {
 
 priv fn api_help(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let mac = s.macos
+    if s.api.page == .Save {
+        if s.api.save_choose {
+            help_row(mut v, "select", "选择位置 / 确认位置", "↑ ↓  /  Enter", t)
+            help_row(mut v, "back", "清空搜索，再返回保存页", "Esc", t)
+        } else {
+            if !s.api.save_full && has_locations(s.api.library) {
+                help_row(mut v, "destination", "搜索保存位置", key_hint(mac, "Ctrl+P"), t)
+            }
+            help_row(mut v, "save", "确认保存请求", key_hint(mac, "Ctrl+S"), t)
+            help_row(mut v, "next", "下一项 / 在请求名中确认保存", "Enter", t)
+            help_row(mut v, "back", if s.api.save_folder.is_some() && !s.api.save_full { "取消新建文件夹，再返回请求" } else { "返回请求" }, "Esc", t)
+        }
+        return
+    }
     let history = history_keys_active(s, v.width())
     help_row(mut v, "new", "新建 / 关闭当前标签", key_hint(mac, "Ctrl+N  /  Ctrl+W"), t)
     help_row(mut v, "switch", "下一标签 / 上一标签", key_hint(mac, "Ctrl+Tab  /  Ctrl+Shift+Tab"), t)
@@ -120,6 +134,7 @@ priv fn api_help(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         help_row(mut v, "delete", "删除选中的历史记录", key_hint(mac, "Ctrl+Shift+D"), t)
     }
     help_row(mut v, "projects", "新建、重命名或删除项目库条目", "右键 / …", t)
+    if !s.tree.search.is_empty() { help_row(mut v, "rename", "重命名选中的搜索结果", "F2", t) }
     help_row(mut v, "back", if s.linux { "返回上一级" } else { "返回或最小化窗口" }, "Esc", t)
     if mac { help_row(mut v, "close", "关闭窗口，保留草稿", "⇧⌘W", t) }
     help_group(mut v, "editor", "请求编辑器", t)
