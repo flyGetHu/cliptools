@@ -1,6 +1,6 @@
 # cliptools
 
-cliptools 是一个原生桌面工具箱，内置剪贴板历史、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 提供完整工具箱，Linux 提供 API 工作区。三端 API 工作区共用 Blood 0.0.24、`pkg/ui` 与业务逻辑。
+cliptools 是一个原生桌面工具箱，内置剪贴板历史、截图标注、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 提供完整工具箱，Linux 提供 API 工作区。三端 API 工作区共用 Blood 0.0.24、`pkg/ui` 与业务逻辑。
 
 ## 个人密钥库
 
@@ -58,7 +58,7 @@ open build/cliptools.app
 ```
 
 - 构建脚本将 gRPC 客户端、字体、图标、许可和登录项清单打入 `build/cliptools.app`。加 `--dmg` 同时生成 `build/cliptools-<版本>-macos.dmg`。产物使用本机临时签名，未做 Developer ID 签名或公证。打包不改版本号，也不注册登录项。
-- 按 `⌃⇧V` 打开剪贴板，`⌃⇧J` 打开 JSON，`⌃⇧H` 打开独立 API 窗口。点菜单栏图标也能打开面板，右键显示工具和退出菜单。用 `⌘,` 修改快捷键，录入时 Ctrl 表示 Control，Cmd 表示 Command。
+- 按 `⌃⇧V` 打开剪贴板，`⌃⇧J` 打开 JSON，`⌃⇧H` 打开独立 API 窗口，`⌃⇧X` 截图。点菜单栏图标也能打开面板，右键显示工具和退出菜单。用 `⌘,` 修改快捷键，录入时 Ctrl 表示 Control，Cmd 表示 Command。
 - 在 API 窗口按 `⌘W` 关闭当前标签。有未保存的修改时，按 `Esc` 可以取消关闭并继续编辑。`⇧⌘W` 关闭整个 API 窗口并保留草稿。选好上传文件后，按 `⌘Enter` 即可发送。
 - 首次后台读取剪贴板时，系统可能会请求许可。选择每次询问或拒绝后，后台记录会暂停。恢复记录可在系统设置中允许 cliptools 读取剪贴板。没有辅助功能权限时，选中条目后用 `⌘V` 手动粘贴。开启自动回贴后，程序会核对原应用、窗口和剪贴板版本。
 - 登录自启默认关闭。需要时先把应用放到固定位置，再在设置里开启。系统如需批准，请在「系统设置 → 通用 → 登录项与扩展」中检查。登录启动只显示菜单栏图标。
@@ -128,7 +128,7 @@ Mac 的活动日志位于数据目录的 `logs/activity.log`，独立 API 窗口
 - **多屏唤醒**　首次启动或从隐藏状态唤醒时，面板默认在鼠标所在屏幕的可用工作区居中，避开任务栏。快捷键、托盘和重复启动均生效。面板打开后，移动鼠标或切换工具不会改变窗口位置。窗口可拖拽边缘调整大小（最小 560×480，最大不超过当前屏幕工作区 90%），尺寸按数据目录保存在 `window.json` 并在重新唤起时恢复；设置页提供「恢复默认窗口尺寸」。
 - **窗口焦点**　唤起时自动聚焦当前工具的主输入框。Windows 暂未允许切到前台时，顶部提示「点击面板激活」。激活后再切到其他应用，面板自动收起。
 - **外观**　面板和原生编辑框跟随系统的浅色与深色设置。蓝色标出当前工具、选中的记录和主要操作，搜索命中用暖色突出。安装包内置 JetBrains Mono（SIL OFL 1.1），中文使用系统回退字体。
-- **全局快捷键**　Windows 默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H` 唤起剪贴板、JSON 和 API 调试。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`、`Ctrl+4`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
+- **全局快捷键**　Windows 默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H`、`Ctrl+Alt+X` 唤起剪贴板、JSON、API 调试和截图。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`、`Ctrl+4`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
 - **独立 API 窗口**　切回 IDE 后仍然可见。重复唤起会激活原窗口，最大化和位置独立记录在 `http-window.json`。也可直接运行 `cliptools.exe --http-window`。每个数据目录各有一个托盘主程序和一个 API 窗口，退出托盘主程序时同时关闭其 API 窗口。
 - **剪贴板**　输入正文、文件名或来源进程名搜索，分类数字跟随搜索结果更新。`Ctrl+F` 回到搜索框。`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 跳到首尾。`→` 查看全文、文件列表或图片。`Ctrl+C` 复制，`Ctrl+P` 收藏，`Enter` 粘贴。搜索框为空时，`Delete` 删除，`Ctrl+Z` 撤销最近一次删除。搜索框有内容时，`Delete` 清空搜索。Mac 的向前删除用 `Fn+⌫`。退格只编辑文字。Tab 移到按钮后，Enter 执行当前按钮的操作。
 - **从历史打开**　单选 JSON 或 cURL，按 `Ctrl+Enter` 临时查看 JSON 或导入待发送的请求。`Enter` 仍然粘贴。多选时和普通文本上，`Ctrl+Enter` 不执行粘贴。
@@ -138,6 +138,17 @@ Mac 的活动日志位于数据目录的 `logs/activity.log`，独立 API 窗口
 - **设置**　可以输入或录制快捷键，按回车或点「保存」应用。保留组合或重复绑定会显示冲突原因，注册失败时恢复原绑定。粘贴方式和开机自启开关立即生效。缩短保留期限或退出应用前会要求确认。
 
 ## 已实现能力
+
+### 截图与标注
+
+在 Mac 按 `⌃⇧X`，在 Windows 按 `Ctrl+Alt+X`。也可以右键菜单栏或托盘图标，选「截图」。快捷键可以在设置中更改。截图只在主动唤起时使用鼠标所在的显示器。
+
+- **选范围**　单击高亮窗口获取该窗口的内容，拖动框选冻结的画面，按 `F` 选整屏。框选后可拖动选区或边缘微调。单独取窗口内容的时间是点选时，可能与冻结画面略有不同。受保护、已关闭或不支持捕获的窗口可能无法获取。
+- **标重点**　选区旁的工具栏提供箭头 `A`、矩形 `R`、画笔 `P`。再按一下当前工具即可退出绘画。点色块或粗细切换下一笔的样式。按 `Ctrl/⌘+Z` 撤销，按 `Tab` 暂时隐藏或显示工具栏。
+- **完成**　按 `Enter` 或点勾复制，未选工具时也可双击选区。按 `Ctrl/⌘+S` 另存为 PNG。复制不会自动回贴。右键或 `Esc` 先取消正在画的笔画，再返回选区前的画面。点叉直接退出。
+- **再次标注**　选中一条剪贴板图片，点「标注」或按 `Ctrl/⌘+Enter`。大图预览中也可以标注。渲染使用原始分辨率，原始记录保持不变。取消不改剪贴板，复制的成图遵循现有历史记录、去重与暂停设置。
+
+Mac 首次截图需要允许屏幕录制。拒绝后可在系统设置的「隐私与安全性」中修改，必要时重新打开应用。标注已有图片无需录屏权限。Windows 单独捕获窗口需要 Windows 10 1903 或更高版本和可用的图形设备。Linux 仅提供 API 工作区。
 
 ### 剪贴板历史
 
@@ -164,10 +175,10 @@ Mac 的活动日志位于数据目录的 `logs/activity.log`，独立 API 窗口
 
 ### 全局快捷键与托盘
 
-- 默认：`Alt+Space` 剪贴板、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP；通过 `ui.Window.register_hotkey` / `WindowHost` 注册。
+- 默认：`Alt+Space` 剪贴板、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP、`Ctrl+Alt+X` 截图。通过 `ui.Window.register_hotkey` / `WindowHost` 注册。
 - 隐藏时按快捷键显示对应功能；显示当前功能再按隐藏；显示其他功能时直接切换。
 - 设置页可修改快捷键字符串并保存：校验格式、检查功能间冲突、注册失败（被其他应用占用）时在对应行显示原因并自动回滚到原快捷键；成功即写 `settings.json` 并重新注册。
-- 托盘常驻图标与右键菜单（剪贴板 / JSON / HTTP / 退出）；左键打开剪贴板。托盘和窗口使用原应用图标（`platform/win/cliptools.ico`，运行时由 `cliptools_icon.h` 内嵌 PNG 生成 HICON），不再使用系统默认图标。
+- 托盘常驻图标与右键菜单（剪贴板 / JSON / API 调试 / 密钥 / 截图 / 退出）；左键打开剪贴板。托盘和窗口使用原应用图标（`platform/win/cliptools.ico`，运行时由 `cliptools_icon.h` 内嵌 PNG 生成 HICON），不再使用系统默认图标。
 - 窗口管理器发出的关闭请求（如 `Alt+F4`、安装/升级/卸载时的关闭请求）会在保存草稿后清理资源并退出。若最新编辑无法保存，[退出提示](#草稿保存失败时)会让你选择下一步。
 
 ### JSON 编辑器
@@ -259,7 +270,7 @@ JSON 和 API 草稿会在编辑后自动保存。主文件写入失败时会提�
 
 ## 当前边界
 
-- **平台**支持 Windows 10/11 和 Apple Silicon Mac。Linux 提供 API 项目管理、HTTP、WebSocket、gRPC 和用例 MCP。剪贴板工具箱、全局热键和个人密钥库仍仅在 Windows 和 Mac 提供。
+- **平台**支持 Windows 10/11 和 Apple Silicon Mac。Linux 提供 API 项目管理、HTTP、WebSocket、gRPC 和用例 MCP。剪贴板工具箱、截图标注、全局热键和个人密钥库仍仅在 Windows 和 Mac 提供。
 - **界面**分为浮动面板和独立 API 窗口。面板默认大小为 840×680，最小为 560×480，可拖动边缘调整并记住大小。唤醒时按鼠标所在屏幕的工作区和缩放比例调整。
 - **编辑器**：JSON 和 HTTP 原始请求体支持查找，不支持批量替换。
 - **API** 目前使用本机项目库，断言支持状态码、包含文本及 JSON 字段相等。暂不支持脚本断言、Postman 集合导入、共享同步和 OAuth 授权流程。
@@ -295,6 +306,9 @@ scripts/artifacts.py     源码摘要、构建目录锁、成套切换和失败�
 scripts/native_workspace.py  核对官方依赖来源和版本，组装临时桌面工作区
 scripts/windows.py       Windows 原生链接检查、全量测试和带符号构建
 scripts/linux.py         使用锁定的 Blood Linux 桌面依赖构建
+platform/shot*.h         两端共用的选区、画笔、标注和工具栏绘制
+platform/mac/mac_shot.m  ScreenCaptureKit 单帧截图与 CoreGraphics 导出
+platform/win/win_shot.c  Win32 截图浮层与 GDI+ 标注，win_capture.c 负责窗口捕获
 platform/mac/            AppKit、剪贴板、编辑器、IPC、钥匙串及网络适配
 tests/macos/             原生集成测试与协议回环
 platform.blood           ct_* C 函数的 Blood FFI 声明与缓冲/字符串包装

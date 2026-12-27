@@ -44,10 +44,10 @@ with_account data python3 tests/api_workspace.py "$tmp/cliptools.app/Contents/Ma
 
 flags=(-fobjc-arc -std=c23 -Wall -Wextra -Werror -mmacosx-version-min=15.0)
 clang "${flags[@]}" -fsyntax-only platform/mac/*.m
-for name in clipboard editor storage storage_workspace vault; do
+for name in clipboard shot editor storage storage_workspace vault; do
     clang "${flags[@]}" "tests/macos/$name.m" -o "$tmp/$name" -framework AppKit \
         -framework Foundation -framework Security -framework CoreGraphics \
-        -framework UniformTypeIdentifiers -framework ImageIO
+        -framework UniformTypeIdentifiers -framework ImageIO -framework ScreenCaptureKit
     "$tmp/$name"
 done
 # The isolated paste simulation has no link to AppKit, AX or CoreGraphics.

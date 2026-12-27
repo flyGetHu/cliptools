@@ -729,13 +729,11 @@ uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
     return need;
 }
 
-uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
-    if (!png || len == 0) return 0;
-    UINT w = 0, h = 0;
-    CtBuf bgra = {0};
-    int decoded = decode_png_to_bgra(png, (size_t)len, &w, &h, &bgra);
+// A screenshot already owns the full-resolution BGRA surface. Reuse it for
+// CF_DIB instead of decoding the freshly encoded PNG again.
+uint32_t win_publish_image(const uint8_t *png, uint64_t len, const uint8_t *bgra, UINT w, UINT h) {
     HGLOBAL dib_mem = NULL;
-    if (decoded) {
+    if (bgra) {
         size_t row = (size_t)w * 4;
         size_t pixels = row * h;
         size_t total = sizeof(BITMAPINFOHEADER) + pixels;
@@ -750,13 +748,12 @@ uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
                 bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = BI_RGB;
                 memcpy(dst, &bi, sizeof(bi));
                 for (UINT y = 0; y < h; y++) {
-                    const uint8_t *src = bgra.data + (size_t)(h - 1 - y) * row;
+                    const uint8_t *src = bgra + (size_t)(h - 1 - y) * row;
                     memcpy(dst + sizeof(bi) + (size_t)y * row, src, row);
                 }
                 GlobalUnlock(dib_mem);
             }
         }
-        buf_free(&bgra);
     }
     HGLOBAL png_mem = utf8_global(png, (size_t)len, 0);
     if (!png_mem) { if (dib_mem) GlobalFree(dib_mem); return 0; }
@@ -770,6 +767,16 @@ uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
         GlobalFree(png_mem); if (dib_mem) GlobalFree(dib_mem);
     }
     return finish_clip_write(ok);
+}
+
+uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
+    if (!png || len == 0) return 0;
+    UINT w = 0, h = 0;
+    CtBuf bgra = {0};
+    int decoded = decode_png_to_bgra(png, (size_t)len, &w, &h, &bgra);
+    uint32_t result = win_publish_image(png, len, decoded ? bgra.data : NULL, w, h);
+    buf_free(&bgra);
+    return result;
 }
 
 // ---------- single instance per data directory ----------

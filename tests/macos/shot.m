@@ -1,0 +1,59 @@
+// Exercise the real CoreGraphics exporter and the public PNG write path against
+// a synthetic bitmap and anonymous pasteboard, without requesting screen access.
+#define CT_TESTING 1
+#import "../../platform/mac/mac_clipboard.m"
+#import "../../platform/mac/mac_image.m"
+#import "../../platform/mac/mac_shot.m"
+#include <assert.h>
+
+NSWindow *ct_mac_window(void) { return nil; }
+void ct_mac_notice(NSString *text) { (void)text; assert(0); }
+
+static CGImageRef sample(int w, int h) {
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    assert(ctx);
+    CGContextSetRGBFillColor(ctx,0,0,1,1);
+    CGContextFillRect(ctx,CGRectMake(0,0,w,h));
+    CGContextSetRGBFillColor(ctx,0,1,0,1);
+    CGContextFillRect(ctx,CGRectMake(0,h-90,w,90));
+    CGImageRef image=CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image;
+}
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        CTShotView *view=[[CTShotView alloc] initWithFrame:NSMakeRect(0,0,800,600)];
+        Shot *s=view->state=calloc(1,sizeof(*s));
+        shot_init(s,800,600,1);
+        view->desktop=sample(800,600);
+        activeShot=view;
+        uint32_t before=ct_clip_sequence();
+        [view act:shot_down(s,(ShotPoint){100,30},0)];
+        [view act:shot_up(s,(ShotPoint){300,150})];
+        [view act:shot_key(s,'R',0)];
+        [view act:shot_down(s,(ShotPoint){110,40},0)];
+        [view act:shot_up(s,(ShotPoint){280,130})];
+        assert(ct_clip_sequence()==before);
+        [view act:shot_key(s,13,0)];
+        assert(!ct_shot_active() && ct_clip_sequence()!=before);
+        NSData *png=[board() dataForType:NSPasteboardTypePNG];
+        assert(ct_image_dimensions(png.bytes,png.length)==((200ULL<<32)|120));
+        uint8_t data[120*200*4];
+        assert(ct_decode_image_rgba(png.bytes,png.length,200,120,data,sizeof data)==sizeof data);
+        assert(data[4*(10*200+40)]>220); // red stroke, relative to crop
+        assert(data[4*(20*200+40)+1]>220 && data[4*(90*200+40)+2]>220);
+        view->picture=sample(5120,128);
+        shot_source(s,SH_HISTORY,5120,128);
+        NSData *full=shotPNG(s,view->picture);
+        assert(ct_image_dimensions(full.bytes,full.length)==((5120ULL<<32)|128));
+        before=ct_clip_sequence();
+        activeShot=view;
+        [view act:shot_key(s,27,0)];
+        assert(!ct_shot_active() && ct_clip_sequence()==before);
+        assert(!ct_shot_begin((const uint8_t *)"bad",3));
+        [board() releaseGlobally];
+    }
+}

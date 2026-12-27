@@ -23,6 +23,13 @@ def exercise(tmp):
     assert artifacts.digest(app) == artifacts.digest(build / app.name)
     cc = os.environ.get("BLOOD_CC") or "clang"
     native = ROOT / "platform/win"
+    shot = tmp / "shot.exe"
+    subprocess.run([cc, "-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
+                    "-DCOBJMACROS", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0a00",
+                    "-D_CRT_SECURE_NO_WARNINGS", ROOT / "tests/windows/shot.c", native / "win_clipboard.c",
+                    "-luser32", "-lgdi32", "-lgdiplus", "-ldwmapi", "-lshell32", "-lcomdlg32",
+                    "-lole32", "-luuid", "-lwindowscodecs", "-ladvapi32", "-o", shot], cwd=tmp, check=True)
+    subprocess.run([shot], cwd=tmp, check=True, timeout=20)
     fixture = tmp / "fixture.exe"
     subprocess.run([cc, "-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
                     "-DCOBJMACROS", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0a00",

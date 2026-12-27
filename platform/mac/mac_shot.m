@@ -277,7 +277,7 @@ static CTShotWindow *shotPanel;
     if (!waiting) [self act:shot_down(state,[self point:e.locationInWindow],e.clickCount==2)];
 }
 - (void)mouseDragged:(NSEvent *)e {
-    if (!waiting) { shot_move(state,[self point:e.locationInWindow]); self.needsDisplay=YES; }
+    if (!waiting && shot_move(state,[self point:e.locationInWindow])) self.needsDisplay=YES;
 }
 - (void)mouseMoved:(NSEvent *)e { [self mouseDragged:e]; }
 - (void)mouseUp:(NSEvent *)e {
@@ -321,12 +321,8 @@ uint32_t ct_shot_begin(const uint8_t *bytes, uint64_t length) {
         view->monitor=screen;
         view->previous=NSWorkspace.sharedWorkspace.frontmostApplication;
         if (length) {
-            NSData *data=ct_mac_png([NSData dataWithBytes:bytes length:length]);
-            if (!data) return 0;
-            CGImageSourceRef src=CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
-            if (!src) return 0;
-            view->picture=CGImageSourceCreateImageAtIndex(src,0,NULL);
-            CFRelease(src);
+            // Keep the original frame. No encode/decode round trip through a preview.
+            view->picture=ct_mac_create_image([NSData dataWithBytes:bytes length:length]);
             if (!view->picture) return 0;
             int iw=(int)CGImageGetWidth(view->picture), ih=(int)CGImageGetHeight(view->picture);
             if (!shot_valid(iw,ih)) return 0;

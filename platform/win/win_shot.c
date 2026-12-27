@@ -5,8 +5,6 @@
 #include <commdlg.h>
 #include <stdio.h>
 
-extern uint32_t ct_clip_write_png(const uint8_t *, uint64_t);
-
 // The Windows SDK ships C++ GDI+ headers. Use the flat GDI+ ABI in the C23 host.
 typedef struct { UINT version; void *callback; BOOL no_thread, no_codecs; } GpStart;
 typedef struct GpGraphics GpGraphics;
@@ -20,7 +18,7 @@ extern int WINAPI GdipCreateBitmapFromScan0(int,int,int,int,BYTE *,GpBitmap **);
 extern int WINAPI GdipDisposeImage(GpBitmap *);
 extern int WINAPI GdipCreateFromHDC(HDC,GpGraphics **);
 extern int WINAPI GdipGetImageGraphicsContext(GpBitmap *,GpGraphics **);
-extern int WINAPI GdipDrawImageRectI(GpGraphics *,GpBitmap *,int,int,int,int);
+extern int WINAPI GdipDrawImageRect(GpGraphics *,GpBitmap *,float,float,float,float);
 extern int WINAPI GdipDeleteGraphics(GpGraphics *);
 extern int WINAPI GdipSetSmoothingMode(GpGraphics *,int);
 extern int WINAPI GdipSetClipRect(GpGraphics *,float,float,float,float,int);
@@ -225,7 +223,7 @@ static void paint(WinShot *win, HDC dest) {
         if (win->picture) {
             GpBitmap *image=NULL;
             if (!GdipCreateBitmapFromScan0(s->iw,s->ih,s->iw*4,SH_ARGB,win->picture,&image)) {
-                GdipDrawImageRectI(c.g,image,s->ox,s->oy,roundf(s->iw*s->zoom),roundf(s->ih*s->zoom));
+                GdipDrawImageRect(c.g,image,s->ox,s->oy,s->iw*s->zoom,s->ih*s->zoom);
                 GdipDisposeImage(image);
             }
         }
@@ -237,7 +235,7 @@ static void paint(WinShot *win, HDC dest) {
 }
 
 // Export never samples the overlay, toolbar or the scaled preview.
-static uint8_t *render_png(const Shot *s, const uint8_t *src, size_t *length) {
+static uint8_t *render_pixels(const Shot *s, const uint8_t *src) {
     int w=s->crop.w,h=s->crop.h;
     if (!s->selected || !src || !shot_valid(w,h) || s->crop.x<0 || s->crop.y<0 ||
         s->crop.x+w>s->iw || s->crop.y+h>s->ih) return NULL;
@@ -262,9 +260,8 @@ static uint8_t *render_png(const Shot *s, const uint8_t *src, size_t *length) {
         }
         if (image) GdipDisposeImage(image);
     }
-    uint8_t *png=ok ? win_shot_encode(pixels,w,h,length) : NULL;
-    free(pixels);
-    return png;
+    if (!ok) { free(pixels); return NULL; }
+    return pixels;
 }
 
 static int save_png(const wchar_t *path, const uint8_t *bytes, size_t length) {
@@ -321,9 +318,11 @@ static void act(WinShot *win, ShotAction action) {
             if (!save) { InvalidateRect(win->hwnd,NULL,FALSE); return; }
         }
         size_t length=0;
-        uint8_t *png=render_png(s,win->picture ? win->picture : win->screen,&length);
-        int ok=png && (action==SH_COPY ? ct_clip_write_png(png,length) : save_png(path,png,length));
-        free(png);
+        int w=s->crop.w,h=s->crop.h;
+        uint8_t *pixels=render_pixels(s,win->picture ? win->picture : win->screen);
+        uint8_t *png=pixels ? win_shot_encode(pixels,w,h,&length) : NULL;
+        int ok=png && (action==SH_COPY ? win_publish_image(png,length,pixels,w,h) : save_png(path,png,length));
+        free(png); free(pixels);
         if (ok) { finish(win,1); return; }
         s->notice=action==SH_SAVE?"保存失败，请重新选择位置":"复制失败，请重试或保存文件";
     }
@@ -370,9 +369,8 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         case WM_MOUSEMOVE:
             if (!win->pending) {
-                shot_move(s,p);
+                if (shot_move(s,p)) InvalidateRect(hwnd,NULL,FALSE);
                 SetCursor(LoadCursorW(NULL,cursor_for(s)));
-                InvalidateRect(hwnd,NULL,FALSE);
             }
             return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:

@@ -36,6 +36,7 @@ def commands(system, shared):
     yield [PYTHON, "tests/test_native_workspace.py"]
     yield [PYTHON, "tests/grpc_frames.py"]
     yield [PYTHON, "tests/update_client.py"]
+    yield [PYTHON, "tests/shot.py"]
     if system == "Linux":
         yield [PYTHON, "tests/linux/adapter.py"]
     if system == "Darwin":

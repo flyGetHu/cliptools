@@ -30,3 +30,26 @@ test "image annotation uses the selected original, never a live capture or a pas
     entry.blob_path = .Some("")
     assert clip_tool(entry) is .None
 }
+
+test "clipboard annotation and paste stay on one line on both desktops" {
+    let row = ui.key("root").child("clip").child("clip_body").child("clip_actions")
+    for width in [560.0f32, 679.0f32, 680.0f32, 779.0f32, 780.0f32, 840.0f32] {
+        for mac in [true, false] {
+            let image = cliptools.ClipboardEntry { id: 1i64, kind: .Image, blob_path: .Some("original.png") }
+            let s = State {
+                macos: mac, visible: true, clip_selected: 1i64, clip_entries: [image.clone()],
+                clip_detail: .Some(image.clone()), clip_tool: clip_tool(image)
+            }
+            let w = ui.Scene.new<Msg>(width, 480.0)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+            let edge = 0.0f32
+            for key in ["copy_btn", "pin_btn", "del_btn", "view", "annotate", "paste_btn"] {
+                let r = w.rect_of(row.child(key)) ?? ui.Rect.zero()
+                assert r.w > 0.0 && r.x >= edge && r.y + r.h <= 480.0
+                edge = r.x + r.w
+            }
+            assert edge <= width
+        }
+    }
+}

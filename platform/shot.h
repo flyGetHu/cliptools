@@ -81,8 +81,8 @@ static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
         float margin = fminf(68*s->dpi,s->height*.16f);
         s->zoom = fminf(1,fminf((s->width-0.5f*margin)/w,(s->height-2*margin)/h));
     }
-    s->ox = roundf((s->width-w*s->zoom)*.5f);
-    s->oy = roundf((s->height-h*s->zoom)*.5f);
+    s->ox = (s->width-w*s->zoom)*.5f;
+    s->oy = (s->height-h*s->zoom)*.5f;
     s->candidate = 0; s->count = s->used = 0;
     s->drag = SH_IDLE; s->tool = SH_NONE; s->hidden = 0; s->notice = NULL;
 }
@@ -117,8 +117,8 @@ static inline ShotRect sh_bar(const Shot *s) {
     float u = sh_unit(s), w = 332*u, h = 44*u, gap = 10*u;
     float x = sh_clamp(r.x+r.w-w,gap,s->width-w-gap);
     float y = r.y+r.h+gap;
-    if (y+h+gap > s->height) y = r.y-h-gap;
-    if (y < gap) y = s->height-h-gap;
+    if (y+h+4*u > s->height) y = r.y-h-gap;
+    if (y < 4*u) y = s->height-h-gap;
     return (ShotRect){x,y,w,h};
 }
 static inline int sh_show_bar(const Shot *s) {
@@ -212,15 +212,23 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
     }
     return SH_STAY;
 }
-static inline void shot_move(Shot *s, ShotPoint p) {
+// Idle pointer moves generally need a cursor update only. Avoid re-compositing
+// a 4K monitor unless the highlighted window, hover or gesture changed.
+static inline int shot_move(Shot *s, ShotPoint p) {
+    ShotPoint previous=s->mouse;
     s->mouse=p;
+    if (s->drag==SH_IDLE || s->drag==SH_PRESS) {
+        if (s->selected) return sh_button(s,previous)!=sh_button(s,p);
+        uintptr_t before=s->candidate;
+        float width=s->crop.w;
+        sh_hover(s);
+        return before!=s->candidate || !width;
+    }
     ShotPoint q=sh_point(s,p);
     ShotRect r=s->initial;
     float dx=roundf(q.x-s->anchor.x), dy=roundf(q.y-s->anchor.y);
     if (s->drag==SH_SELECT) {
-        if (s->candidate || !s->selected) {
-            if (s->candidate && fabsf(dx)<3*s->dpi && fabsf(dy)<3*s->dpi) return;
-        }
+        if (s->candidate && fabsf(dx)<3*s->dpi && fabsf(dy)<3*s->dpi) return 0;
         s->candidate=0;
         s->crop=sh_span(s->anchor,q);
     } else if (s->drag==SH_MOVE) {
@@ -239,12 +247,13 @@ static inline void shot_move(Shot *s, ShotPoint p) {
         q.y=sh_clamp(q.y,s->crop.y,s->crop.y+s->crop.h);
         if (m->tool==SH_PEN) {
             ShotPoint last=s->points[s->used-1];
-            if (hypotf(q.x-last.x,q.y-last.y)*s->zoom < .7f*s->dpi) return;
-            if (s->used==65536) { s->notice="画笔已达上限，请先撤销"; return; }
+            if (hypotf(q.x-last.x,q.y-last.y)*s->zoom < .7f*s->dpi) return 0;
+            if (s->used==65536) { s->notice="画笔已达上限，请先撤销"; return 1; }
             ++m->count; ++s->used;
         }
         s->points[s->used-1]=q;
-    } else if (!s->selected) sh_hover(s);
+    }
+    return 1;
 }
 static inline ShotAction shot_up(Shot *s, ShotPoint p) {
     ShotDrag drag=s->drag;
