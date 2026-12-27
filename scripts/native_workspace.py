@@ -95,6 +95,10 @@ def prepare(work, platform_dir):
         dest = app / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, dest)
+    # Embed the validated version in the disposable copy only. macOS reads Info.plist.
+    from scripts import artifacts
+    replace(app / "platform/update.h", '#define CT_APP_VERSION ""',
+            f'#define CT_APP_VERSION "{artifacts.version(app)}"')
     package = app / 'package.blood'
     # The temporary workspace owns the pin. Member manifests must not repeat it.
     from scripts.dependencies import toolchain_pin

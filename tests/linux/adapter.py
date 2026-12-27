@@ -77,7 +77,11 @@ class AdapterTest(unittest.TestCase):
             self.assertNotIn("toolchain:", (work / "cliptools/package.blood").read_text())
             self.assertIn('toolchain: "0.0.24"', (work / "workspace.blood").read_text())
             for rel in native_workspace.app_sources(ROOT, "linux"):
-                if rel != Path("package.blood"):
+                if rel == Path("platform/update.h"):
+                    expected = (ROOT / rel).read_text().replace('#define CT_APP_VERSION ""',
+                                                               f'#define CT_APP_VERSION "{artifacts.version(ROOT)}"')
+                    self.assertEqual(expected, (work / "cliptools" / rel).read_text())
+                elif rel != Path("package.blood"):
                     self.assertEqual((ROOT / rel).read_bytes(), (work / "cliptools" / rel).read_bytes())
         self.assertEqual(before, snapshot())
 

@@ -18,6 +18,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     match move msg {
         .Noop => ()
+        .Release { action } => s.releases.pending = .Some(action)
         .Vault { action } => {
             let page = s.vault.page
             let focus = action is .ClearSearch || action is .Turn { .. } || action is .Run { op: .List }

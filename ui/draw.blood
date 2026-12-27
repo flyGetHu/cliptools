@@ -208,7 +208,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             v.text("activate_hint", if v.width() < COMPACT_WIDTH { "点按激活" } else { "点击面板激活" }, hint_st)
         }
         nav_tab(mut v, "tab_settings", "设置", .Some(.Settings), "", s.feature == FEATURE_SETTINGS, .OpenSettings, s.dark_mode)
-        action_button(mut v, "help_btn", if v.width() >= COMPACT_WIDTH { "快捷键  F1" } else { "快捷键" }, .Ghost, false, .ToggleHelp, s.dark_mode)
+        action_button(mut v, "help_btn", release_help_label(s, v.width() >= COMPACT_WIDTH), .Ghost, false, .ToggleHelp, s.dark_mode)
         action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel, s.dark_mode)
     })
     let rule = v.style(ui.Style { bg: .Some(t.border) })
@@ -459,6 +459,9 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 small_label(mut v, "single_click_warning", "单击记录会直接粘贴到原应用，误触可在原应用中撤销。", t)
             }
             mac_switch(mut v, "settings_autostart", if s.macos { "登录后自动启动并驻留菜单栏" } else { "登录 Windows 后自动启动并收起到托盘" }, s.launch_at_startup, .ToggleAutostart, s.dark_mode)
+        })
+        v.col("updates", ui.Box { w: .Fill, gap: 4.0, style: prefs }, { mut v =>
+            release_controls(mut v, s)
         })
         v.col("shortcuts", ui.Box { w: .Fill, gap, style: prefs }, { mut v =>
             v.row("hotkey_heading", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
