@@ -2,6 +2,7 @@
 
 | 日期 | 操作 | 文件 | 原因（确认人） |
 | --- | --- | --- | --- |
+| 2026-12-27 | 修订 | [标签发布流程](../playbook/build.md#标签发布流程)、[发布任务](../../.github/workflows/release.yml) | 按项目所有者要求在三端构建通过后自动发布，补发时核对原标签、提交、原始产物和校验文件 |
 | 2026-12-27 | 修订 | [标签发布流程](../playbook/build.md#标签发布流程)、[桌面验收](../playbook/desktop.md#三端验收)、[Desktop CI](../../.github/workflows/ci.yml) | 按项目所有者要求升级 Blood 至 0.0.24，统一锁文件校验、PR 三端验收与版本标签打包 |
 | 2026-12-27 | 修订 | [原生接口与权限回归](../playbook/desktop.md#原生接口与权限回归)、[统一脚本](../../scripts/verify.py)、[开发 Skill](../../.agents/skills/cliptools-cross-platform/SKILL.md) | 按项目所有者确认的 B4、B5 顺序补齐协议、取消、权限和实际窗口回归，区分单测、打包程序与目标系统实测 |
 | 2026-12-27 | 修订 | [项目协作](../../AGENTS.md)、[构建手册](../playbook/build.md)、[开发 Skill](../../.agents/skills/cliptools-cross-platform/SKILL.md)、[三端验收](../playbook/desktop.md#三端验收) | 按项目所有者确认的 B2 顺序分离构建、版本和打包，增加源码与最终产物核对、失败回滚及符号校验 |
