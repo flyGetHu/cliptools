@@ -1,5 +1,6 @@
 """Provision a verified Blood release and stage only tested packages in GitHub Actions."""
 import argparse
+import json
 import os
 from pathlib import Path
 import platform
@@ -17,6 +18,7 @@ BLOOD = {
     ("Darwin", "arm64"): ("macos-arm64.tar.gz", "092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7"),
     ("Windows", "x86_64"): ("windows-x86_64.zip", "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2"),
 }
+BLOOD_CHECKSUMS_SHA = "6f925021e0c0ad219ad8d4ae40e6b84ec408a920e2566d9ac9fbfc487053af30"
 WINDOWS_INSTALLER = "https://raw.githubusercontent.com/anomalyco/blood/41b020de0f8213cccfbd1d538d937ca0eb4b9c1a/tools/install/install.ps1"
 WINDOWS_INSTALLER_SHA = "d9d321a1b85fa34f6dd2ba8ebcf2ab4229d657381c043e84cebd7d6b281574df"
 
@@ -39,14 +41,18 @@ def setup(target, temp):
     suffix, sha = BLOOD[target]
     name = f"blood-{version}-{suffix}"
     archive = temp / name
-    download(f"https://github.com/anomalyco/blood/releases/download/v{version}/{name}", archive, sha)
+    release = f"https://github.com/anomalyco/blood/releases/download/v{version}"
+    download(f"{release}/{name}", archive, sha)
     home = temp / "blood"
     if target[0] == "Windows":
         # The official installer restores high-precision timestamps in the Windows std store.
+        checksums = temp / "SHA256SUMS.txt"
+        download(f"{release}/SHA256SUMS.txt", checksums, BLOOD_CHECKSUMS_SHA)
         installer = temp / "install-blood.ps1"
         download(WINDOWS_INSTALLER, installer, WINDOWS_INSTALLER_SHA)
         subprocess.run(["pwsh", "-NoProfile", "-File", installer, "-Version", version, "-ArchivePath", archive,
-                        "-ExpectedSha256", sha, "-InstallRoot", home, "-NoPathUpdate", "-SkipDoctor"], check=True)
+                        "-ChecksumsPath", checksums, "-ExpectedSha256", sha, "-InstallRoot", home,
+                        "-NoPathUpdate", "-SkipDoctor"], check=True)
         binary = home / "bin/blood.exe"
     else:
         home.mkdir()
@@ -66,13 +72,21 @@ def package_names(system, version):
 def collect(root, target, dest):
     source = artifacts.source_id(root)
     system, arch = target
+    active = json.loads((root / "build" / artifacts.MANIFEST).read_bytes())
     files = []
     for name in package_names(system, source["version"]):
         package = root / "build" / name
+        receipt = package.with_name(name + ".json")
+        if package.is_symlink() or receipt.is_symlink():
+            raise ValueError(f"Unexpected package link for {name}")
         meta = artifacts.check_package(package, source)
         if (meta["target"]["system"], meta["target"]["arch"]) != (system, arch):
             raise ValueError(f"Unexpected platform for {name}")
-        files.extend([package, package.with_name(name + ".json")])
+        # The installer gets its own set, but must use the exact EXE tested in the ZIP.
+        if system == "Windows" and (not meta["build_id"] or meta["build_id"] != active["build_id"] or
+                                    meta["files"]["cliptools.exe"] != active["files"]["cliptools.exe"]):
+            raise ValueError(f"Windows executable differs from the tested build: {name}")
+        files.extend([package, receipt])
     dest.mkdir()
     for path in files:
         shutil.copyfile(path, dest / path.name)

@@ -33,9 +33,11 @@ python3 scripts/sync_skills.py --check
 
 ## 快速开始
 
-以下示例使用 Python 3 的[统一验收入口](scripts/verify.py)，请先安装完整 Blood 0.0.24、Go 1.26 和 Git。共享测试会编译 C 协议样本，请确保 `clang` 在 PATH 内，或将 `BLOOD_CC` 设为兼容的编译器路径。验收脚本按当前系统构建并测试，不会安装应用或更改版本号。首次构建需要获取锁定的依赖。
+以下示例使用 Python 3 的[统一验收入口](scripts/verify.py)，请先安装完整 Blood 0.0.24、Go 1.26 和 Git。共享测试会编译 C 协议样本，请确保 `clang` 在 PATH 内，或将 `BLOOD_CC` 设为兼容的编译器路径。验收脚本按当前系统构建并测试，不会安装应用或更改版本号。首次构建会按 `package.lock` 下载依赖，再用 `blood pkg fetch --frozen` 离线校验。
 
 只构建当前平台的桌面程序可运行 `python3 scripts/build.py`，Windows 用 `py -3 scripts/build.py`。日常构建和打包都读取 `package.blood` 中的版本。成功后运行 `python3 scripts/build.py check` 核对本地程序、助手和源码。见[构建、版本与分发核对](docs/playbook/build.md)。
+
+[GitHub Actions](.github/workflows/ci.yml) 在发往 `main` 的 PR、手动运行和推送 `vX.Y.Z` 标签时执行三端验收。通过后可在运行页的 Artifacts 下载 Windows x64 便携包和安装器、macOS arm64 DMG、Linux x86_64 压缩包及校验清单。详见[标签发布流程](docs/playbook/build.md#标签发布流程)。
 
 ### macOS
 
@@ -275,6 +277,8 @@ platform/grpc_frame.h    三端共用的 gRPC 请求帧编码
 installer/macos/         原生应用包、登录项清单与 DMG 构建脚本
 platform/linux/          API 窗口、GTK 编辑器、文件选择、HTTP / WebSocket、gRPC 和本机数据保护
 scripts/build.py         三端统一构建、显式版本变更、打包和清单核对
+scripts/dependencies.py  核对 Blood 版本和锁定依赖
+scripts/ci.py            安装固定工具链、核对标签和收集分发包
 scripts/artifacts.py     源码摘要、构建目录锁、成套切换和失败回滚
 scripts/linux.py         使用锁定的 Blood Linux 桌面依赖构建
 platform/mac/            AppKit、剪贴板、编辑器、IPC、钥匙串及网络适配

@@ -4,25 +4,30 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/cliptools-tests.XXXXXXXX")
 tmp=$(cd "$tmp" && pwd -P)
-export CLIPTOOLS_DATA_DIR="$tmp/data"
-mkdir -m 700 "$CLIPTOOLS_DATA_DIR"
-service=com.flygethu.cliptools.http.v1
-account=$(printf %s "$CLIPTOOLS_DATA_DIR" | shasum -a 256 | awk '{print $1}')
-cleanup() {
+trap 'rm -rf "$tmp"' EXIT
+# The Blood test executable and the ad-hoc signed app have different Keychain ACLs.
+# Each binary gets its own directory and account, removed even when a check fails.
+with_account() (
+    service=com.flygethu.cliptools.http.v1
+    export CLIPTOOLS_DATA_DIR="$tmp/$1"
+    shift
+    mkdir -m 700 "$CLIPTOOLS_DATA_DIR"
+    account=$(printf %s "$CLIPTOOLS_DATA_DIR" | shasum -a 256 | awk '{print $1}')
     if security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1; then
-        security delete-generic-password -s "$service" -a "$account" >/dev/null
+        echo "Test account already exists" >&2
+        exit 1
     fi
-    rm -rf "$tmp"
-}
-if security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1; then
-    rmdir "$CLIPTOOLS_DATA_DIR" "$tmp"
-    echo "Test account already exists" >&2
-    exit 1
-fi
-trap cleanup EXIT
+    cleanup_account() {
+        if security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1; then
+            security delete-generic-password -s "$service" -a "$account" >/dev/null
+        fi
+    }
+    trap cleanup_account EXIT
+    "$@"
+)
 blood check
 blood lint
-BLOOD_NO_VERDICT_CACHE=1 blood test
+with_account blood env BLOOD_NO_VERDICT_CACHE=1 blood test
 
 go -C platform/grpc mod verify
 go -C platform/grpc vet ./...
@@ -32,7 +37,7 @@ bash installer/macos/build-app.sh
 python3 scripts/build.py check
 contents=build/cliptools.app/Contents
 install -m 755 "$contents/MacOS/cliptools" "$tmp/cliptools"
-python3 tests/api_workspace.py "$tmp/cliptools"
+with_account data python3 tests/api_workspace.py "$tmp/cliptools"
 
 flags=(-fobjc-arc -std=c23 -Wall -Wextra -Werror -mmacosx-version-min=15.0)
 clang "${flags[@]}" -fsyntax-only platform/mac/*.m

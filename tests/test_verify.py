@@ -31,6 +31,8 @@ class VerificationTest(unittest.TestCase):
             shared = list(verify.commands(system, True))
             desktop = list(verify.commands(system, False))
             self.assertIn([sys.executable, "tests/test_build.py"], shared)
+            for steps in (shared, desktop):
+                self.assertIn([sys.executable, "tests/test_ci.py"], steps)
             self.assertIn([sys.executable, "tests/grpc_frames.py"], shared)
             self.assertIn([sys.executable, "tests/grpc_frames.py"], desktop)
             self.assertEqual("tests/linux/adapter.py" in sum(shared, []), system == "Linux")

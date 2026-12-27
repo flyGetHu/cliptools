@@ -32,6 +32,7 @@ def commands(system, shared):
     yield [PYTHON, "tests/skills/test_sync.py"]
     yield [PYTHON, "tests/test_verify.py"]
     yield [PYTHON, "tests/test_build.py"]
+    yield [PYTHON, "tests/test_ci.py"]
     yield [PYTHON, "tests/grpc_frames.py"]
     if system == "Linux":
         yield [PYTHON, "tests/linux/adapter.py"]
