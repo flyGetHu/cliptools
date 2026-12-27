@@ -76,7 +76,7 @@ test "unreadable primary draft cannot be silently overwritten by recovery or exi
         assert !s.http_draft_blocked.is_empty() && s.http_url == "{{base}}/pending"
         s.http_url = "{{base}}/changed"
         s.http_draft_dirty = true
-        let _ = cliptools.ui.save_drafts(mut s, true)
+        assert cliptools.ui.save_drafts(mut s, true) is .Blocked
         assert std.sys.Fs.read_text(file)? == damaged
         assert cliptools.load_http_work(pending)? == .Some(draft)
     }
@@ -110,7 +110,7 @@ test "history restores the project and a dirty draft keeps its original baseline
         s.api.json_check.value = "43"
         s.api.dirty = true
         s.http_draft_dirty = true
-        assert cliptools.ui.save_drafts(mut s, true)
+        assert cliptools.ui.save_drafts(mut s, true) is .Saved
         let agent = s.api.loaded.clone()
         agent.request.url = "{{base}}/agent"
         let lib = cliptools.http.Library { entries: [agent.clone()] }
@@ -176,7 +176,7 @@ test "workspace restart keeps ordered drafts and current tab but never persists 
         assert cliptools.ui.apply_work_tab(mut s)
         assert s.tabs.active == 1u64 && s.tabs.others.len() == 2u64
         assert s.http_timeout == "0." && s.api.json_check.value == "32"
-        assert cliptools.ui.save_drafts(mut s, true)
+        assert cliptools.ui.save_drafts(mut s, true) is .Saved
         let file = std.path.join(dir, "http_draft.json")
         let disk = std.sys.Fs.read_text(file)?
         assert disk.contains("\"protected\":") && !disk.contains("example.test") && !disk.contains("商城")
@@ -212,13 +212,13 @@ test "tray and HTTP windows recover and replace only their own pending drafts" {
         cliptools.ui.load_drafts(mut tray)
         assert tray.json_recovering && tray.json_text == "42" && !tray.http_recovering && tray.http_url.is_empty()
         tray.http_draft_dirty = true
-        assert cliptools.ui.save_drafts(mut tray, true)
+        assert cliptools.ui.save_drafts(mut tray, true) is .Saved
         assert cliptools.load_http_work(dir)? is .None && cliptools.load_http_work(pending)? == .Some(draft)
         let work = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
         cliptools.ui.load_drafts(mut work)
         assert work.http_recovering && work.http_url == "{{base}}/pending" && work.json_text.is_empty()
         work.json_draft_dirty = true
-        assert cliptools.ui.save_drafts(mut work, true)
+        assert cliptools.ui.save_drafts(mut work, true) is .Saved
         assert cliptools.load_http_work(pending)? is .None
         assert cliptools.load_json_draft(dir)? is .Some(json) && json.text == "42"
     }
@@ -237,7 +237,7 @@ test "a damaged inactive HTTP tab prevents a destructive partial save" {
             cliptools.ui.load_drafts(mut s)
             assert !s.http_draft_blocked.is_empty()
             s.http_draft_dirty = true
-            assert !cliptools.ui.save_drafts(mut s, true)
+            assert cliptools.ui.save_drafts(mut s, true) is .Blocked
             assert std.sys.Fs.read_text(file)? == invalid
         }
     }
@@ -267,10 +267,10 @@ test "invalid JSON drafts protect both files on idle and exit without hiding the
                 assert !s.json_draft_blocked.is_empty() && s.json_text == "123"
                 assert s.json_recovering == bad_primary
                 s.tick_count = 10u64
-                assert !cliptools.ui.save_drafts(mut s, false)
+                assert cliptools.ui.save_drafts(mut s, false) is .Clean
                 s.json_text = "edit"
                 s.json_draft_dirty = true
-                assert !cliptools.ui.save_drafts(mut s, true)
+                assert cliptools.ui.save_drafts(mut s, true) is .Blocked
                 assert std.sys.Fs.read_text(primary_file)? == primary
                 assert std.sys.Fs.read_text(recovery_file)? == recovery
             }
@@ -292,10 +292,81 @@ test "valid empty and unfinished JSON drafts recover over the primary" {
             assert s.json_draft_blocked.is_empty() && s.json_text == value
             assert s.json_recovering && s.json_draft_dirty
             s.tick_count = 10u64
-            assert cliptools.ui.save_drafts(mut s, false)
+            assert cliptools.ui.save_drafts(mut s, false) is .Saved
             assert !s.json_recovering && !s.json_draft_dirty
             assert cliptools.load_json_draft(dir)? is .Some(json) && json.text == value
             assert cliptools.load_json_draft(pending)? is .None
+        }
+    }
+}
+
+test "storage compatibility blocks both HTTP drafts on unsupported protected primary or pending data" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-drafts-schema")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let pending = std.path.join(dir, "pending")
+        std.sys.Fs.make_dir_all(pending)?
+        let main = std.path.join(dir, "http_draft.json")
+        let copy = std.path.join(pending, "http_draft.json")
+        let good = r#"{"request":{"url":"{{base}}/old"}}"#
+        std.sys.Fs.write_atomic(main, std.bytes.of_str(good))?
+        let old = cliptools.load_http_work(dir)? ?? HttpWorkDraft {}
+        assert old.current.request.url == "{{base}}/old" && std.sys.Fs.read_text(main)? == good
+        cliptools.save_http_work(dir, old)?
+        assert cliptools.load_http_work(dir)? == .Some(old) && std.sys.Fs.read_text(main)?.contains("\"protected\"")
+        for payload in [r#"{"version":2,"request":{"url":"{{base}}/new"}}"#,
+            r#"{"version":1,"request":{},"extra":1}"#, r#"{"version":1,"request":{"bodyType":"future"}}"#,
+            r#"{"version":1,"request":{"auth":{"token":"sample","future":true}}}"#,
+            r#"{"version":1,"request":{},"active":0,"others":[{"request":{},"extra":1}]}"#] {
+            let protected = cliptools.http.protect_http_document(payload)?
+            for bad_main in [true, false] {
+                let primary = if bad_main { protected } else { good }
+                let recovery = if bad_main { good } else { protected }
+                std.sys.Fs.write_atomic(main, std.bytes.of_str(primary))?
+                std.sys.Fs.write_atomic(copy, std.bytes.of_str(recovery))?
+                let s = cliptools.ui.State { workspace: true, data_dir: dir.clone() }
+                cliptools.ui.load_drafts(mut s)
+                assert !s.http_draft_blocked.is_empty() && s.http_url == "{{base}}/old"
+                s.http_url = "{{base}}/edit"
+                s.http_draft_dirty = true
+                assert cliptools.ui.save_drafts(mut s, false) is .Blocked
+                assert cliptools.ui.save_drafts(mut s, true) is .Blocked
+                assert std.sys.Fs.read_text(main)? == primary && std.sys.Fs.read_text(copy)? == recovery
+            }
+        }
+    }
+}
+
+test "draft exit only a freshly written recovery copy permits shutdown after primary failure" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-close-pending")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let pending = std.path.join(dir, "pending")
+        for api in [false, true] {
+            let name = if api { "http_draft.json" } else { "json_draft.json" }
+            // Only the main target is occupied, so an exit can still save under pending/.
+            std.sys.Fs.make_dir_all(std.path.join(dir, name))?
+            let s = cliptools.ui.State { workspace: api, data_dir: dir.clone(), http_draft_dirty: api,
+                json_draft_dirty: !api, http_body: "one", json_text: "one" }
+            assert cliptools.ui.save_drafts(mut s, false) is .Failed
+            assert cliptools.ui.save_drafts(mut s, false) is .Deferred
+            assert cliptools.ui.save_drafts(mut s, true) is .RecoveryOnly
+            s.http_body = "two"
+            s.json_text = "two"
+            assert cliptools.ui.save_drafts(mut s, true) is .RecoveryOnly
+            if api {
+                assert cliptools.load_http_work(pending)? is .Some(draft) && draft.current.request.body == "two"
+                assert !std.sys.Fs.read_text(std.path.join(pending, name))?.contains("\"body\"")
+            } else {
+                assert cliptools.load_json_draft(pending)? is .Some(draft) && draft.text == "two"
+            }
+            let file = std.path.join(pending, name)
+            std.sys.Fs.remove(file)?
+            std.sys.Fs.make_dir_all(file)?
+            // Recovering was true, but a stale or inaccessible copy cannot protect new changes.
+            assert cliptools.ui.save_drafts(mut s, true) is .Failed
         }
     }
 }

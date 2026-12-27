@@ -37,8 +37,16 @@ pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                 if !empty { match_keys(mut v, s, matches, selection.index) }
                 search_controls(mut v, t, empty, .WorkTree { action: .Search { value: "" } })
             })
-            if s.tree.search.trim().is_empty() { draw_projects(mut v, s, t, inside) }
-            else { draw_matches(mut v, s, t, inside, matches, selection) }
+            if s.tree.search.trim().is_empty() {
+                v.row("projects", ui.Box { w: .Fill, align: .Center }, { mut v =>
+                    section_label(mut v, "label", "全部项目", t)
+                    v.spacer("gap", .Fill, .Hug)
+                    action_button(mut v, "add", "新建项目", .Ghost, tree_busy(s), .Project { action: .Create { parent: "" } }, dark)
+                })
+                // Blood does not attach input handlers directly to scroll nodes.
+                v.col("area", ui.Box.fill(), { mut v => draw_projects(mut v, s, t, inside) })
+                if !tree_busy(s) { project_context(mut v, "") }
+            } else { draw_matches(mut v, s, t, inside, matches, selection) }
         }
         v.row("tools", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
             if s.api.load_error.is_empty() { api_button(mut v, "manage", "管理项目", .Ghost, .Browse, dark) }
@@ -90,7 +98,7 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
             v.col("empty", ui.Box { w: .Fill, gap: 9.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }, { mut v =>
                 icon_tile(mut v, "symbol", .Folder, accent_ink(s.dark_mode), t.bg)
                 section_label(mut v, "title", "还没有项目", t)
-                small_label(mut v, "hint", "保存请求时可新建项目", t)
+                small_label(mut v, "hint", "新建项目或保存当前请求", t)
                 if !s.http_url.is_empty() {
                     api_button(mut v, "save", "保存当前请求", .Secondary, .Save, s.dark_mode)
                 }
@@ -101,7 +109,7 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
             let indent = tree_indent(branch.depth)
             let root = branch.depth == 0u64
             let key = "folder_${path}"
-            let actions = !busy && (width >= 202.0 || v.hover_within(v.scope_id().child(key)))
+            let actions = !busy && (width - indent >= 202.0 || v.hover_within(v.scope_id().child(key)))
             let can_review = actions && branch.count > 0u64
             let st = row_ink(mut v, t, false)
             v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, style: st, align: .Center, gap: 1.0 }, { mut v =>
@@ -111,19 +119,21 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                     icon(mut v, if branch.collapsed { .ChevronRight } else { .ChevronDown }, t.muted)
                     let face = if root { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
                     let label = text_style(mut v, t.text, 13.0, face)
-                    let buttons = (TREE_ACTION_WIDTH + 1.0) * (if can_review { 2.0 } else if actions { 1.0 } else { 0.0 })
+                    let buttons = (if busy { 0.0 } else { 25.0 }) + (TREE_ACTION_WIDTH + 1.0) * (if can_review { 2.0 } else if actions { 1.0 } else { 0.0 })
                     let name = tree_text(file_basename(path), width - indent - buttons - 34.0)
                     v.text_box("name", name, .Fill, .Fixed { pt: 20.0 }, label)
                     v.describe(ui.SELECTABLE, path.clone())
                 })
                 if can_review { tree_button(mut v, "test", "批测", s.dark_mode, .Review { folder: path.clone() }) }
-                if actions { tree_button(mut v, "new", "新建", s.dark_mode, .New { folder: path.clone() }) }
+                if actions { tree_button(mut v, "new", "+ 请求", s.dark_mode, .New { folder: path.clone() }) }
+                if !busy { project_more(mut v, path, t, 0u64) }
             })
+            if !busy { project_context(mut v, path) }
             if !branch.collapsed {
                 for i in branch.entries {
                     let entry = s.api.library.entries[i]
                     let active = s.api.loaded.path == entry.path
-                    draw_tree_entry(mut v, s, t, entry, active, width, tree_indent(branch.depth + 1u64), false)
+                    draw_tree_entry(mut v, s, t, entry, active, width, tree_indent(branch.depth + 1u64), 0u64)
                 }
             }
         }
@@ -131,7 +141,8 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
 }
 
 priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: cliptools.http.SavedRequest,
-        selected: bool, width: f32, indent: f32, detail: bool) {
+        selected: bool, width: f32, indent: f32, count: u64) {
+    let detail = count > 0u64
     let st = row_ink(mut v, t, selected)
     let method = entry.request.method
     let busy = tree_busy(s)
@@ -149,11 +160,13 @@ priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: clipt
             let color = if busy { t.muted } else if selected { accent_ink(s.dark_mode) } else { t.text }
             let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
             let title = text_style(mut v, color, 12.5, face)
-            let space = width - indent - 70.0
+            let space = width - indent - (if busy { 70.0 } else { 98.0 })
             v.text_box("name", tree_text(file_basename(entry.path), space), .Fill, .Fixed { pt: 20.0 }, title)
             if detail { small_label(mut v, "folder", tree_text(parent_folder(entry.path), space), t) }
         })
+        if !busy { project_more(mut v, entry.path, t, count) }
     })
+    if !busy { project_input(mut v, entry.path, false, count) }
     v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, entry.path.clone())
 }
 
@@ -189,7 +202,7 @@ priv fn draw_matches(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32, mat
     let end = std.num.min(count, selection.first + selection.visible)
     v.col("matches", ui.Box.fill(), { mut v =>
         for i in selection.first..end {
-            draw_tree_entry(mut v, s, t, s.api.library.entries[matches[i]], i == cursor, width, 0.0, true)
+            draw_tree_entry(mut v, s, t, s.api.library.entries[matches[i]], i == cursor, width, 0.0, count)
         }
     })
     v.on_input(|move e| {
@@ -238,12 +251,15 @@ priv fn draw_changes(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                         v.text("status", if update.created { "新增" } else { "更新" }, ink)
                         v.col("case", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
                             let title = text_style(mut v, t.text, 12.5, ui.FACE_MEDIUM)
-                            v.text_box("name", tree_text(file_basename(update.path), width - 52.0), .Fill, .Fixed { pt: 20.0 }, title)
+                            let space = width - (if busy { 52.0 } else { 82.0 })
+                            v.text_box("name", tree_text(file_basename(update.path), space), .Fill, .Fixed { pt: 20.0 }, title)
                             let folder = parent_folder(update.path)
-                            if folder != row.project { small_label(mut v, "folder", tree_text(folder, width - 52.0), t) }
+                            if folder != row.project { small_label(mut v, "folder", tree_text(folder, space), t) }
                         })
-                        v.describe(ui.SELECTABLE, update.path.clone())
+                        if !busy { project_more(mut v, update.path, t, 0u64) }
                     })
+                    if !busy { project_context(mut v, update.path) }
+                    v.describe(ui.SELECTABLE, update.path.clone())
                 }
             })
         }

@@ -5,6 +5,18 @@ pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, u
     if !s.visible || s.feature != FEATURE_SETTINGS {
         s.recording = NO_HOTKEY_SAVE
         s.retention_choice = .None
+        s.confirm_settings_reset = false
+    }
+    if std.mem.take(mut s.settings_recovery) is .Some(action) {
+        let error = try { s.settings.recover(s.macos, action)?; "" } catch { cliptools.SettingsError { message } => message }
+        s.settings_error = error
+        s.settings_message = ""
+        s.confirm_settings_reset = false
+        if s.settings_error.is_empty() {
+            // Ignore all copies made before the settings were restored.
+            sync_recovered_settings(mut s, cliptools.clip_sequence())
+        }
+        changed = true
     }
     if cliptools.recorded_shortcut(s.recording != NO_HOTKEY_SAVE) is .Some(key) {
         let i = s.recording
@@ -42,7 +54,6 @@ pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, u
                         s.hotkey_inputs[which] = value
                         s.hotkeys_dirty = false
                         s.settings_error = ""
-                        s.settings_load_error = ""
                         s.settings_message = "已保存快捷键"
                     }
                 } else {
@@ -72,7 +83,6 @@ pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, u
                 s.settings_message = ""
             } else {
                 s.settings_error = ""
-                s.settings_load_error = ""
                 s.settings_message = "已保存粘贴方式"
             }
         }
@@ -136,4 +146,14 @@ priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost, 
         }
     }
     true
+}
+
+priv fn sync_recovered_settings(mut s: State, sequence: u32) {
+    s.clipboard_seq = sequence
+    s.prune_after = 0i64
+    s.clip_error = ""
+    s.retention_choice = .None
+    s.hotkeys_dirty = true
+    fill_hotkeys(mut s)
+    s.settings_message = if s.settings.settings.paused { "设置已恢复，剪贴板记录仍暂停" } else { "设置已恢复，仅记录新复制的内容" }
 }

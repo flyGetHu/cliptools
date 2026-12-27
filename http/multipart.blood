@@ -78,6 +78,5 @@ pub fn start_multipart(req: BuiltRequest, fields: [Pair], field_name: str, uploa
     let boundary = "----cliptools${id.into_str_lossy()}"
     let body = multipart_body(boundary, fields, field_name, upload)?
     let headers = "${req.headers_blob}Content-Type: multipart/form-data; boundary=$boundary\r\n"
-    cliptools.Platform.http_start(req.method, req.url, headers, body, 1u32, req.timeout_ms.to_u32(),
-        if req.follow_redirects { 1u32 } else { 0u32 }, if req.insecure { 1u32 } else { 0u32 }) == 0i32
+    start_payload(req, headers, body, true)
 }

@@ -76,6 +76,7 @@ static int clip_open(void) {
     }
     return 0;
 }
+uint32_t ct_is_linux(void) { return 0; }
 uint32_t ct_is_macos(void) { return 0; }
 uint32_t ct_clip_capture_blocked(void) { return 0; }
 uint32_t ct_hotkey_code(const uint8_t *name, uint64_t len, uint32_t vk) {

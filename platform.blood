@@ -1,4 +1,4 @@
-/// Native ABI, implemented in platform/win and platform/mac. No OS handles escape the adapters.
+/// Native ABI, implemented by the platform adapters. No OS handles escape the adapters.
 namespace cliptools
 
 pub extern service Platform {
@@ -7,6 +7,7 @@ pub extern service Platform {
     fn vault_close() = "ct_vault_close"
     fn vault_input(kind: u32, mut out: [u8]) -> u64 = "ct_vault_input"
     fn vault_credential(mode: u32, account: [u8], value: [u8], mut out: [u8]) -> u64 = "ct_vault_credential"
+    fn is_linux() -> u32 = "ct_is_linux"
     fn is_macos() -> u32 = "ct_is_macos"
     fn hotkey_code(name: [u8], fallback: u32) -> u32 = "ct_hotkey_code"
     fn clip_capture_blocked() -> u32 = "ct_clip_capture_blocked"
@@ -42,8 +43,10 @@ pub extern service Platform {
     fn record_key(enabled: u32, mut out: [u8]) -> u64 = "ct_record_key"
     fn editor_reading(enabled: u32) = "ct_editor_reading"
     fn editor_hide(index: u32) = "ct_editor_hide"
+    fn editor_detached() -> u32 = "ct_editor_detached"
     fn editor_show(index: u32, x: f32, y: f32, w: f32, h: f32, focus: u32) -> u32 = "ct_editor_show"
     fn editor_take_body_close() -> u32 = "ct_editor_take_body_close"
+    fn editor_pump() = "ct_editor_pump"
     fn editor_dirty(index: u32) -> u32 = "ct_editor_dirty"
     fn editor_read(index: u32, mut out: [u8]) -> u64 = "ct_editor_read"
     fn editor_set(index: u32, reset: u32, data: [u8]) = "ct_editor_set"
@@ -373,15 +376,6 @@ pub fn tray_poll() -> i32 needs { Platform } {
 
 pub fn tray_stop() needs { Platform } {
     Platform.tray_stop()
-}
-
-pub fn http_start_raw(method: str, url: str, headers_blob: str, body: str, has_body: bool, timeout_ms: u64, follow: bool, insecure: bool) -> bool needs { Platform } {
-    let mb = std.bytes.of_str(method)
-    let ub = std.bytes.of_str(url)
-    let hb = std.bytes.of_str(headers_blob)
-    let bb = std.bytes.of_str(body)
-    let rc = Platform.http_start(mb, ub, hb, bb, if has_body { 1u32 } else { 0u32 }, timeout_ms.to_u32(), if follow { 1u32 } else { 0u32 }, if insecure { 1u32 } else { 0u32 })
-    rc == 0i32
 }
 
 pub fn http_poll_state() -> i32 needs { Platform } {

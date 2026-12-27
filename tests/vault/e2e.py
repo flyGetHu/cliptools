@@ -21,7 +21,8 @@ def test(helper, cli, interop, npm, temp):
     directory = root / "local"
     project = root / "demo with spaces"
     project.mkdir()
-    env = dict(os.environ, CLIPTOOLS_DATA_DIR=str(directory))
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env["CLIPTOOLS_DATA_DIR"] = str(directory)
     env.pop("CLIPTOOLS_VAULT_TOKEN", None)
     key, value = secrets.token_urlsafe(25), secrets.token_urlsafe(22)
     procs = []
@@ -56,7 +57,9 @@ def test(helper, cli, interop, npm, temp):
 
         rpc("initialize", protocolVersion="2025-11-25")
         write(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
-        assert len(rpc("tools/list")["tools"]) == 9
+        names = {t["name"] for t in rpc("tools/list")["tools"]}
+        assert len(names) == 9 and "secret_get" in names
+        assert names.isdisjoint({"list_requests", "save_request", "authorize", "project_environment"})
 
         def call(tool, fail=False, **arguments):
             reply = rpc("tools/call", name=tool, arguments=arguments)
@@ -77,7 +80,10 @@ def test(helper, cli, interop, npm, temp):
         assert path.exists()
         assert "error" in owner("create", value=key)
         bad = mcp(secrets.token_urlsafe())
+        before = path.read_bytes()
         bad("secret_list", fail=True)
+        bad("secret_set", fail=True, name="denied", revision=result["revision"], value=value)
+        assert path.read_bytes() == before
         token = owner("authorize")["value"]
         call = mcp(token)
         rev = call("secret_list")["revision"]
@@ -89,11 +95,14 @@ def test(helper, cli, interop, npm, temp):
         assert value not in str(first)
         for _ in range(3):
             assert call("secret_get", id=uid)["value"] == value
+        before = path.read_bytes()
+        call("save_request", fail=True)
         call("secret_set", id=uid, value="test", revision=rev, fail=True)
         call("secret_set", id=uid, revision=saved["revision"], fail=True)
         call("secret_set", id=uid, value="", revision=saved["revision"], fail=True)
         call("secret_get", id=uid, op="authorize", fail=True)
         call("secret_get", id=uid, personal=True, fail=True)
+        assert path.read_bytes() == before and not (directory / "http_library.json").exists()
         b = {
             "id": uid,
             "project": "demo",
@@ -197,7 +206,8 @@ def test(helper, cli, interop, npm, temp):
             print(
                 "PASS npm run dev reads ordinary .env settings and the injected secret with no plaintext output"
             )
-        subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+        subprocess.run(["git", "init", "-q"], cwd=project, env=env, check=True)
+        (project / ".gitignore").write_text("!.env.local\n")
         assert cli_run("env", "--output", ".env.local").returncode
         (project / ".gitignore").write_text(".env.local\n.env\n")
         assert cli_run("env", "--output", ".env").returncode

@@ -49,7 +49,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             v.text("json_blocked", s.json_draft_blocked, err_st)
         } else if s.json_retry_at > 0u64 {
             let err_st = error_style(mut v, s.dark_mode)
-            v.text("json_persist_error", "JSON 草稿未保存，请检查目录权限或文件占用。将自动重试。", err_st)
+            v.text("json_persist_error", "JSON 草稿保存未完成，正在重试。请检查目录权限或文件占用。", err_st)
         }
         if s.finding {
             v.row("find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>

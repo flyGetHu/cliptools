@@ -122,6 +122,10 @@ static void test_grpc(void) {
     start(@"GRPC", grpc, @"", slow, NO);
     await_response(0);
     assert(flags[0] == 4 && [body_text() containsString:@"DeadlineExceeded"]);
+    timeoutMS = 3000;
+    start(@"GRPC", grpc, @"", nil, NO);
+    await_response(0);
+    assert(flags[0] == 0 && [body_text() containsString:@"SERVING"]);
     int status = 0;
     assert(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
     puts("gRPC reflection, local schema, cancellation, deadline and child cleanup passed");

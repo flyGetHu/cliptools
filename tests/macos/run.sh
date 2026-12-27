@@ -4,25 +4,43 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/cliptools-tests.XXXXXXXX")
 tmp=$(cd "$tmp" && pwd -P)
-export CLIPTOOLS_DATA_DIR="$tmp/data"
-mkdir -m 700 "$CLIPTOOLS_DATA_DIR"
-service=com.flygethu.cliptools.http.v1
-account=$(printf %s "$CLIPTOOLS_DATA_DIR" | shasum -a 256 | awk '{print $1}')
-cleanup() {
+trap 'rm -rf "$tmp"' EXIT
+# The Blood test executable and the ad-hoc signed app have different Keychain ACLs.
+# Each binary gets its own directory and account, removed even when a check fails.
+with_account() (
+    service=com.flygethu.cliptools.http.v1
+    export CLIPTOOLS_DATA_DIR="$tmp/$1"
+    shift
+    mkdir -m 700 "$CLIPTOOLS_DATA_DIR"
+    account=$(printf %s "$CLIPTOOLS_DATA_DIR" | shasum -a 256 | awk '{print $1}')
     if security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1; then
-        security delete-generic-password -s "$service" -a "$account" >/dev/null
+        echo "Test account already exists" >&2
+        exit 1
     fi
-    rm -rf "$tmp"
-}
-if security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1; then
-    rmdir "$CLIPTOOLS_DATA_DIR" "$tmp"
-    echo "Test account already exists" >&2
-    exit 1
-fi
-trap cleanup EXIT
+    cleanup_account() {
+        if security find-generic-password -s "$service" -a "$account" >/dev/null 2>&1; then
+            security delete-generic-password -s "$service" -a "$account" >/dev/null
+        fi
+    }
+    trap cleanup_account EXIT
+    "$@"
+)
 blood check
 blood lint
-BLOOD_NO_VERDICT_CACHE=1 blood test
+with_account blood env BLOOD_NO_VERDICT_CACHE=1 blood test --fail-fast
+
+go -C platform/grpc mod verify
+go -C platform/grpc vet ./...
+go -C platform/grpc test -count=1 ./...
+if [[ "${1:-}" == --shared ]]; then exit 0; fi
+bash installer/macos/build-app.sh
+python3 scripts/build.py check
+contents=build/cliptools.app/Contents
+# A binary extracted from a signed .app loses the Info.plist and resource seal
+# that Keychain checks when it creates the ACL for the first saved request.
+ditto build/cliptools.app "$tmp/cliptools.app"
+codesign --verify --strict --deep "$tmp/cliptools.app"
+with_account data python3 tests/api_workspace.py "$tmp/cliptools.app/Contents/MacOS/cliptools"
 
 flags=(-fobjc-arc -std=c23 -Wall -Wextra -Werror -mmacosx-version-min=15.0)
 clang "${flags[@]}" -fsyntax-only platform/mac/*.m
@@ -35,9 +53,5 @@ done
 # The isolated paste simulation has no link to AppKit, AX or CoreGraphics.
 clang "${flags[@]}" -fblocks tests/macos/paste.m -framework Foundation -o "$tmp/paste"
 "$tmp/paste"
-go -C platform/grpc mod verify
-go -C platform/grpc vet ./...
-go -C platform/grpc test ./...
-go -C platform/grpc build -mod=readonly -buildvcs=false -trimpath -o "$tmp/vault-helper" .
-python3 tests/vault/e2e.py "$tmp/vault-helper"
+python3 tests/vault/e2e.py "$contents/Helpers/cliptools-grpc" "$contents/MacOS/cliptools"
 python3 tests/macos/transport.py

@@ -116,7 +116,8 @@ priv fn api_help(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         help_row(mut v, "move", "选择历史 / 加载到编辑器", key_hint(mac, "↑ ↓  /  Enter"), t)
         help_row(mut v, "delete", "删除选中的历史记录", key_hint(mac, "Ctrl+Shift+D"), t)
     }
-    help_row(mut v, "back", "返回或最小化窗口", "Esc", t)
+    help_row(mut v, "projects", "新建、重命名或删除项目库条目", "右键 / …", t)
+    help_row(mut v, "back", if s.linux { "返回上一级" } else { "返回或最小化窗口" }, "Esc", t)
     if mac { help_row(mut v, "close", "关闭窗口，保留草稿", "⇧⌘W", t) }
     help_group(mut v, "editor", "请求编辑器", t)
     help_row(mut v, "send", "发送请求", key_hint(mac, "Ctrl+Enter"), t)

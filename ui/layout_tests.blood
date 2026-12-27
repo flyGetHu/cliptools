@@ -1,6 +1,7 @@
 namespace cliptools.ui
 
 priv fn draw_test_panel(s: State, mut v: ui.View<Msg>) {
+    if s.workspace { root_test_draw(s, mut v); return }
     v.col("root", ui.Box.fill(), { mut v => draw_app(s, mut v) })
 }
 
@@ -56,8 +57,8 @@ test "API project tools stay reachable once when the sidebar collapses" {
     let s = State { feature: FEATURE_HTTP, workspace: true, macos: true }
     let w = ui.Scene.new<Msg>(1000.0, 700.0)
     let shell = ui.FakeShell {}
-    let tree = ui.key("root").child("workspace").child("work_tree")
-    let footer = ui.key("root").child("work_status")
+    let tree = workspace_root().child("workspace").child("work_tree")
+    let footer = workspace_root().child("work_status")
     for collapsed in [false, true] {
         s.work.collapsed = collapsed
         w.invalidate()

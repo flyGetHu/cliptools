@@ -29,6 +29,18 @@ $pdb = Join-Path $folder 'cliptools.pdb'
 if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $pdb)) {
     throw "Missing local symbol archive for $build."
 }
+$manifestPath = Join-Path $folder 'cliptools-build.json'
+if (Test-Path -LiteralPath $manifestPath) {
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.schema -ne 1 -or $manifest.build_id -ne $build -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $manifest.files.'cliptools.exe' -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $pdb).Hash -ne $manifest.files.'cliptools.pdb') {
+        throw "Symbol archive does not match the build manifest for $build."
+    }
+    Write-Output "Source SHA-256 $($manifest.source.sha256)"
+} else {
+    Write-Warning 'Legacy symbol archive without a build manifest.'
+}
 $symbolizer = (Get-Command llvm-symbolizer.exe -CommandType Application).Source
 Write-Output "Build $build"
 & $symbolizer --relative-address "--obj=$exe" @offsets

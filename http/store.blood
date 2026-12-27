@@ -160,94 +160,78 @@ pub fn u64_of(value: cliptools.json.Value) -> Option<u64> {
     }
 }
 
-priv fn pair_from_json(value: cliptools.json.Value) -> Option<Pair> {
-    match value {
-        .Object { .. } => {
-            let pair = Pair {}
-            if field_of(value, "name") is .Some(v) {
-                if str_of(v) is .Some(s) { pair.name = s }
-            }
-            if field_of(value, "value") is .Some(v) {
-                if str_of(v) is .Some(s) { pair.value = s }
-            }
-            if field_of(value, "enabled") is .Some(v) {
-                if bool_of(v) is .Some(b) { pair.enabled = b }
-            }
-            .Some(pair)
-        }
-        _ => .None
-    }
-}
-
-pub fn pairs_from_json(value: cliptools.json.Value) -> Vec<Pair> {
+priv fn decode_pairs(value: cliptools.json.Value) -> Option<Vec<Pair>> {
+    let .Array { items } = value else { return .None }
     let rows: Vec<Pair> = []
-    match value {
-        .Array { items } => {
-            for item in items {
-                if pair_from_json(item) is .Some(pair) { rows.push(pair) }
+    for item in items {
+        let .Object { fields } = item else { return .None }
+        let pair = Pair {}
+        for field in fields {
+            match field.key {
+                "name" => pair.name = str_of(field.value) ?? return .None
+                "value" => pair.value = str_of(field.value) ?? return .None
+                "enabled" => pair.enabled = bool_of(field.value) ?? return .None
+                _ => return .None
             }
         }
-        _ => ()
+        rows.push(pair)
     }
-    rows
+    .Some(rows)
 }
 
-pub fn request_from_json(value: cliptools.json.Value) -> Option<HttpRequest> {
-    match value {
-        .Object { .. } => {
-            let request = HttpRequest {}
-            if field_of(value, "method") is .Some(v) {
-                if str_of(v) is .Some(s) { request.method = s }
+priv fn decode_auth(value: cliptools.json.Value) -> Option<Auth> {
+    let .Object { fields } = value else { return .None }
+    let auth = Auth {}
+    for field in fields {
+        let text = str_of(field.value) ?? return .None
+        match field.key {
+            "kind" => {
+                auth.kind = auth_kind_from_name(text)
+                if auth_kind_name(auth.kind) != text { return .None }
             }
-            if field_of(value, "url") is .Some(v) {
-                if str_of(v) is .Some(s) { request.url = s }
-            }
-            if field_of(value, "query") is .Some(v) { request.query = pairs_from_json(v) }
-            if field_of(value, "headers") is .Some(v) { request.headers = pairs_from_json(v) }
-            if field_of(value, "bodyType") is .Some(v) {
-                if str_of(v) is .Some(s) { request.body_type = body_type_from_name(s) }
-            }
-            if field_of(value, "body") is .Some(v) {
-                if str_of(v) is .Some(s) { request.body = s }
-            }
-            if field_of(value, "fileField") is .Some(field) {
-                if str_of(field) is .Some(name) { request.file_field = name }
-            }
-            if field_of(value, "form") is .Some(v) { request.form = pairs_from_json(v) }
-            if field_of(value, "auth") is .Some(v) {
-                match v {
-                    .Object { .. } => {
-                        if field_of(v, "kind") is .Some(kind_value) {
-                            if str_of(kind_value) is .Some(s) { request.auth.kind = auth_kind_from_name(s) }
-                        }
-                        if field_of(v, "username") is .Some(user_value) {
-                            if str_of(user_value) is .Some(s) { request.auth.username = s }
-                        }
-                        if field_of(v, "password") is .Some(pass_value) {
-                            if str_of(pass_value) is .Some(s) { request.auth.password = s }
-                        }
-                        if field_of(v, "token") is .Some(token_value) {
-                            if str_of(token_value) is .Some(s) { request.auth.token = s }
-                        }
-                    }
-                    _ => ()
-                }
-            }
-            if field_of(value, "timeoutMs") is .Some(v) {
-                if u64_of(v) is .Some(n) {
-                    if n >= 100u64 && n <= 300000u64 { request.timeout_ms = n }
-                }
-            }
-            if field_of(value, "followRedirects") is .Some(v) {
-                if bool_of(v) is .Some(b) { request.follow_redirects = b }
-            }
-            if field_of(value, "insecure") is .Some(v) {
-                if bool_of(v) is .Some(b) { request.insecure = b }
-            }
-            .Some(request)
+            "username" => auth.username = text
+            "password" => auth.password = text
+            "token" => auth.token = text
+            _ => return .None
         }
-        _ => .None
     }
+    .Some(auth)
+}
+
+// Missing keys retain the single-request legacy defaults. An unknown key or
+// enum would be silently dropped by request_to_json on the next autosave.
+pub fn request_from_json(value: cliptools.json.Value) -> Option<HttpRequest> {
+    let .Object { fields } = value else { return .None }
+    let request = HttpRequest {}
+    for field in fields {
+        match field.key {
+            "method" => request.method = str_of(field.value) ?? return .None
+            "url" => request.url = str_of(field.value) ?? return .None
+            "query" => request.query = decode_pairs(field.value) ?? return .None
+            "headers" => request.headers = decode_pairs(field.value) ?? return .None
+            "bodyType" => {
+                let name = str_of(field.value) ?? return .None
+                request.body_type = body_type_from_name(name)
+                if body_type_name(request.body_type) != name { return .None }
+            }
+            "body" => request.body = str_of(field.value) ?? return .None
+            "fileField" => request.file_field = str_of(field.value) ?? return .None
+            "form" => request.form = decode_pairs(field.value) ?? return .None
+            "auth" => request.auth = decode_auth(field.value) ?? return .None
+            "timeoutMs" => {
+                // The editor stores 0 alongside timeoutText for an unfinished input.
+                // Send and MCP validation enforce the actual timeout range.
+                let .Number { value: raw } = field.value else { return .None }
+                let ms = std.text.parse_u64(raw) ?? return .None
+                if ms != 0u64 && (ms < 100u64 || ms > 300000u64) { return .None }
+                if ms != 0u64 { request.timeout_ms = ms }
+            }
+            "followRedirects" => request.follow_redirects = bool_of(field.value) ?? return .None
+            "insecure" => request.insecure = bool_of(field.value) ?? return .None
+            _ => return .None
+        }
+    }
+    .Some(request)
 }
 
 priv fn entry_to_json(entry: HttpHistoryEntry) -> str {
@@ -270,6 +254,7 @@ priv fn entry_to_json(entry: HttpHistoryEntry) -> str {
 priv fn entry_from_json(value: cliptools.json.Value) -> Option<HttpHistoryEntry> {
     match value {
         .Object { .. } => {
+            if !value.only_keys(["id", "favorite", "createdAt", "savedAt", "request", "context"]) { return .None }
             let entry = HttpHistoryEntry { context: context_from_json(value) ?? return .None }
             if field_of(value, "id") is .Some(v) {
                 if i64_of(v) is .Some(n) { entry.id = n }
@@ -348,6 +333,7 @@ priv fn persist(store: HttpStore) needs { std.sys.Fs, cliptools.Platform } fails
 }
 
 priv fn HttpStore.load(mut store: HttpStore, value: cliptools.json.Value) fails { HttpStoreError } {
+    if !value.only_keys(["version", "entries"]) { fail invalid_document() }
     if value is .Object { fields } {
         for field in fields {
             if field.key != "entries" { continue }

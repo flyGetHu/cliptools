@@ -60,7 +60,7 @@ test "root flow project search and favorite follow visible controls on either pl
                 let w = ui.Scene.new<Msg>(width, 676.0)
                 let shell = ui.FakeShell {}
                 let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-                let hint = w.rect_of(ui.key("root").child("work_status").child("search")) is .Some(_)
+                let hint = w.rect_of(workspace_root().child("work_status").child("search")) is .Some(_)
                 let search = width < 900.0 || mode == HTTP_LIST_RESPONSE
                 assert hint == search
                 w.input_with(mut s, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
@@ -186,5 +186,153 @@ test "root flow toolbar keeps settings reachable with long custom Windows shortc
             assert settings.w > 0.0 && hide.w > 0.0 && hide.x + hide.w <= width
             assert visible == (width >= 780.0 && (!custom || width >= 1080.0))
         }
+    }
+}
+
+test "privacy settings repair actions cancel with Escape and skip all copies from the paused interval" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-settings-ui")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "settings.json")
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(""))?
+        let s = new_state(cliptools.Store {}, cliptools.SettingsStore.open(dir, false))
+        s.clipboard_seq = 10u32
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .ToggleCapture, mut cmds)
+        assert !s.capture_toggle && capture_suspended(s)
+        update(mut s, .OpenSettings, mut cmds)
+        update(mut s, .AskSettingsReset, mut cmds)
+        assert s.confirm_settings_reset
+        update(mut s, .Escape, mut cmds)
+        update(mut s, .ResetSettings, mut cmds)
+        assert !s.confirm_settings_reset && s.settings_recovery.is_none() && s.feature == FEATURE_SETTINGS
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(r#"{"clipboardPaused":false,"pluginHotkeys":{"com.cliptools.json":"alt+f7"}}"#))?
+        update(mut s, .ReloadSettings, mut cmds)
+        assert s.settings_recovery == .Some(cliptools.SettingsRecovery.Reload)
+        s.settings.recover(false, .Reload)?
+        sync_recovered_settings(mut s, 42u32)
+        assert !capture_suspended(s) && s.clipboard_seq == 42u32 && s.store.entries.is_empty()
+        assert s.hotkeys_dirty && s.hotkey_inputs[1] == shortcut_label("alt+f7")
+    }
+}
+
+test "draft exit blocks dual failure for both windows, consumes the last edit and retries before approval" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-close-failed")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        for api in [true, false] {
+            let root = std.path.join(dir, if api { "api" } else { "panel" })
+            std.sys.Fs.write_atomic(root, std.bytes.of_str("unavailable"))?
+            let s = State { workspace: api, data_dir: root.clone(), visible: api,
+                feature: if api { FEATURE_HTTP } else { FEATURE_JSON } }
+            let cmds = ui.Cmds.new<Msg>()
+            update(mut s, .DiscardAndQuit, mut cmds)
+            assert s.exit_state is .Running
+            update(mut s, .QuitApp, mut cmds)
+            // Native editors can deliver their last change after the shell's close message.
+            if api { update(mut s, .HttpBodyChanged { value: "latest" }, mut cmds) }
+            else { update(mut s, .JsonTextChanged { value: "latest" }, mut cmds) }
+            assert s.exit_state is .Requested
+            assert draft_turn(mut s)
+            assert s.exit_state is .Unsaved && s.visible && std.sys.Fs.read_text(root)? == "unavailable"
+            if api { assert s.http_draft_dirty && s.http_retry_at > 0u64 && !s.http_recovering }
+            else { assert s.json_draft_dirty && s.json_retry_at > 0u64 && !s.json_recovering }
+            update(mut s, .QuitApp, mut cmds)
+            assert draft_turn(mut s) && s.exit_state is .Unsaved
+            update(mut s, .Escape, mut cmds)
+            assert s.exit_state is .Running && s.visible
+            assert (if api { s.http_body } else { s.json_text }) == "latest"
+            std.sys.Fs.remove(root)?
+            std.sys.Fs.make_dir_all(root)?
+            update(mut s, .QuitApp, mut cmds)
+            assert draft_turn(mut s) && s.exit_state is .Approved
+            let next = State { workspace: api, data_dir: root.clone() }
+            load_drafts(mut next)
+            assert (if api { next.http_body } else { next.json_text }) == "latest"
+        }
+    }
+}
+
+test "draft exit requires explicit discard and hides send and editing shortcuts while prompting" {
+    for api in [true, false] {
+        let s = State { workspace: api, feature: if api { FEATURE_HTTP } else { FEATURE_JSON }, exit_state: .Unsaved }
+        let scene = ui.Scene.new<Msg>(if api { 740.0 } else { 560.0 }, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let actions = ui.key("exit").child("card").child("actions")
+        let discard = scene.rect_of(actions.child("discard")) ?? ui.Rect.zero()
+        let retry = scene.rect_of(actions.child("retry")) ?? ui.Rect.zero()
+        assert retry.w > 0.0 && discard.w > 0.0 && retry.x + retry.w <= discard.x
+        assert discard.x + discard.w <= (if api { 740.0 } else { 560.0 })
+        scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+        assert s.exit_state is .Unsaved && !s.http_pending_send
+        scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+        assert s.exit_state is .Running
+        s.exit_state = .Unsaved
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, retry)
+        assert s.exit_state is .Requested
+        s.exit_state = .Unsaved
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, discard)
+        assert s.exit_state is .Approved
+    }
+}
+
+test "draft exit distinguishes a blocked original from a stored recovery file with no new edits" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-close-blocked")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let pending = std.path.join(dir, "pending")
+        let original = std.path.join(dir, "json_draft.json")
+        std.sys.Fs.write_atomic(original, std.bytes.of_str("broken"))?
+        cliptools.save_json_draft(pending, "recovered", "", .None)?
+        let s = State { data_dir: dir.clone() }
+        load_drafts(mut s)
+        assert s.json_recovering && !s.json_draft_blocked.is_empty()
+        assert save_drafts(mut s, true) is .Clean
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut s, .JsonTextChanged { value: "modified" }, mut cmds)
+        update(mut s, .QuitApp, mut cmds)
+        assert draft_turn(mut s) && s.exit_state is .Unsaved
+        assert std.sys.Fs.read_text(original)? == "broken"
+        assert cliptools.load_json_draft(pending)? is .Some(data) && data.text == "recovered"
+    }
+}
+
+test "privacy settings at minimum size offer repair and a separate reset confirmation on both panel layouts" {
+    for macos in [true, false] {
+        let s = State { macos }
+        s.settings.load_error = "设置读取失败，已暂停记录。修复 settings.json 后重新读取，或备份并重置。"
+        s.settings.settings.paused = true
+        let scene = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let search = ui.key("root").child("clip").child("clip_search_row")
+        assert scene.rect_of(search.child("pause")).is_none()
+        let repair = scene.rect_of(search.child("repair")) ?? ui.Rect.zero()
+        assert repair.w > 0.0 && repair.x + repair.w <= 560.0
+        click_test_button(mut scene, mut s, repair)
+        assert s.feature == FEATURE_SETTINGS
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let view = ui.key("root").child("settings_view")
+        let card = view.child("recovery")
+        assert scene.rect_of(view.child("preferences")).is_none()
+        let actions = card.child("actions")
+        let reset = scene.rect_of(actions.child("reset")) ?? ui.Rect.zero()
+        assert reset.w > 0.0 && reset.x + reset.w <= 560.0 && reset.y + reset.h <= 480.0
+        assert scene.rect_of(actions.child("reload")).is_some()
+        click_test_button(mut scene, mut s, reset)
+        assert s.confirm_settings_reset && s.settings_recovery.is_none()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let confirm = scene.rect_of(card.child("confirm").child("confirm")) ?? ui.Rect.zero()
+        assert confirm.w > 0.0 && confirm.x + confirm.w <= 560.0 && confirm.y + confirm.h <= 480.0
+        click_test_button(mut scene, mut s, confirm)
+        assert s.settings_recovery == .Some(cliptools.SettingsRecovery.Reset)
     }
 }

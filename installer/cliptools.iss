@@ -1,13 +1,8 @@
 ; Inno Setup installer script for cliptools (per-user install, no admin required).
-; Build with installer\build-installer.ps1, which injects the application icon
-; and JetBrains Mono (SIL OFL 1.1) PE resources into build\cliptools.exe first.
-
+; Only consume the fully injected executable from this build attempt.
 #define AppName "cliptools"
-#ifndef AppVersion
-  #define AppVersion "0.1.0"
-#endif
-#ifndef AppVersionQuad
-  #define AppVersionQuad "0.1.0.0"
+#ifndef StageDir
+  #error Run package.cmd to supply an isolated staging directory
 #endif
 
 [Setup]
@@ -22,7 +17,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir=..\build
+OutputDir={#StageDir}
 OutputBaseFilename=cliptools-{#AppVersion}-setup
 SetupIconFile=..\platform\win\cliptools.ico
 UninstallDisplayIcon={app}\cliptools.exe
@@ -45,7 +40,7 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\build\cliptools.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\cliptools.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\cliptools"; Filename: "{app}\cliptools.exe"; IconFilename: "{app}\cliptools.exe"

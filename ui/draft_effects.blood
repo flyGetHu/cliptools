@@ -101,7 +101,7 @@ pub fn load_drafts(mut s: State) needs { std.sys.Fs, cliptools.Platform } {
         if json_filter_active(s) { json_apply_filter(mut s) }
         else { validate_json_live(mut s) }
     }
-    s.json_draft_dirty = s.json_recovering
+    s.json_draft_dirty = s.json_recovering && s.json_draft_blocked.is_empty()
 }
 
 priv fn load_work_drafts(mut s: State, recovery: str) needs { std.sys.Fs, cliptools.Platform } {
@@ -112,7 +112,7 @@ priv fn load_work_drafts(mut s: State, recovery: str) needs { std.sys.Fs, clipto
     s.http_recovering = pending is .Some(_)
     if pending is .Some(work) { restore_work(mut s, work) }
     else if primary is .Some(work) { restore_work(mut s, work) }
-    s.http_draft_dirty = s.http_recovering
+    s.http_draft_dirty = s.http_recovering && s.http_draft_blocked.is_empty()
 }
 
 priv fn due(s: State, deadline: u64, retry: u64, closing: bool) -> bool {
@@ -159,31 +159,86 @@ priv fn finish_recovery(s: State, file: str) -> bool needs { std.sys.Fs } {
     catch { std.sys.IoError { .. } => false }
 }
 
-pub fn save_drafts(mut s: State, closing: bool) -> bool needs { std.sys.Fs, cliptools.Platform } {
-    let changed = false
-    if s.workspace && s.http_draft_blocked.is_empty() &&
-        s.http_draft_dirty && due(s, s.http_draft_due, s.http_retry_at, closing) {
-        // Update an existing recovery copy before the main file, so a failed
-        // cleanup can never cause older content to win on the next launch.
-        let staged = !s.http_recovering || write_http(s, pending_dir(s))
-        let saved = staged && write_http(s, s.data_dir)
-        let done = saved && (!s.http_recovering || finish_recovery(s, "http_draft.json"))
+@derive(Copy, Eq, Show)
+pub enum DraftSave {
+    Clean
+    Deferred
+    Blocked
+    Saved
+    RecoveryOnly
+    CleanupPending
+    Failed
+}
+
+priv fn draft_is_durable(result: DraftSave) -> bool {
+    result is .Clean || result is .Saved || result is .RecoveryOnly || result is .CleanupPending
+}
+
+priv fn write_current(s: State, dir: str) -> bool needs { std.sys.Fs, cliptools.Platform } {
+    if s.workspace { write_http(s, dir) } else { write_json(s, dir) }
+}
+
+// A pre-existing pending file wins at startup. Refresh it first, otherwise
+// even a successful primary write could roll back the latest edits.
+priv fn persist_current(s: State, recovering: bool, closing: bool) -> DraftSave needs { std.sys.Fs, cliptools.Platform } {
+    if recovering && !write_current(s, pending_dir(s)) { return .Failed }
+    if !write_current(s, s.data_dir) {
+        if recovering || (closing && write_current(s, pending_dir(s))) { return .RecoveryOnly }
+        return .Failed
+    }
+    let name = if s.workspace { "http_draft.json" } else { "json_draft.json" }
+    if recovering && !finish_recovery(s, name) { return .CleanupPending }
+    .Saved
+}
+
+priv fn draft_blocked(s: State) -> bool {
+    if s.workspace { !s.http_draft_blocked.is_empty() } else { !s.json_draft_blocked.is_empty() }
+}
+
+pub fn save_drafts(mut s: State, closing: bool) -> DraftSave needs { std.sys.Fs, cliptools.Platform } {
+    let dirty = if s.workspace { s.http_draft_dirty } else { s.json_draft_dirty }
+    if !dirty { return .Clean }
+    if draft_blocked(s) { return .Blocked }
+    let deadline = if s.workspace { s.http_draft_due } else { s.json_draft_due }
+    let retry = if s.workspace { s.http_retry_at } else { s.json_retry_at }
+    if !due(s, deadline, retry, closing) { return .Deferred }
+    let recovering = if s.workspace { s.http_recovering } else { s.json_recovering }
+    let result = persist_current(s, recovering, closing)
+    let done = result is .Saved
+    let next = if done { 0u64 } else { s.tick_count + RETRY_TICKS }
+    // Keep tracking an older pending file if its update failed. Its mere
+    // presence does not mean that the current buffer is safe to discard.
+    let pending = !done && (recovering || result is .RecoveryOnly)
+    if s.workspace {
         s.http_draft_dirty = !done
-        s.http_retry_at = if done { 0u64 } else { s.tick_count + RETRY_TICKS }
-        if done { s.http_recovering = false }
-        else if closing && !s.http_recovering { s.http_recovering = write_http(s, pending_dir(s)) }
-        changed = true
-    }
-    if !s.workspace && s.json_draft_blocked.is_empty() &&
-        s.json_draft_dirty && due(s, s.json_draft_due, s.json_retry_at, closing) {
-        let staged = !s.json_recovering || write_json(s, pending_dir(s))
-        let saved = staged && write_json(s, s.data_dir)
-        let done = saved && (!s.json_recovering || finish_recovery(s, "json_draft.json"))
+        s.http_retry_at = next
+        s.http_recovering = pending
+    } else {
         s.json_draft_dirty = !done
-        s.json_retry_at = if done { 0u64 } else { s.tick_count + RETRY_TICKS }
-        if done { s.json_recovering = false }
-        else if closing && !s.json_recovering { s.json_recovering = write_json(s, pending_dir(s)) }
-        changed = true
+        s.json_retry_at = next
+        s.json_recovering = pending
     }
-    changed
+    result
+}
+
+// Closing is a request until the latest native input has been drained and
+// the save outcome is known. A forced runner stop has no UI left to prompt.
+priv fn draft_turn(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
+    if s.exit_state is .Approved || s.exit_state is .Unsaved { return false }
+    let closing = s.exit_state is .Requested
+    let result = save_drafts(mut s, closing)
+    if !closing {
+        return !(result is .Clean || result is .Deferred || result is .Blocked)
+    }
+    if draft_is_durable(result) {
+        s.exit_state = .Approved
+    } else {
+        s.exit_state = .Unsaved
+        s.confirm_quit = false
+        s.visible = true
+        s.focus_pending = !s.workspace
+        s.focus_field_ticks = 0u64
+        s.vault.shown = ""
+    }
+    true
 }

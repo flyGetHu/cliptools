@@ -12,6 +12,8 @@
 #include <wctype.h>
 #include "win_panel.h"
 
+float ct_panel_scale(void);
+
 enum { SOURCE, PREVIEW, SECRET, BODY, DIFF, VISIT, SLOT_COUNT };
 typedef struct {
     HWND edit, gutter, frame;
@@ -205,7 +207,8 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             }
         }
     }
-    if (m==WM_LBUTTONDOWN && GetFocus()!=h) SetFocus(h);
+    // Blood dispatches all mouse buttons. Only return focus from the native editor.
+    if ((m==WM_LBUTTONDOWN || m==WM_RBUTTONDOWN) && GetFocus()!=h) SetFocus(h);
     if (recording) {
         if (m==WM_KEYDOWN || m==WM_SYSKEYDOWN || m==WM_HOTKEY) {
             record_key(m==WM_HOTKEY ? HIWORD(lp) : (UINT)wp);
@@ -316,6 +319,9 @@ void ct_editor_hide(uint32_t index) {
 // SendMessageW forwards Ctrl+W without transferring focus away from RichEdit.
 uint32_t ct_editor_take_body_close(void) { return 0; }
 
+// The window host already dispatches these editors on its own event loop.
+void ct_editor_pump(void) {}
+
 uint32_t ct_editor_dirty(uint32_t index) {
     return index<SLOT_COUNT && panes[index].dirty && !panes[index].composing;
 }
@@ -340,6 +346,8 @@ void ct_editor_reading(uint32_t enabled) {
     p->dpi=0;
     SetRectEmpty(&p->bounds);
 }
+uint32_t ct_editor_detached(void) { return 0; }
+
 uint32_t ct_editor_show(uint32_t index,float x,float y,float w,float h,uint32_t focus) {
     if (index>=SLOT_COUNT) return 0;
     Pane *p=&panes[index];

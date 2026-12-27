@@ -81,7 +81,11 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 clip_search_keys(mut v, s)
                 search_controls(mut v, t, s.clip_query.is_empty(), .ClearQuery)
             })
-            action_button(mut v, "pause", if saved.paused { "已暂停 · 恢复" } else { "暂停记录" }, if saved.paused { .Secondary } else { .Ghost }, false, .ToggleCapture, s.dark_mode)
+            if !s.settings.load_error.is_empty() {
+                action_button(mut v, "repair", "已暂停 · 修复设置", .Secondary, false, .OpenSettings, s.dark_mode)
+            } else {
+                action_button(mut v, "pause", if saved.paused { "已暂停 · 恢复" } else { "暂停记录" }, if saved.paused { .Secondary } else { .Ghost }, false, .ToggleCapture, s.dark_mode)
+            }
         })
         v.row("filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let labels = [

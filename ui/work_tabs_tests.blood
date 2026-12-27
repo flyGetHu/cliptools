@@ -218,7 +218,7 @@ test "API tab captions distinguish clipped duplicates without exposing URL param
     let w = ui.Scene.new<Msg>(740.0, 535.0)
     let shell = ui.FakeShell {}
     let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-    let tabs = ui.key("root").child("work_tabs")
+    let tabs = workspace_root().child("work_tabs")
     let first = tabs.child("tab_0")
     assert w.rect_of(first.child("modified")) is .Some(_)
     let action = w.rect_of(first) ?? ui.Rect.zero()

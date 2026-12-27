@@ -1,0 +1,273 @@
+namespace cliptools.ui
+
+priv fn secondary_click(mut scene: ui.Scene<Msg>, mut s: State, button: ui.Rect) {
+    let a = ((button.x + 8.0) * 16.0).to_i32()
+    let b = ((button.y + button.h / 2.0) * 16.0).to_i32()
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        let event = ui.engine.HostEvent { kind, mods: 1u32 << ui.engine.BUTTON_SHIFT, a, b, t_ns: 2000u64 }
+        let _ = ui.engine.dispatch_host_event_with(event, mut scene, mut s, root_test_draw, root_test_update)
+    }
+}
+
+priv fn project_card() -> ui.Id {
+    ui.key("viewer_root").child("project_popup").child("place").child("card")
+}
+
+test "project right click on a folded folder or search match never opens a tab or sends" {
+    for width in [740.0f32, 900.0f32, 1220.0f32] {
+        let s = sample_tree()
+        s.workspace = true
+        s.visible = true
+        s.api.dirty = true
+        s.http_body = "unchanged"
+        let _ = s.tree.collapsed.insert("P/Tree")
+        let scene = ui.Scene.new<Msg>(width, 500.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let row = tree_root().child("area").child("folders").child("folder_P/Tree")
+        secondary_click(mut scene, mut s, tab_button_rect(scene, row.child("folder")))
+        assert s.tree.popup.step == .Menu && s.tree.popup.path == "P/Tree"
+        assert s.tree.collapsed.contains("P/Tree") && s.api.page == .Editor
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let card = project_card()
+        let box = tab_button_rect(scene, card)
+        assert box.x >= 0.0 && box.y >= 0.0 && box.x + box.w <= width && box.y + box.h <= 500.0
+        click_test_button(mut scene, mut s, tab_button_rect(scene, card.child("folder")))
+        assert s.tree.popup.step == .Create && s.tree.popup.name.is_empty()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+        assert !s.http_pending_send && !s.api.commit
+        scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+        assert !project_popup_open(s) && s.tree_open
+        s.tree.search = "two"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let match_id = tree_root().child("matches").child("request_P/Tree/two")
+        secondary_click(mut scene, mut s, tab_button_rect(scene, match_id))
+        assert s.tree.popup.step == .Menu && s.tree.popup.request && s.tree.popup.path == "P/Tree/two"
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, tab_button_rect(scene, card.child("delete")))
+        assert s.tree.popup.step == .Delete && !s.api.commit
+        project_update(mut s, .Cancel)
+        assert s.api.page == .Editor && s.tree.search == "two" && s.tabs.pending.is_none()
+        assert s.http_body == "unchanged" && s.api.dirty && !s.http_pending_send
+    }
+}
+
+test "project menu works from more and from management, without switching the edited request" {
+    let s = sample_tree()
+    s.workspace = true
+    let scene = ui.Scene.new<Msg>(1000.0, 676.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let row = tree_root().child("area").child("folders").child("request_P/Tree/two")
+    click_test_button(mut scene, mut s, tab_button_rect(scene, row.child("more")))
+    assert s.tree.popup.path == "P/Tree/two" && s.tabs.pending.is_none()
+    project_update(mut s, .Cancel)
+    api_update(mut s, .Browse)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let folder = workspace_root().child("api_page").child("area").child("library_").child("folder_0")
+    secondary_click(mut scene, mut s, tab_button_rect(scene, folder))
+    assert s.tree.popup.path == "P" && s.api.folder.is_empty()
+    project_update(mut s, .New)
+    assert apply_work_tab(mut s) && s.api.folder == "P" && !s.http_pending_send
+}
+
+test "project names build one level, reject duplicates and preserve the current draft destination" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-tree")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = sample_tree()
+        s.workspace = true
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        s.api.folder = "Other"
+        s.api.project = "Other"
+        project_update(mut s, .Create { parent: "P/Tree" })
+        for invalid in ["", " ", "a/b", "..", "a\\b"] {
+            project_update(mut s, .Name { value: invalid.clone() })
+            project_update(mut s, .Apply)
+            assert !s.api.commit && !s.api.error.is_empty()
+        }
+        project_update(mut s, .Name { value: "Empty" })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && !s.api.error.is_empty() && s.tree.popup.name == "Empty"
+        project_update(mut s, .Name { value: "  售后  " })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && !project_popup_open(s)
+        assert s.api.folder == "Other" && s.api.project == "Other" && s.api.page == .Editor
+        let saved = cliptools.http.load_library(s.data_dir)?
+        assert saved.folders.contains("P/Tree/售后")
+        for blocked in ["P/Tree", "P", "Env"] {
+            project_update(mut s, .Delete { path: blocked.clone() })
+            project_update(mut s, .Apply)
+            assert library_effects(mut s) && !s.api.error.is_empty() && s.api.library == saved
+            project_update(mut s, .Cancel)
+        }
+        project_update(mut s, .Delete { path: "P/Tree/售后" })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && !project_popup_open(s)
+        assert !s.api.library.folders.contains("P/Tree/售后")
+    }
+}
+
+test "deleting or renaming a saved request preserves active and parked edits and checks revisions" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-menu")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = sample_tree()
+        s.workspace = true
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        cliptools.http.record_update(mut s.api.library, "P/Tree/two", "sample", true, 1u64)
+        cliptools.http.save_library(s.data_dir, mut s.api.library)?
+        load_saved(mut s, "P/Tree/two")
+        s.http_url = "{{host}}/local"
+        s.api.dirty = true
+        begin_load(mut s, "Other/four")
+        assert apply_work_tab(mut s)
+        project_update(mut s, .Rename { path: "P/Tree/two" })
+        project_update(mut s, .Name { value: "查询" })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.library.updates[0].path == "P/Tree/查询"
+        assert s.tabs.others[0].draft.context.path == "P/Tree/查询"
+        project_update(mut s, .Delete { path: "P/Tree/查询" })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.library.updates.is_empty()
+        assert s.tabs.others[0].draft.context.path.is_empty() && s.tabs.others[0].draft.baseline.is_none()
+        assert s.tabs.others[0].draft.folder == .Some("P/Tree")
+        assert s.tabs.others[0].draft.dirty && s.tabs.others[0].draft.request.url == "{{host}}/local"
+        assert s.api.loaded.path == "Other/four"
+        project_update(mut s, .Delete { path: "Other/four" })
+        let latest = cliptools.http.load_library(s.data_dir)?
+        latest.entries[latest.entries.len() - 1u64].request.url = "{{host}}/remote"
+        cliptools.http.save_library(s.data_dir, mut latest)?
+        assert !library_effects(mut s)
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && !s.api.error.is_empty() && s.api.loaded.path == "Other/four"
+        assert s.tree.popup.stale
+        project_update(mut s, .Apply)
+        assert !s.api.commit && cliptools.http.load_library(s.data_dir)? == latest
+        project_update(mut s, .Cancel)
+        assert library_effects(mut s)
+        project_update(mut s, .Delete { path: "Other/four" })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.loaded.path.is_empty() && s.api.dirty
+        assert !s.http_pending_send
+    }
+}
+
+test "save defaults to the clicked folder and also accepts a project name or a full Agent path" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-save")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = sample_tree()
+        s.workspace = true
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        project_update(mut s, .Show { path: "P/Tree", x: 50.0, y: 50.0 })
+        project_update(mut s, .New)
+        assert apply_work_tab(mut s)
+        s.http_url = "{{host}}/orders"
+        api_update(mut s, .QuickSave)
+        assert s.api.save_to == "P/Tree" && s.api.save_name.is_empty() && !s.api.commit
+        api_update(mut s, .Apply)
+        assert !s.api.commit && !s.api.error.is_empty()
+        api_update(mut s, .SaveName { value: "  查询  " })
+        api_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.loaded.path == "P/Tree/查询"
+        api_update(mut s, .Save)
+        api_update(mut s, .ChooseLocation)
+        assert s.api.save_choose
+        api_update(mut s, .SaveTo { folder: "" })
+        api_update(mut s, .SaveProject { value: "测试" })
+        api_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.loaded.path == "测试/查询"
+        api_update(mut s, .Save)
+        api_update(mut s, .SaveName { value: "商城/订单/详情" })
+        assert s.api.save_full
+        api_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.loaded.path == "商城/订单/详情"
+        project_update(mut s, .Delete { path: "商城/订单/详情" })
+        project_update(mut s, .Apply)
+        assert library_effects(mut s) && s.api.library.folders.contains("商城/订单")
+        assert !s.http_pending_send && s.http_url == "{{host}}/orders"
+    }
+}
+
+test "busy or unreadable project libraries do not accept menu actions" {
+    let s = sample_tree()
+    s.http_sending = true
+    project_update(mut s, .Show { path: "P/Tree/two", x: 0.0, y: 0.0 })
+    assert !project_popup_open(s) && !s.api.commit
+    s.http_sending = false
+    s.api.load_error = "无法读取"
+    project_update(mut s, .Create { parent: "" })
+    assert !project_popup_open(s) && !s.api.commit
+}
+
+test "the popup preserves the scrolled project tree and targets the clicked Agent update" {
+    let s = sample_tree()
+    s.workspace = true
+    s.dark_mode = true
+    s.linux = true
+    for i in 0u64..24u64 { s.api.library.folders.push("Z/$i") }
+    cliptools.http.record_update(mut s.api.library, "P/Tree/two", "sample", true, 1u64)
+    let scene = ui.Scene.new<Msg>(740.0, 500.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let folders = tree_root().child("area").child("folders")
+    let viewport = tab_button_rect(scene, folders)
+    scene.input_with(mut s, .Wheel { x: viewport.x + 80.0, y: viewport.y + 80.0, dy: 65.0 }, root_test_draw, root_test_update)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let offset = scene.scroll_of(folders)
+    assert offset > 0.0
+    project_update(mut s, .Show { path: "P/Tree", x: 730.0, y: 470.0 })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let menu = tab_button_rect(scene, project_card())
+    assert menu.x + menu.w <= 740.0 && menu.y + menu.h <= 500.0
+    assert scene.scroll_of(folders) == offset
+    project_update(mut s, .Cancel)
+    work_tree_update(mut s, .View { updates: true })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let row = tree_root().child("changes").index(0u64).index(0u64)
+    secondary_click(mut scene, mut s, tab_button_rect(scene, row))
+    assert s.tree.popup.path == "P/Tree/two" && s.tree.popup.request && !s.http_pending_send
+}
+
+test "first save accepts a pasted full path and preserves a multiline draft" {
+    let s = State { feature: FEATURE_HTTP, workspace: true, linux: true, http_body: "one\r\ntwo\n" }
+    let commands = ui.Cmds.new<Msg>()
+    update(mut s, .HttpBodyChanged { value: "one\r\n第二行\n" }, mut commands)
+    assert s.http_body == "one\r\n第二行\n" && s.api.dirty && !s.http_pending_send
+    api_update(mut s, .QuickSave)
+    api_update(mut s, .SaveProject { value: "Project/Folder/Request" })
+    assert s.api.save_full && s.api.path == "Project/Folder/Request"
+    api_update(mut s, .FullPath)
+    assert !s.api.save_full && s.api.save_name == "Request" && s.api.save_to == "Project/Folder"
+    api_update(mut s, .Apply)
+    assert s.api.commit && s.api.path == "Project/Folder/Request" && !s.http_pending_send
+}
+
+test "right clicking blank space creates a project or a folder at the current location" {
+    let s = State { feature: FEATURE_HTTP, workspace: true, visible: true }
+    let scene = ui.Scene.new<Msg>(1000.0, 680.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    secondary_click(mut scene, mut s, tab_button_rect(scene, tree_root().child("area")))
+    assert s.tree.popup.step == .Menu && s.tree.popup.path.is_empty()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    click_test_button(mut scene, mut s, tab_button_rect(scene, project_card().child("project")))
+    assert s.tree.popup.step == .Create && s.tree.popup.path.is_empty()
+    project_update(mut s, .Cancel)
+    s.api.library.folders.push("App")
+    s.api.folder = "App"
+    api_update(mut s, .Browse)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    secondary_click(mut scene, mut s, tab_button_rect(scene, workspace_root().child("api_page").child("area")))
+    assert s.tree.popup.step == .Menu && s.tree.popup.path == "App"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    click_test_button(mut scene, mut s, tab_button_rect(scene, project_card().child("folder")))
+    assert s.tree.popup.step == .Create && s.tree.popup.path == "App" && !s.api.commit
+}

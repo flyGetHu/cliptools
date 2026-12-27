@@ -1,6 +1,7 @@
 // gRPC uses its own HTTP/2 + protobuf runtime. Keep request data off the command
 // line and disk. The executable in the PE resource is the only trusted input.
 #include "win_grpc.h"
+#include "../grpc_frame.h"
 #include <objbase.h>
 #include <shellapi.h>
 #include <stdio.h>
@@ -117,13 +118,17 @@ static BOOL read_response(HANDLE pipe, uint8_t **bytes, size_t *len) {
 }
 
 const char *ct_grpc_run(const HttpJob *request, volatile LONG *cancelled, uint8_t **output, size_t *length) {
-    if (request->url_len > 65536 || request->headers_len > (1u << 20) || request->body_len > (4u << 20))
-        return "gRPC 请求过大，地址、元数据和正文上限分别为 64 KiB、1 MiB 和 4 MiB";
+    CTGrpcRequest fields = {
+        .timeout_ms = request->timeout_ms, .insecure = request->insecure,
+        .url = {request->url, request->url_len}, .headers = {request->headers, request->headers_len},
+        .body = {request->body, request->body_len}
+    };
+    if (!ct_grpc_valid(fields)) return "请检查 gRPC 地址、元数据、正文大小和超时";
     HRSRC info = FindResourceW(NULL, MAKEINTRESOURCEW(GRPC_RESOURCE_ID), RT_RCDATA);
     HGLOBAL data = info ? LoadResource(NULL, info) : NULL;
     const uint8_t *image = data ? LockResource(data) : NULL;
     DWORD size = info ? SizeofResource(NULL, info) : 0;
-    if (!image || !size) return "此开发版本缺少 gRPC 资源，请使用完整安装包或运行 build-installer.ps1 -GrpcOnly";
+    if (!image || !size) return "此开发版本缺少 gRPC 资源，请使用完整安装包或运行 package.cmd -BuildOnly";
 
     wchar_t temp[MAX_PATH], dir[MAX_PATH], filename[MAX_PATH], id[40];
     GUID guid;
@@ -158,11 +163,12 @@ const char *ct_grpc_run(const HttpJob *request, volatile LONG *cancelled, uint8_
     if (!monitor) goto done;
 
     error = "内置 gRPC 客户端通信失败";
-    const DWORD header[] = {request->timeout_ms, request->insecure, (DWORD)request->url_len,
-                            (DWORD)request->headers_len, (DWORD)request->body_len};
-    if (!send_all(input, header, sizeof(header)) || !send_all(input, request->url, (DWORD)request->url_len) ||
-        !send_all(input, request->headers, (DWORD)request->headers_len) ||
-        !send_all(input, request->body, (DWORD)request->body_len)) goto done;
+    size_t frame_len;
+    uint8_t *frame = ct_grpc_encode(fields, &frame_len);
+    if (!frame) goto done;
+    BOOL sent = send_all(input, frame, (DWORD)frame_len);
+    free(frame);
+    if (!sent) goto done;
     release(&input);
     DWORD status;
     if (read_response(output_pipe, output, length) &&

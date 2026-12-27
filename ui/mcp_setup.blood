@@ -15,8 +15,8 @@ priv fn shell_quote(macos: bool, value: str) -> str {
 
 pub fn mcp_setup(s: State, codex: bool) -> str {
     if codex {
-        let extra = if s.api.custom_data { " --env ${shell_quote(s.macos, "CLIPTOOLS_DATA_DIR=${s.data_dir}")}" } else { "" }
-        return "codex mcp add cliptools${extra} -- ${shell_quote(s.macos, s.api.app_path)} --mcp"
+        let extra = if s.api.custom_data { " --env ${shell_quote(s.macos || s.linux, "CLIPTOOLS_DATA_DIR=${s.data_dir}")}" } else { "" }
+        return "codex mcp add cliptools${extra} -- ${shell_quote(s.macos || s.linux, s.api.app_path)} --mcp"
     }
     let path = cliptools.json_quote(s.api.app_path)
     let env = if s.api.custom_data { ",\"env\":{\"CLIPTOOLS_DATA_DIR\":${cliptools.json_quote(s.data_dir)}}" } else { "" }

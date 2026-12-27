@@ -247,6 +247,7 @@ priv fn shortcut_from_ui(key: ui.KeyIn, mods: ui.Mods) -> Option<str> {
         .PageUp => .Some(.PageUp)
         .PageDown => .Some(.PageDown)
         .F { n } => .Some(.F { n })
+        .Insert => .None
         .Hotkey { .. } => .None
     }
     if mapped is .None { return .None }

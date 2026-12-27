@@ -1,14 +1,20 @@
 # Archive the same resource-injected executable that was archived with the PDB.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [Parameter(Mandatory = $true)][string]$BloodPath
+    [Parameter(Mandatory = $true)][string]$BloodPath,
+    [Parameter(Mandatory = $true)][string]$BuildDir
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$build = Join-Path $root 'build'
+$build = (Resolve-Path -LiteralPath $BuildDir).Path
+$work = Split-Path -Parent $build
+if ((Split-Path -Leaf $build) -ne 'files' -or (Split-Path -Leaf $work) -notlike '.stage-*' -or
+    (Split-Path -Parent $work) -ne (Join-Path $root 'build')) {
+    throw 'Run package.cmd -PortableOnly to build in an isolated directory.'
+}
 $bloodRoot = Split-Path -Parent (Split-Path -Parent $BloodPath)
-if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw 'Invalid package version.' }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version.' }
 $files = [ordered]@{
     'cliptools.exe' = Join-Path $build 'cliptools.exe'
     'Quickstart.md' = Join-Path $PSScriptRoot 'Quickstart.md'
@@ -34,4 +40,3 @@ try {
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
 }
-Write-Output "Portable archive: $zip"

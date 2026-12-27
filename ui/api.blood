@@ -13,7 +13,7 @@ pub enum ApiPage {
 }
 
 pub enum ApiMsg {
-    Browse, Back, New, Save, Apply, Folder, Environment, AddEnv, DisableEnv, Disconnect, Export
+    Browse, Back, New, Save, Apply, ChooseLocation, Environment, AddEnv, DisableEnv, Disconnect, Export
     Connect
     Review { path: str }
     SelectCase { index: u64 }
@@ -36,7 +36,10 @@ pub enum ApiMsg {
     Contains { value: str }
     JsonPath { value: str }
     JsonExpected { value: str }
-    Remove { path: str }
+    SaveTo { folder: str }
+    SaveProject { value: str }
+    SaveName { value: str }
+    FullPath
     EditEnv { index: u64 }
     UseEnv { index: u64 }
     EnvProject { value: str }
@@ -67,6 +70,11 @@ pub struct ApiPanel {
     pub search: str = ""
     pub path: str = ""
     pub original: str = ""
+    pub save_to: str = ""
+    pub save_project: str = ""
+    pub save_name: str = ""
+    pub save_choose: bool = false
+    pub save_full: bool = false
     pub ws_vars: Vec<cliptools.http.Pair> = []
     pub loaded: cliptools.http.SavedRequest = cliptools.http.SavedRequest {}
     pub env_owner: str = ""
@@ -174,10 +182,36 @@ priv fn begin_load(mut s: State, path: str) {
 priv fn open_save_form(mut s: State) {
     s.tabs.confirm_close = .None
     s.api.page = .Save
-    s.api.path = if !s.api.loaded.path.is_empty() { s.api.loaded.path.clone() }
-        else if !s.api.folder.is_empty() { "${s.api.folder}/" }
-        else if !s.api.project.is_empty() { "${s.api.project}/" } else { "" }
+    let path = s.api.loaded.path
+    s.api.save_to = if !path.is_empty() { parent_folder(path) }
+        else if !s.api.folder.is_empty() { s.api.folder.clone() } else { s.api.project.clone() }
+    s.api.save_name = file_basename(path)
+    s.api.save_project = ""
+    s.api.save_choose = false
+    s.api.save_full = false
+    s.api.path = path.clone()
     s.focus_field_ticks = 2u64
+}
+
+priv fn save_destination(api: ApiPanel) -> str {
+    let parent = if api.save_to.is_empty() { api.save_project.trim() } else { api.save_to.clone() }
+    let name = api.save_name.trim()
+    if parent.is_empty() { name } else { "$parent/$name" }
+}
+
+priv fn apply_form(mut s: State) {
+    if s.api.page == .Save && !s.api.save_full {
+        if s.api.save_to.is_empty() && (s.api.save_project.contains("/") || !cliptools.http.valid_library_path(s.api.save_project.trim())) {
+            s.api.error = "请选择保存位置或填写项目名称"
+            return
+        }
+        if !cliptools.http.valid_library_path(s.api.save_name.trim()) || s.api.save_name.contains("/") {
+            s.api.error = "请输入有效的请求名称"
+            return
+        }
+        s.api.path = save_destination(s.api)
+    }
+    s.api.commit = true
 }
 
 priv fn api_update(mut s: State, move action: ApiMsg) {
@@ -259,20 +293,37 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         .JsonPath { value } => { s.api.json_check.path = value; mark_http_draft(mut s) }
         .JsonExpected { value } => { s.api.json_check.value = value; mark_http_draft(mut s) }
         .QuickSave => {
-            s.tabs.confirm_close = .None
-            if s.api.loaded.path.is_empty() { open_save_form(mut s) }
-            else {
-                s.api.page = .Save
-                s.api.path = s.api.loaded.path.clone()
-                s.api.commit = true
-            }
+            open_save_form(mut s)
+            if !s.api.loaded.path.is_empty() { s.api.commit = true }
         }
         .Save => open_save_form(mut s)
-        .Apply => s.api.commit = true
-        .Folder => {
-            s.api.page = .Folder
-            s.api.original = ""
-            s.api.path = if s.api.folder.is_empty() { "" } else { "${s.api.folder}/" }
+        .Apply => apply_form(mut s)
+        .ChooseLocation => s.api.save_choose = !s.api.save_choose
+        .SaveTo { folder } => {
+            s.api.save_to = folder
+            s.api.save_choose = false
+            s.focus_field_ticks = 2u64
+        }
+        .SaveProject { value } => {
+            if value.contains("/") {
+                s.api.save_full = true
+                s.api.path = value
+                s.focus_field_ticks = 2u64
+            } else { s.api.save_project = value }
+        }
+        .SaveName { value } => {
+            if value.contains("/") {
+                s.api.save_full = true
+                s.api.path = value
+            } else { s.api.save_name = value }
+        }
+        .FullPath => {
+            if s.api.save_full {
+                s.api.save_name = file_basename(s.api.path)
+                s.api.save_to = parent_folder(s.api.path)
+            } else { s.api.path = save_destination(s.api) }
+            s.api.save_full = !s.api.save_full
+            s.api.save_choose = false
             s.focus_field_ticks = 2u64
         }
         .Rename { path } => {
@@ -280,11 +331,6 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
             s.api.original = path.clone()
             s.api.path = path
             s.focus_field_ticks = 2u64
-        }
-        .Remove { path } => {
-            s.api.page = .Remove
-            s.api.path = path
-            s.api.delete_env = false
         }
         .Environment => {
             s.work.env_return = false

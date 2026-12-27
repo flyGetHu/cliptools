@@ -1,6 +1,6 @@
 Package {
     name: "cliptools"
-    version: "0.2.29"
+    version: "0.2.30"
     entry: "cliptools.main"
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }]
     ffi: Ffi {
@@ -16,10 +16,16 @@ Package {
             frameworks: ["Foundation", "AppKit", "ApplicationServices", "Carbon", "CoreText", "CoreGraphics", "ImageIO", "UniformTypeIdentifiers", "QuartzCore", "Security", "ServiceManagement"]
             libs: ["curl"]
         }
+        linux: Link {
+            c_sources: ["platform/linux/linux_workspace.c", "platform/linux/linux_library.c", "platform/linux/linux_http.c", "platform/linux/linux_grpc.c", "platform/linux/linux_ws.c", "platform/linux/linux_editor.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra"]
+            libs: ["crypto", "curl", "pthread"]
+        }
         windows: Link {
             c_sources: ["platform/win/win_clipboard.c", "platform/win/win_http.c", "platform/win/win_library.c", "platform/win/win_ws.c", "platform/win/win_grpc.c", "platform/win/win_vault.c", "platform/win/win_response.c", "platform/win/win_upload.c", "platform/win/win_editor.c", "platform/win/win_diagnostics.c", "platform/win/win_fonts.c", "platform/win/win_panel.c", "platform/win/win_workspace.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-Wall", "-Wextra"]
             libs: ["user32", "gdi32", "kernel32", "shell32", "ole32", "oleaut32", "uuid", "windowscodecs", "winhttp", "advapi32", "crypt32", "comdlg32", "uxtheme"]
         }
     }
+    toolchain: "0.0.24"
 }

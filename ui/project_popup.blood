@@ -1,0 +1,105 @@
+namespace cliptools.ui
+
+@derive(Copy, Eq)
+pub enum ProjectStep { Closed, Menu, Create, Rename, Delete }
+
+pub struct ProjectPopup {
+    pub step: ProjectStep = .Closed
+    // A stable path in the displayed library, never the current tab or row number.
+    pub path: str = ""
+    pub request: bool = false
+    pub stale: bool = false
+    pub name: str = ""
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+pub enum ProjectMsg {
+    Show { path: str, x: f32, y: f32 }
+    Create { parent: str }
+    Rename { path: str }
+    Delete { path: str }
+    Name { value: str }
+    Open, New, Review, Apply, Cancel
+}
+
+priv fn project_popup_open(s: State) -> bool {
+    s.tree.popup.step != .Closed
+}
+
+priv fn close_project_popup(mut s: State) {
+    s.tree.popup = ProjectPopup {}
+    s.api.error = ""
+    s.work.focus_tree = s.api.page == .Editor && !s.tree.search.is_empty()
+    s.focus_field_ticks = 2u64
+}
+
+priv fn delete_reason(lib: cliptools.http.Library, path: str) -> str {
+    let prefix = "$path/"
+    for entry in lib.entries {
+        if entry.path.starts_with(prefix) { return "请先移动或删除其中的请求" }
+    }
+    for folder in lib.folders {
+        if folder.starts_with(prefix) { return "请先移动或删除子文件夹" }
+    }
+    for env in lib.envs {
+        if env.project == path { return "请先移除项目中的环境" }
+    }
+    ""
+}
+
+priv fn set_project_popup(mut s: State, step: ProjectStep, path: str, x: f32, y: f32) {
+    let request = for entry in s.api.library.entries {
+        if entry.path == path { break true }
+    } else { false }
+    if step == .Create && request { return }
+    if path.is_empty() && step != .Create && step != .Menu { return }
+    s.http_method_open = false
+    s.work.focus_tree = false
+    s.api.error = ""
+    let name = if step == .Rename { file_basename(path) } else { "" }
+    s.tree.popup = ProjectPopup { step, path: path.clone(), request, name, x, y }
+    s.focus_field_ticks = if step == .Create || step == .Rename { 3u64 } else { 0u64 }
+}
+
+priv fn project_update(mut s: State, move action: ProjectMsg) {
+    if s.api.commit { return }
+    if action is .Cancel { close_project_popup(mut s); return }
+    if s.tree.popup.stale || tree_busy(s) || tab_dialog_open(s) || (s.api.page != .Editor && s.api.page != .Library) { return }
+    let popup = s.tree.popup
+    let open = action is .Open
+    let review = action is .Review
+    match move action {
+        .Show { path, x, y } => set_project_popup(mut s, .Menu, path, x, y)
+        .Create { parent } => set_project_popup(mut s, .Create, parent, 0.0, 0.0)
+        .Rename { path } => set_project_popup(mut s, .Rename, path, 0.0, 0.0)
+        .Delete { path } => set_project_popup(mut s, .Delete, path, 0.0, 0.0)
+        .Name { value } => { s.tree.popup.name = value; s.api.error = "" }
+        .Open | .New | .Review => {
+            if popup.step != .Menu { return }
+            let path = popup.path.clone()
+            let next = if open { TreeMsg.Open { path } }
+                else if review { TreeMsg.Review { folder: path } }
+                else { TreeMsg.New { folder: path } }
+            close_project_popup(mut s)
+            work_tree_update(mut s, move next)
+        }
+        .Apply => {
+            if popup.step == .Create || popup.step == .Rename {
+                let name = popup.name.trim()
+                if name.contains("/") || !cliptools.http.valid_library_path(name) {
+                    s.api.error = "请输入有效名称，不能包含 / 或反斜杠"
+                    return
+                }
+                let parent = if popup.step == .Create { popup.path.clone() } else { parent_folder(popup.path) }
+                s.api.path = if parent.is_empty() { name } else { "$parent/$name" }
+                s.api.original = if popup.step == .Create { "" } else { popup.path.clone() }
+            } else if popup.step == .Delete {
+                s.api.path = popup.path.clone()
+                s.api.delete_env = false
+            } else { return }
+            s.api.commit = true
+        }
+        .Cancel => ()
+    }
+}

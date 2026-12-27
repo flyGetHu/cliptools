@@ -148,3 +148,32 @@ test "failed HTTP history edits cannot leak into the next successful write" {
         assert reopened.entries[1].saved_at == "a" && !reopened.entries[1].favorite
     }
 }
+
+test "storage compatibility checks HTTP history inside the envelope and retains old plaintext" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-http-schema")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let path = std.path.join(dir, "http_history.json")
+        for invalid in [r#"{"version":2,"entries":[]}"#, r#"{"version":null,"entries":[]}"#,
+            r#"{"version":1,"entries":[],"futureField":true}"#,
+            r#"{"version":1,"entries":[{"id":1,"request":{},"future":true}]}"#,
+            r#"{"version":1,"entries":[{"id":1,"request":{"headers":[{"future":true}]}}]}"#,
+            r#"{"version":1,"entries":[{"id":1,"request":{"auth":{"kind":"future"}}}]}"#] {
+            for text in [invalid.clone(), protect_http_document(invalid)?] {
+                std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+                assert (try { let _ = HttpStore.open(dir)?; false } catch { HttpStoreError { .. } => true })
+                assert std.sys.Fs.read_text(path)? == text
+            }
+        }
+        let old = r#"{"entries":[]}"#
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(protect_http_document(old)?))?
+        assert (try { let _ = HttpStore.open(dir)?; false } catch { HttpStoreError { .. } => true })
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(old))?
+        let store = HttpStore.open(dir)?
+        assert std.sys.Fs.read_text(path)? == old
+        let _ = store.record(sample_request("{{base}}/test"), HttpContext {}, 1i64, "saved")?
+        assert HttpStore.open(dir)?.entries.len() == 1u64
+        assert std.sys.Fs.read_text(path)?.contains("\"protected\"")
+    }
+}

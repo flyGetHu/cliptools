@@ -274,8 +274,16 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
     }
 }
 
+// Keep the positional ABI at one boundary, including binary multipart requests.
+priv fn start_payload(req: BuiltRequest, headers: str, body: [u8], has_body: bool) -> bool needs { cliptools.Platform } {
+    if req.timeout_ms < 100u64 || req.timeout_ms > 300000u64 { return false }
+    cliptools.Platform.http_start(req.method, req.url, headers, body,
+        if has_body { 1u32 } else { 0u32 }, req.timeout_ms.to_u32(),
+        if req.follow_redirects { 1u32 } else { 0u32 }, if req.insecure { 1u32 } else { 0u32 }) == 0i32
+}
+
 pub fn start_request(built: BuiltRequest) -> bool needs { cliptools.Platform } {
-    cliptools.http_start_raw(built.method, built.url, built.headers_blob, built.body, built.has_body, built.timeout_ms, built.follow_redirects, built.insecure)
+    start_payload(built, built.headers_blob, std.bytes.of_str(built.body), built.has_body)
 }
 
 pub fn http_error_message(code: i32, detail: str) -> str {

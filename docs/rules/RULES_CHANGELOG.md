@@ -2,6 +2,10 @@
 
 | 日期 | 操作 | 文件 | 原因（确认人） |
 | --- | --- | --- | --- |
+| 2026-12-27 | 修订 | [标签发布流程](../playbook/build.md#标签发布流程)、[桌面验收](../playbook/desktop.md#三端验收)、[Desktop CI](../../.github/workflows/ci.yml) | 按项目所有者要求升级 Blood 至 0.0.24，统一锁文件校验、PR 三端验收与版本标签打包 |
+| 2026-12-27 | 修订 | [原生接口与权限回归](../playbook/desktop.md#原生接口与权限回归)、[统一脚本](../../scripts/verify.py)、[开发 Skill](../../.agents/skills/cliptools-cross-platform/SKILL.md) | 按项目所有者确认的 B4、B5 顺序补齐协议、取消、权限和实际窗口回归，区分单测、打包程序与目标系统实测 |
+| 2026-12-27 | 修订 | [项目协作](../../AGENTS.md)、[构建手册](../playbook/build.md)、[开发 Skill](../../.agents/skills/cliptools-cross-platform/SKILL.md)、[三端验收](../playbook/desktop.md#三端验收) | 按项目所有者确认的 B2 顺序分离构建、版本和打包，增加源码与最终产物核对、失败回滚及符号校验 |
+| 2026-12-27 | 修订 | [项目协作](../../AGENTS.md)、[桌面验收](../playbook/desktop.md#三端验收)、[开发 Skill](../../.agents/skills/cliptools-cross-platform/SKILL.md)、[统一脚本](../../scripts/verify.py) | 按项目所有者要求统一 macOS、Windows 与 Linux 的能力范围、隔离、故障回归和同源交接 |
 | 2026-12-27 | 新增 | [密钥库](../../skills/cliptools-vault/SKILL.md)、[接口用例](../../skills/cliptools-http/SKILL.md) | 按用途区分密钥授权与仅保存接口用例，供其他项目调用（项目所有者） |
 | 2026-12-27 | 修订 | [项目协作](../../AGENTS.md)、[同步工具](../../scripts/sync_skills.py) | 项目维护使用说明，Agent 修改后同步两份 Codex 全局副本并校验（项目所有者） |
 | 2026-12-26 | 修订 | [AGENTS.md](../../AGENTS.md) | 更新原 Windows 单端说明，明确一份源码、Mac 开发与 Windows 真机验收分工（项目所有者） |

@@ -19,6 +19,7 @@ priv fn append_json_check(mut out: str, check: JsonCheck) {
 
 pub fn json_check_from_json(entry: cliptools.json.Value) -> Option<JsonCheck> {
     let item = entry.object_get("expectJson") ?? return .Some(JsonCheck {})
+    if !item.only_keys(["path", "value"]) { return .None }
     .Some(JsonCheck {
         path: str_of(item.object_get("path") ?? return .None) ?? return .None
         value: str_of(item.object_get("value") ?? return .None) ?? return .None

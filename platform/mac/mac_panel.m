@@ -1,4 +1,5 @@
 #import "mac_common.h"
+#import "../context_button.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import "../win/cliptools_icon.h"
@@ -15,6 +16,8 @@ static NSRect listRect;
 static double wheel;
 static NSString *recorded;
 static uint32_t quickSlot;
+static uint64_t workspaceHost;
+static NSEventType secondaryUp;
 
 NSWindow *ct_mac_window(void) { return panel; }
 void ct_mac_focus_ui(void) {
@@ -110,9 +113,26 @@ static void record(NSEvent *event, NSEventModifierFlags flags) {
             wheel -= event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 40.0 : 1.0);
             return nil;
         }
-    } else if (event.type == NSEventTypeLeftMouseDown) {
+    } else if (workspaceHost && secondaryUp && event.type == secondaryUp) {
+        NSPoint p = [canvas convertPoint:event.locationInWindow fromView:nil];
+        if (!canvas.isFlipped) p.y = NSHeight(canvas.bounds) - p.y;
+        secondaryUp = 0;
+        ct_right_button(workspaceHost, 0, p.x, p.y);
+        return nil;
+    } else if (event.type == NSEventTypeLeftMouseDown || (workspaceHost && event.type == NSEventTypeRightMouseDown)) {
         NSView *hit = [panel.contentView hitTest:[panel.contentView.superview convertPoint:event.locationInWindow fromView:nil]];
-        if (hit == canvas) ct_mac_focus_ui();
+        if (hit == canvas) {
+            ct_mac_focus_ui();
+            // Physical secondary clicks are handled by the Blood host itself.
+            if (workspaceHost && event.type == NSEventTypeLeftMouseDown &&
+                (event.modifierFlags & NSEventModifierFlagControl)) {
+                NSPoint p = [canvas convertPoint:event.locationInWindow fromView:nil];
+                if (!canvas.isFlipped) p.y = NSHeight(canvas.bounds) - p.y;
+                secondaryUp = NSEventTypeLeftMouseUp;
+                ct_right_button(workspaceHost, 1, p.x, p.y);
+                return nil;
+            }
+        }
     }
     return event;
 }
@@ -239,6 +259,7 @@ void ct_panel_attach(uint64_t host) {
             panel.hasShadow = YES;
             [panel invalidateShadow];
         } else {
+            workspaceHost = host;
             // The API toolbar owns the entire content area, below native title buttons.
             panel.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
             panel.titleVisibility = NSWindowTitleVisible;

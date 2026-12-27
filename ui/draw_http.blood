@@ -99,7 +99,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     for method in methods {
                         method_button(mut v, method, method, .HttpChooseMethod { value: method.clone() }, false, s.dark_mode)
                     }
-                    action_button(mut v, "method_more", if s.http_method_more { "收起" } else { "更多 ▾" }, .Ghost, false, .ToggleHttpMethodMore, s.dark_mode)
+                    action_button(mut v, "method_more", if s.http_method_more { "收起" } else { "更多 ▼" }, .Ghost, false, .ToggleHttpMethodMore, s.dark_mode)
                 })
                 if s.http_method_more {
                     v.row("method_more_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
@@ -174,7 +174,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 v.text("blocked", s.http_draft_blocked, st)
             } else if s.http_retry_at > 0u64 {
                 let st = error_style(mut v, s.dark_mode)
-                v.text("draft_error", "HTTP 草稿未保存，请检查目录权限或文件占用。将自动重试。", st)
+                v.text("draft_error", "HTTP 草稿保存未完成，正在重试。请检查目录权限或文件占用。", st)
             }
             if s.persist_error.len > 0u64 {
                 let st = error_style(mut v, s.dark_mode)
@@ -356,7 +356,7 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             let st = error_style(mut v, s.dark_mode)
             v.text("format_error", s.body_error, st)
         }
-        v.spacer("body_text", .Fill, .Fill)
+        editor_area(mut v, s, t, "body_text", cliptools.BODY_EDITOR, s.http_body)
     } else if s.http_body_type == BODY_FORM || s.http_body_type == BODY_MULTIPART {
         if s.http_body_type == BODY_MULTIPART { draw_upload(mut v, s, t) }
         v.row("http_form_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
@@ -396,6 +396,11 @@ priv fn draw_auth(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         let bg = panel_style(mut v, t, 6.0)
         v.row("credential", ui.Box { w: .Fill, gap: 12.0, align: .Center, style: bg }, { mut v =>
             small_label(mut v, "label", if s.http_auth_kind == AUTH_BASIC { "密码" } else { "Bearer Token" }, t)
+            if s.detached_editors {
+                let empty = if s.http_auth_kind == AUTH_BASIC { s.http_auth_pass.is_empty() } else { s.http_auth_token.is_empty() }
+                small_label(mut v, "masked", if empty { "未填写" } else { "••••••" }, t)
+                action_button(mut v, "edit", "编辑", .Secondary, false, .OpenEditor { slot: cliptools.SECRET_EDITOR }, s.dark_mode)
+            }
             v.spacer("secret", .Fill, .Fixed { pt: 22.0 })
         })
     }
@@ -460,13 +465,15 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 v.text("http_resp_url", r.url, url_st)
             })
         }
-        if s.http_show_headers { v.spacer("http_resp_body", .Fill, .Fill) }
+        if s.http_show_headers { editor_area(mut v, s, t, "http_resp_body", cliptools.PREVIEW_EDITOR, response_headers(r)) }
         else if r.is_binary {
             small_label(mut v, "http_binary_note", "二进制响应（${r.size} 字节），不显示正文", t)
         } else if r.body.len == 0u64 {
             small_label(mut v, "empty_body", "响应正文为空", t)
+        } else if s.detached_editors && !s.http_raw && s.http_pretty is .Some(pretty) {
+            editor_area(mut v, s, t, "http_resp_body", cliptools.PREVIEW_EDITOR, pretty)
         } else {
-            v.spacer("http_resp_body", .Fill, .Fill)
+            editor_area(mut v, s, t, "http_resp_body", cliptools.PREVIEW_EDITOR, r.body)
         }
     }
 }
@@ -506,8 +513,9 @@ priv fn method_button(mut v: ui.View<Msg>, key: str, method: str, msg: Msg, togg
         font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
         focus_for: v.scope_id().child(key)
     })
-    let label = if toggle { "${one_line(method_label(method), 10u64)}  ▾" } else { method_label(method) }
-    v.button_box(key, label, if toggle { .Fixed { pt: 92.0 } } else { .Hug }, .Fixed { pt: 32.0 }, st, msg.clone())
+    let label = if toggle { "${one_line(method_label(method), 10u64)}  ▼" } else { method_label(method) }
+    let width = if method == "WS" { 112.0f32 } else { 92.0f32 }
+    v.button_box(key, label, if toggle { .Fixed { pt: width } } else { .Hug }, .Fixed { pt: 32.0 }, st, msg.clone())
     v.describe(ui.SELECTABLE, label.clone())
 }
 
@@ -529,4 +537,16 @@ priv fn toggle_chip(mut v: ui.View<Msg>, key: str, enabled: bool, move msg: Msg,
     let label = if enabled { "已启用" } else { "已停用" }
     v.button_box(key, label, .Hug, .Fixed { pt: 30.0 }, st, move msg)
     v.describe(ui.SELECTABLE | if enabled { ui.SELECTED } else { 0u8 }, label)
+}
+
+// A compositor without child-window embedding uses a separate native editor.
+priv fn editor_area(mut v: ui.View<Msg>, s: State, t: ui.Theme, key: str, slot: u32, text: str) {
+    if !s.detached_editors { v.spacer(key, .Fill, .Fill); return }
+    v.col(key, ui.Box.fill(), { mut v =>
+        let label = if slot == cliptools.BODY_EDITOR { "编辑正文" } else { "打开预览" }
+        action_button(mut v, "open", label, .Secondary, false, .OpenEditor { slot }, s.dark_mode)
+        v.scroll("preview", ui.Box.fill(), { mut v =>
+            draw_text_lines(mut v, "lines", text, t.text, 13.0, s.mono_face, 64u64, 96u64)
+        })
+    })
 }

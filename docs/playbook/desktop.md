@@ -1,7 +1,7 @@
 ---
 topic: cliptools 工具接入、跨平台验证与排障
 status: active
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-27
 review_interval: 1q
 ---
 
@@ -34,33 +34,65 @@ review_interval: 1q
 - **按键和焦点。** 界面文字、F1、`hotkeys.blood` 冲突检测、设置录制、[Mac 编辑器](../../platform/mac/mac_editor.m) 与 [Windows 编辑器](../../platform/win/win_editor.c) 的按键转发一起核对。原生编辑器可能遮住绘制层，参考 [编辑器同步](../../ui/editors.blood) 隐藏与恢复焦点。改控件路径时同步核对 `primary_field_id`、`clip_body/clip_list_col/clip_list` 和 `rect_of`。
 - **状态归属。** 用 `ui/update.blood` 记录意图，主循环统一处理系统操作。新工具的转换规则放纯函数，先用正常、无效、取消三个例子试走。只有需要重启恢复时才引入持久化，明确草稿、临时输入和失败副本的区别。
 
-## 双端验收
+## 三端验收
+
+### 能力与验收表
+
+| 范围 | macOS | Windows x64 | Linux |
+| --- | --- | --- | --- |
+| 剪贴板、JSON 面板、全局键、密钥库及密钥 MCP | 完整工具箱 | 完整工具箱 | 不提供，密钥命令应明确失败 |
+| API 项目树、标签、HTTP、WS、gRPC、用例 MCP | 共用操作与数据契约 | 共用操作与数据契约 | 共用操作与数据契约 |
+| 编辑器和主修饰键 | NSTextView、⌘ | RichEdit、Ctrl | GtkSourceView、Ctrl。X11 或 XWayland 内嵌，纯 Wayland 独立窗口 |
+| API 文件保护 | 钥匙串，按测试数据目录隔离账户 | 当前测试用户 DPAPI | 账户文件密钥，单独隔离 `XDG_CONFIG_HOME` |
+| 桌面自动化 | 原生层、私有剪贴板、合成密钥库、协议回环 | 便携包、内置助手、协议回环及合成密钥库 | 权限与写锁、协议回环、原生编辑器、X11 与 Wayland 项目树 |
+| 交互补验 | AppKit 焦点、权限、中文输入、应用包 | 125% / 150% 缩放、Alt+F4、便携包和升级关闭 | 两种显示后端、编辑窗返回、取消和焦点 |
+
+三端分别执行共享业务与适用的原生验证。Linux 不做主面板或密钥登录验收。API 的编辑、保存、冲突、取消、恢复与网络触发条件必须一致。平台差异在表中维护，新增能力同时补上对应失败路径。
+
+### 同源自动化
+
 
 **认准源码。** 已提交时核对同一提交及额外改动。未提交时使用经核对的同一源码 ZIP 和 SHA-256，解压到新目录。单用 `git archive HEAD` 会漏掉本地改动，单用 `git diff` 会漏掉未跟踪文件。覆盖旧目录可能残留已删除的声明。不要复制 `.git`、`.blood`、`build`、应用数据或本机凭据。交接的是源码，各平台各自构建。
 
-**Mac。** 使用 [README 快速开始](../../README.md#快速开始) 的工具链。首次按锁文件执行 `blood pkg fetch`，然后执行 `tests/macos/run.sh`。它会隔离数据和测试钥匙串条目，使用私有剪贴板并模拟回贴。验证安装包相关改动再执行 `installer/macos/build-app.sh --dmg`。临时签名可能再次触发钥匙串授权，不覆盖日常安装。
+先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.24、Go 1.26、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
 
-**Windows x64。** 在 Windows 10/11 上准备完整 Blood 0.0.21、Clang、Windows SDK 和 Go 1.26 或更新版本。先用 PowerShell 的 `Get-FileHash -Algorithm SHA256 -LiteralPath .\源码包文件名.zip` 核对收到的包。解压后从含 `package.blood` 的目录新开 PowerShell。以下命令逐行执行，任一步失败先保留错误并停止。
+| 范围 | macOS 和 Linux | Windows PowerShell |
+| --- | --- | --- |
+| 共享逻辑 | `python3 scripts/verify.py --shared` | `py -3 scripts/verify.py --shared` |
+| 当前系统完整自动化 | `python3 scripts/verify.py` | `py -3 scripts/verify.py` |
+| 支持竞态检测的机器 | 在上述命令后加 `--race` | 在上述命令后加 `--race` |
+
+- 脚本核对编译器版本，按锁文件获取依赖，再离线校验，检查三端 FFI、Skill 同步、验收脚本、构建失败回滚和[发布校验](../../tests/test_ci.py)，运行 Blood 检查、lint、全量测试和 Go 模块校验、vet、单元测试。首个失败的步骤返回非零状态。记录新增 lint 提示的处理情况，区分依赖提示。纯文档改动检查事实、命令与相对链接即可。
+- 完整自动化还按[构建与分发流程](build.md)生成并校验当前系统的整套产物，执行表中的平台测试，并用[共用 MCP 用例](../../tests/api_workspace.py)从真实二进制检查保存不发送、受保护存储和旧 revision 拒写。本地入口不会安装和发布。[标签构建](build.md#标签发布流程)另行核对版本、分发包和校验清单。它不能代替实际窗口、签名、安装或升级验收。
+- 自动化隔离应用数据、Codex 测试目录和 Linux 配置。Mac 使用 [run.sh](../../tests/macos/run.sh) 为 Blood 测试进程和应用程序分别创建并清理独立的测试钥匙串账户，使用私有剪贴板和模拟回贴。手动单跑 Linux 的 `blood test` 也必须先隔离账户配置，普通路径没有 GTK 编辑器，桌面验证通过 [linux.py](../../scripts/linux.py) 构建和测试。同一组共享用例只计一次。
+- 改原生接口时各端核对条件编译、参数顺序、长度单位、失败语义、取消与资源释放。静态检查器不会展开预处理条件。涉及分发时再核对版本、实际资源、二进制与助手同源、许可和符号。Mac 包相关改动另验 `bash installer/macos/build-app.sh --dmg`。Linux 完整验收会在临时目录触发一次预期的主构建失败，验证程序与助手均未被替换。临时签名可能再次触发钥匙串授权，不覆盖日常安装。
+
+### 原生接口与权限回归
+
+- **共享协议**　[三端编码器](../../platform/grpc_frame.h)与 [Go 读取器](../../platform/grpc/frame_test.go)分别核对[固定字节样本](../../platform/grpc/testdata/request_frames.txt)。前五个小端 32 位字段依次表示毫秒超时、是否跳过证书校验、地址长度、元数据长度和正文长度。长度按字节计算，上限分别为 64 KiB、1 MiB 和 4 MiB。调整协议时独立审核预期字节，保留旧样本，复测空内容、中文、上限、溢出、分段读取和逐字节截断。HTTP 的普通请求与文件上传共用 [Blood 调用边界](../../http/client.blood)。
+- **事件时序**　主循环在读取编辑器前调用 `editor_pump`，查询单个槽位不推进事件。Mac 和 Windows 由宿主分发消息。[Linux 控件测试](../../tests/linux/editor.c)覆盖密码框隐藏时的正文、预览、快捷键和取消。升级 Blood 时先验证[临时宿主适配](../../tests/linux/adapter.py)的依赖集合、替换次数、源码范围和缓存完整性，再验证生成的桌面程序。Windows 和 Linux 从同一份锁文件创建[临时工作区](../../scripts/native_workspace.py)，仅使用核对过来源和提交的官方包。Windows 先链接一个原生接口用例，再执行全量测试。[跨平台回归](../../tests/test_native_workspace.py)确认 Windows 原生文件保持原样，Linux 的 GTK 适配不进入 Windows。
+- **通信与取消**　三端复用[回环服务](../../tests/loopback.py)，检查 HTTP 重定向开关和取消、WebSocket 断开及重连、gRPC 截止时间、取消和后续成功请求。取消后不能把旧结果当作新响应。Mac 和 Linux 检查子进程已回收，Windows 检查临时助手目录已清理。Windows 完整入口运行[便携包测试](../../tests/windows/portable.py)，核对 ZIP 内 EXE 和资源 104 与构建清单的一致性，使用独立测试程序加载同一助手资源，原 EXE 保持不变。
+- **权限与写入**　[会话测试](../../platform/grpc/vault/session_test.go)和[项目命令测试](../../platform/grpc/vault/command_test.go)使用临时目录和合成数据。覆盖初始化、工具白名单、撤销后再访问、个人条目拒绝、目录映射、子进程环境、失败回滚、断开管理管道及未完成连接的清理。单测可以直接调用内部实现。完整验收另从真实程序核对进程边界，API MCP 仅有 `list_requests` 和 `save_request`。Mac 和 Windows 使用[合成库进程测试](../../tests/vault/e2e.py)，Linux 主程序与助手都必须拒绝密钥角色。拒绝操作前后核对主文件、备份及副作用。
+- **窗口操作**　Linux 完整入口会在私有 Xvfb 上运行[实际桌面](../../tests/linux/window.py)，再在 Weston 内重跑。Wayland 应用进程无 `DISPLAY`，输入通过外层合成器传递。等待项目树首帧，右键新增文件夹和请求，Ctrl+S 保存后结束进程，重启再右键重命名。用独立进程核对项目路径，并确认本机服务未收到连接。虚拟显示按 100% 缩放，实体桌面的输入法、缩放、失焦和正常退出仍需补验。
+
+定位问题时可在当前系统单跑 `python3 tests/grpc_frames.py` 和 `go -C platform/grpc test -count=1 ./...`。Linux 构建后可运行 `python3 tests/linux/window.py`，Windows 生成便携包后可运行 `py -3 tests/windows/portable.py`。覆盖率只用于定位遗漏，交接时分别记录共享检查、实际进程、虚拟窗口与目标系统实测。
+
+### 手动复测
+
+**Windows x64**　在 Windows 10/11 上用 `Get-FileHash -Algorithm SHA256 -LiteralPath .\源码包文件名.zip` 核对收到的包，解压到新目录。完整自动化已调用 `package.cmd -PortableOnly -NoBump`。在同一 PowerShell 新建独立数据目录，后续复测沿用它。
 
 ```powershell
 $env:CLIPTOOLS_DATA_DIR = Join-Path $env:TEMP ("cliptools-test-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $env:CLIPTOOLS_DATA_DIR
-blood pkg fetch
-blood check
-blood test
-blood lint
-go -C platform/grpc mod verify
-go -C platform/grpc vet ./...
-go -C platform/grpc test ./...
-.\package.cmd -PortableOnly -NoBump
+.\build\cliptools.exe --http-window
 ```
 
-[便携构建](../../installer/build-installer.ps1) 已包含主程序构建和 gRPC、字体、图标注入。`-NoBump` 保持版本号，`-PortableOnly` 省去 Inno Setup。若提示缺 Blood 许可，检查 `(Get-Command blood).Source` 是否指向完整发行目录的 `bin\blood.exe`。[归档脚本](../../installer/package-portable.ps1) 从上两级目录取许可。仅执行 `blood build` 不能覆盖这些资源。
+[便携构建](../../installer/build-installer.ps1) 已包含主程序构建和 gRPC、字体、图标注入。所有命令均保留版本，`-NoBump` 兼容旧命令，`-PortableOnly` 省去 Inno Setup。若提示缺 Blood 许可，检查 `(Get-Command blood).Source` 是否指向完整发行目录的 `bin\blood.exe`。[归档脚本](../../installer/package-portable.ps1) 从上两级目录取许可。仅执行 `blood build` 不能覆盖这些资源。
 
-**启动测试窗口。** 用专用测试账户或确保系统剪贴板只含可用的合成样本。数据目录无法隔离系统剪贴板和全局键。避免与日常实例抢键或更改登录项。
+**手动窗口隔离**　用专用测试账户或确保系统剪贴板只含可用的合成样本。数据目录无法隔离系统剪贴板和全局键。避免与日常实例抢键或更改登录项。
 
-- Windows 在同一 PowerShell 运行 `.\build\cliptools.exe`，也可从便携包解压后在该终端运行其中的 EXE。
-- Mac 首次用 `installer/macos/build-app.sh` 构建应用，直接启动包内程序以传入临时目录。在项目根目录运行下面两行。要复测恢复，在同一个终端只重复第二行。
+- Windows 退出 API 窗口，在同一 PowerShell 运行 `.\build\cliptools.exe`，也可从便携包解压后在该终端运行其中的 EXE。
+- Mac 完整自动化会构建应用，也可单独执行 `bash installer/macos/build-app.sh`。直接启动包内程序以传入临时目录。在项目根目录运行下面两行。要复测恢复，在同一个终端只重复第二行。
 
 ```sh
 test_dir=$(mktemp -d "${TMPDIR:-/tmp}/cliptools-manual.XXXXXXXX")
@@ -68,6 +100,40 @@ CLIPTOOLS_DATA_DIR="${test_dir:?}" ./build/cliptools.app/Contents/MacOS/cliptool
 ```
 
 完成后退出测试实例、关闭临时服务，只清理本次创建的数据。手动操作 API 可能创建测试钥匙串条目，自动化验证优先用自带清理的测试脚本。
+
+### API 项目菜单的三端验收
+
+用同一份源码快照分别启动三端的 `--http-window`。Linux 构建见 [README](../../README.md#linux-api-工作区)，用新 shell 隔离数据、账户密钥和 XDG 数据根目录。以下设置也适用于单跑共享测试。
+
+```sh
+export XDG_CONFIG_HOME="$(mktemp -d)"
+export XDG_DATA_HOME="$(mktemp -d)"
+export CLIPTOOLS_DATA_DIR="$(mktemp -d)"
+./build/cliptools --http-window
+```
+
+1. 在宽屏和 740 × 500 窗口分别验证，窄屏从「项目库」展开侧栏。在空白处右键新建项目，用行尾「…」新建文件夹，只输入本层名称。Windows 在 125% 或 150% 缩放下检查菜单位置，Mac 也试 Control 点按，Linux 分别检查 X11 和 Wayland。
+2. 在文件夹内新建请求，填回环地址，按 Ctrl+S 或 ⌘S，只输入请求名。另存时检查位置选择和完整路径粘贴。不要点发送，回环服务的请求计数应保持为零。
+3. 右键搜索结果重命名，确认未保存的正文、其他标签和搜索仍在。滚动搜索列表，点折叠文件夹的「批测」，确认只进入预览。回到树上删除真实目标前先按 Esc，再次删除并确认，检查草稿和父文件夹仍在。非空文件夹或带环境的项目不能直接删除。
+4. 打开删除确认后从用例 MCP 更新该请求，再确认应提示库已变化。取消并刷新，检查新版本仍在。重启核对项目库和草稿。
+
+### API 协议和原生编辑器
+
+在同一份源码上使用本机回环服务和合成数据。Mac 的主修饰键为 ⌘，切换标签仍用 Control+Tab。Linux 在 X11 或 XWayland 检查内嵌布局，在纯 Wayland 检查独立编辑窗口和返回路径。Linux 可先运行 `python3 tests/linux/transport.py` 和 `python3 tests/linux/editor.py`。
+
+1. 依次新建 POST、WebSocket、gRPC 标签。选择模板、切换标签、粘贴多行正文和保存项目均不触发网络请求。正文中 Enter 换行，Ctrl+Enter 发送。关闭未保存标签再按 Esc，光标应回到正文。
+2. 输入中文和超过 256 行的 JSON，格式化、撤销、重做。将鼠标留在正文上按 Ctrl+F，输入应落在查找框。检查地址与正文双向复制粘贴、Basic 密码和 Bearer 令牌遮挡、响应只读与循环查找。切换标签不能撤销到另一份正文。
+3. 选择单个测试文件，取消重选后仍保留旧选择。显式发送后验证 multipart 内容。导出二进制及带字符集声明的响应，与原字节比对。重载请求后需重新选择上传文件。
+4. 连接回环 WebSocket，收发多行中文并核对消息顺序。断开再连，验证二进制提示、4 MiB 边界、超限提示、拒绝重定向和默认 TLS 校验。取消连接后可以切换标签。
+5. 运行 `platform/grpc/testdata/health.go` 的回环服务。仅填写主机和端口查看服务，再选择方法。分别使用反射和本地 `health.proto`，核对状态、元数据和尾部元数据。用 `{"service":"slow"}` 取消一次，再发送 `{}`，应得到 `SERVING`。将窗口缩到 740 × 500，复测「编辑请求」和「返回响应」。
+
+### 配置、数据格式和退出回归
+
+在专用账户、全新测试目录使用合成文件。验证失败状态时保留一份原始字节作对照，测试结束只清理本次创建的数据。
+
+1. **暂停与恢复（Mac、Windows）**　保存暂停设置并退出，分别将测试 `settings.json` 变为空文件、截断、错误类型或不可读。重启后暂停记录，旧内容仍能查看，暂时不能改写设置。点击「修复设置」。取消重置应保留原件，重新读取已修复文件后不补录。备份并重置后应生成 `settings.json.damaged` 并保持暂停，已有备份不被替换。另验首次安装与合法旧配置。
+2. **格式兼容**　检查 `history.json`（仅完整工具箱）、`http_history.json`、`http_draft.json` 的新版本、未知字段、错误类型和重复键。HTTP 还要用测试接口生成合法外层包裹的超前内部版本。分别把异常样本放在主稿和 `pending/`，编辑、自动保存、退出后比较原文件字节。合法旧明文仍可打开，下一次成功写入再保护。JSON 草稿和项目库保留自己的版本约束。
+3. **退出时写入失败**　在可写目录启动，再让主稿目标不可替换。仅主稿失败时退出可用 `pending/` 恢复。若副本也不能更新，关闭应保留最后一次输入，Esc 返回编辑。排除故障后重试并重启，确认最新内容和标签顺序。另测明确放弃、旧副本更新失败、清理失败、读取受阻和普通无修改退出。用合成数据验证系统关窗、设置退出及托盘退出（后两项仅完整工具箱）。系统强制终止无法等待用户确认。
 
 ### 按影响选测
 
@@ -93,4 +159,17 @@ CLIPTOOLS_DATA_DIR="${test_dir:?}" ./build/cliptools.app/Contents/MacOS/cliptool
 - 准备旧 POST，导入缺少地址的 cURL，按发送键和点击按钮都应收到零次。切换标签再回来仍受保护。重新导入有效 GET 再发送，只应收到该 GET 一次。明确返回旧 POST 也须再次手动发送。
 - Windows 另验回贴排队前后剪贴板被替换时中止、反复滚动超过缓存容量的大图，以及 API 忙碌时第二次导入未获回执的提示。通知不应包含请求原文。
 
-**记录结果。** 写清提交或源码包摘要、平台与缩放、触发步骤、预期和实测。分开记录静态检查、场景模拟、原生测试与真机结果。Windows 发现差异时带回同一分支，以最短失败步骤和相邻正常场景复验，注明需要重新验证的版本。
+### 交接记录
+
+涉及构建时记录 `cliptools-build.json` 中的 `source.sha256`、`set`、目标架构及产物摘要。Windows 同时保留 `build_id` 与匹配的本机符号归档。跨机核对分发包见[清单核对](build.md#清单核对)。
+
+每个目标单独填报，通过、失败、未验、不适用四种状态分清楚。差异带回原分支，以最短失败步骤和相邻正常场景复验。
+
+| 源码提交或快照摘要 | 系统、架构、缩放与后端 | 自动化命令与结果 | 真实窗口操作、预期与实测 | 分发验证 | 缺口与复测步骤 |
+| --- | --- | --- | --- | --- | --- |
+| 待填 | macOS | | | | |
+| 待填 | Windows | | | | |
+| 待填 | Linux X11 / XWayland | | | | |
+| 待填 | Linux 纯 Wayland | | | | |
+
+静态签名、模拟布局、交叉编译与历史记录不能替代本次目标端实测。证据只含合成内容，不附用户配置、密钥、真实正文或个人窗口标题。

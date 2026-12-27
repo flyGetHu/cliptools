@@ -1,4 +1,4 @@
-// Loopback fixture for the Windows UI and installer smoke tests.
+// Loopback fixture for native transport and installer smoke tests.
 package main
 
 import (

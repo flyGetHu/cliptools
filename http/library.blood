@@ -118,6 +118,7 @@ pub fn saved_request_to_json(entry: SavedRequest) -> str {
 }
 
 pub fn saved_request_from_json(entry: cliptools.json.Value) -> Option<SavedRequest> {
+    if !entry.only_keys(["path", "request", "expectStatus", "expectText", "expectJson"]) { return .None }
     .Some(SavedRequest {
         path: str_of(entry.object_get("path") ?? return .None) ?? return .None
         request: request_from_json(entry.object_get("request") ?? return .None) ?? return .None
@@ -176,7 +177,7 @@ priv fn decode_library(root: cliptools.json.Value) -> Library fails { HttpStoreE
         library.envs.push(Environment {
             project: str_of(env.object_get("project") ?? fail invalid_library()) ?? fail invalid_library()
             name: str_of(env.object_get("name") ?? fail invalid_library()) ?? fail invalid_library()
-            vars: pairs_from_json(env.object_get("vars") ?? fail invalid_library())
+            vars: decode_pairs(env.object_get("vars") ?? fail invalid_library()) ?? fail invalid_library()
             active: bool_of(env.object_get("active") ?? fail invalid_library()) ?? fail invalid_library()
         })
     }

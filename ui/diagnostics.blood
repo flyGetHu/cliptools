@@ -18,6 +18,7 @@ priv enum LogEvent {
     Settings
     TrayQuit
     RunnerStop
+    DraftExitFailed
 }
 
 priv fn log_event(event: LogEvent) needs { cliptools.Platform } {
@@ -38,6 +39,7 @@ priv fn log_event(event: LogEvent) needs { cliptools.Platform } {
         .Settings => "settings"
         .TrayQuit => "tray_quit"
         .RunnerStop => "runner_stop"
+        .DraftExitFailed => "draft_exit_failed"
     }
     cliptools.Platform.log_event(std.bytes.of_str(name))
 }

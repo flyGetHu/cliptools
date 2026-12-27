@@ -119,8 +119,11 @@ pub fn Store.open(data_dir: str) -> Store needs { std.sys.Fs } fails { StoreErro
 }
 
 priv fn Store.load(mut store: Store, text: str) fails { StoreError } {
-    let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
+    let value = try { cliptools.json.parse_storage(text)? } catch { cliptools.json.Error { message } =>
         fail StoreError { message: message.clone() }
+    }
+    if !value.v1_or_legacy() || !value.only_keys(["version", "entries"]) {
+        fail StoreError { message: "不支持此历史版本或字段，请使用兼容版本打开" }
     }
     if value is .Object { fields } {
         for field in fields {
@@ -145,13 +148,15 @@ priv fn Store.load(mut store: Store, text: str) fails { StoreError } {
 // Read each field once. In particular, do not clone the entire entries array
 // and its HTML/RTF payloads while decoding the history file.
 priv fn parse_entry(value: cliptools.json.Value) -> Option<ClipboardEntry> {
+    if !value.only_keys(["id", "kind", "text", "html", "rtf", "blob_path", "files", "pinned",
+        "created_at", "content_hash", "source", "width", "height"]) { return .None }
     let entry = ClipboardEntry {}
     if value is .Object { fields } {
         for field in fields {
             match field.value {
                 .Number { value: raw } => match field.key {
                     "id" => entry.id = std.text.parse_i64(raw) ?? 0i64
-                    "kind" => entry.kind = EntryKind.from_code(std.text.parse_i64(raw) ?? 0i64) ?? .Text
+                    "kind" => entry.kind = EntryKind.from_code(std.text.parse_i64(raw) ?? return .None) ?? return .None
                     "created_at" => entry.created_at = std.text.parse_i64(raw) ?? 0i64
                     "width" => entry.image_width = (std.text.parse_u64(raw) ?? 0u64).to_u32()
                     "height" => entry.image_height = (std.text.parse_u64(raw) ?? 0u64).to_u32()

@@ -1,6 +1,7 @@
 namespace cliptools.ui
 
 pub struct WorkTree {
+    pub popup: ProjectPopup = ProjectPopup {}
     pub search: str = ""
     pub updates: bool = false
     pub collapsed: Set<str> = Set.new<str>()
@@ -20,7 +21,7 @@ pub enum TreeMsg {
 }
 
 priv fn tree_root() -> ui.Id {
-    ui.key("root").child("workspace").child("work_tree")
+    workspace_root().child("workspace").child("work_tree")
 }
 
 pub fn tree_search_id() -> ui.Id {

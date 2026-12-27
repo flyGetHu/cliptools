@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ type request struct {
 }
 
 func readRequest(input io.Reader) (request, error) {
-	// Fixed-width header shared with win_grpc.c, followed by three UTF-8 fields.
+	// See platform/grpc_frame.h. Lengths count bytes, timeout counts milliseconds.
 	var h struct{ TimeoutMS, SkipVerify, URL, Headers, Body uint32 }
 	if err := binary.Read(input, binary.LittleEndian, &h); err != nil {
 		return request{}, err
@@ -104,6 +105,10 @@ func (r response) encode(url string, elapsed time.Duration, err error) []byte {
 
 func main() {
 	if len(os.Args) > 1 {
+		// The Linux helper only serves a single framed gRPC request.
+		if runtime.GOOS == "linux" {
+			os.Exit(1)
+		}
 		os.Exit(vault.Main(os.Args[1:]))
 	}
 	req, err := readRequest(os.Stdin)

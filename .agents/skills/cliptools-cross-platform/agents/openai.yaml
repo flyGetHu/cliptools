@@ -1,4 +1,4 @@
 interface:
-  display_name: "cliptools 双端验收"
-  short_description: "检查新增工具的入口、原生接口和 Mac 与 Windows 同源验收"
-  default_prompt: "用 $cliptools-cross-platform 复核这次改动，给出两端验证结果和 Windows 真机待验项。"
+  display_name: "cliptools 三端验收"
+  short_description: "核对 macOS、Windows 和 Linux 的适用能力、原生接口与同源测试"
+  default_prompt: "用 $cliptools-cross-platform 复核这次改动，按平台说明已验结果和真机待验项。"

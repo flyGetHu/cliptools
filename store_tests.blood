@@ -441,3 +441,29 @@ test "history preserves original rich text, source, and escaped Unicode paths ac
         assert item.text_length == std.text.char_count(rich.text ?? "")
     }
 }
+
+test "storage compatibility rejects future or lossy clipboard history and accepts unversioned history" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-history-schema")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let path = std.path.join(dir, "history.json")
+        for rejected in [r#"{"version":2,"entries":[]}"#, r#"{"version":"1","entries":[]}"#,
+            r#"{"entries":[],"version":2,"version":1}"#, r#"{"version":1,"future":true,"entries":[]}"#,
+            r#"{"entries":[{"id":1,"content_hash":"sample","future":true}]}"#,
+            r#"{"version":1,"entries":[{"id":1,"content_hash":"sample","kind":99}]}"#] {
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(rejected))?
+            let s = cliptools.ui.State { data_dir: dir.clone() }
+            cliptools.ui.open_history(mut s)
+            assert !s.history_load_error.is_empty() && s.store.path.is_empty()
+            assert std.sys.Fs.read_text(path)? == rejected
+        }
+        let old = r#"{"entries":[{"id":1,"content_hash":"sample","text":"first"}]}"#
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(old))?
+        let store = cliptools.Store.open(dir)?
+        assert std.sys.Fs.read_text(path)? == old
+        let item = cliptools.NewEntry { kind: .Text, text: .Some("second"), content_hash: "next" }
+        let _ = store.record(item, 2i64)?
+        assert cliptools.Store.open(dir)?.entries.len() == 2u64
+    }
+}

@@ -41,6 +41,9 @@ priv fn folder_change(api: ApiPanel, mut lib: cliptools.http.Library) fails { cl
     let old = api.original.clone()
     if !cliptools.http.valid_library_path(path) { library_error("路径不能为空，请用 / 分隔项目和子文件夹")? }
     if path == old { return }
+    for entry in lib.entries {
+        if entry.path == path { library_error("该名称已被请求占用")? }
+    }
     for folder in lib.folders {
         if folder == path || folder.starts_with("${path}/") { library_error("该文件夹已存在")? }
     }
@@ -69,6 +72,15 @@ priv fn folder_change(api: ApiPanel, mut lib: cliptools.http.Library) fails { cl
     }
 }
 
+// A folder can be inferred from an Agent-created path. Deleting its last
+// child should leave the same empty folder as one created in the UI.
+priv fn keep_parent(mut lib: cliptools.http.Library, path: str) {
+    let parent = parent_folder(path)
+    if !parent.is_empty() && !lib.folders.contains(parent) && delete_reason(lib, parent).is_empty() {
+        lib.folders.push(parent)
+    }
+}
+
 priv fn remove_item(api: ApiPanel, mut lib: cliptools.http.Library) fails { cliptools.http.HttpStoreError } {
     let path = api.path.clone()
     if api.delete_env {
@@ -83,21 +95,16 @@ priv fn remove_item(api: ApiPanel, mut lib: cliptools.http.Library) fails { clip
             if lib.entries[i].path == path {
                 cliptools.http.remap_updates(mut lib, path, "")
                 let _ = lib.entries.remove(i) ?? cliptools.http.SavedRequest {}
+                keep_parent(mut lib, path)
                 return
             }
         }
-        for entry in lib.entries {
-            if entry.path.starts_with("${path}/") { library_error("请先移出文件夹中的请求")? }
-        }
-        for folder in lib.folders {
-            if folder.starts_with("${path}/") { library_error("请先移出子文件夹")? }
-        }
-        for env in lib.envs {
-            if env.project == path { library_error("请先移除项目中的环境")? }
-        }
+        let blocked = delete_reason(lib, path)
+        if !blocked.is_empty() { library_error(blocked)? }
         for i in 0u64..lib.folders.len() {
             if lib.folders[i] == path {
                 let _ = lib.folders.remove(i) ?? ""
+                keep_parent(mut lib, path)
                 return
             }
         }
@@ -143,7 +150,11 @@ priv fn set_environment(api: ApiPanel, mut lib: cliptools.http.Library) fails { 
 priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpStoreError } {
     if !s.api.load_error.is_empty() { library_error(s.api.load_error)? }
     let lib = s.api.library.clone()
-    let page = s.api.page
+    let popup = s.tree.popup.step
+    let inline_edit = popup == .Rename || popup == .Create || popup == .Delete
+    let origin = s.api.page
+    let page = if popup == .Delete { ApiPage.Remove }
+        else if inline_edit { ApiPage.Folder } else { origin }
     match page {
         .Save => write_entry(s, mut lib)?
         .Folder => folder_change(s.api, mut lib)?
@@ -165,6 +176,7 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
         }
         s.work.conflict = ""
         s.api.folder = parent_folder(path)
+        reveal_folder(mut s.tree, s.api.folder)
         s.api.project = project_name(path)
         s.api.expect_status = s.api.loaded.expect_status.clone()
         s.api.dirty = false
@@ -176,17 +188,52 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
             let updated = remap_path(s.api.loaded.path, old, path)
             s.api.loaded.path = updated
             if s.api.project == old { s.api.project = path.clone() }
+            let location = remap_path(s.api.folder, old, path)
+            s.api.folder = location
+            let collapsed = Set.new<str>()
+            for key in s.tree.collapsed.items_view() { let _ = collapsed.insert(remap_path(key, old, path)) }
+            s.tree.collapsed = collapsed
         }
-        s.api.folder = path
-        s.api.search = ""
-        s.api.page = .Library
+        if inline_edit {
+            s.api.page = origin
+            if popup == .Create {
+                reveal_folder(mut s.tree, path)
+                if origin == .Library {
+                    s.api.folder = path
+                    s.api.search = ""
+                }
+            }
+        } else {
+            s.api.folder = path
+            s.api.search = ""
+            s.api.page = .Library
+        }
     } else if page == .Remove {
         if !s.api.delete_env && s.api.loaded.path == path {
             s.work.conflict = ""
             s.api.loaded = cliptools.http.SavedRequest {}
             s.api.dirty = true
         }
-        s.api.page = if s.api.delete_env { .Environment } else { .Library }
+        if !s.api.delete_env {
+            // A parked editor must not later bind to a different request
+            // recreated at the deleted path.
+            for tab in mut s.tabs.others {
+                if tab.draft.context.path == path {
+                    tab.draft.folder = .Some(parent_folder(path))
+                    tab.draft.context.path = ""
+                    tab.draft.baseline = .None
+                    tab.draft.dirty = true
+                }
+                if tab.draft.folder is .Some(folder) && folder == path {
+                    tab.draft.folder = if path.contains("/") { .Some(parent_folder(path)) } else { .None }
+                }
+                if tab.draft.context.project == path { tab.draft.context.project = "" }
+            }
+            if s.api.folder == path { s.api.folder = parent_folder(path) }
+            if s.api.project == path { s.api.project = "" }
+            let _ = s.tree.collapsed.remove(path)
+        }
+        s.api.page = if s.api.delete_env { .Environment } else if inline_edit { origin } else { .Library }
         s.api.delete_env = false
     } else if s.work.env_return {
         s.api.page = .Tests
@@ -203,6 +250,10 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
         invalidate_response(mut s)
         s.api.upload = .None
     }
+    if inline_edit {
+        close_project_popup(mut s)
+        s.http_message = if popup == .Delete { "已从项目库删除" } else if popup == .Rename { "已重命名" } else { "已创建" }
+    }
     schedule_http_draft(mut s)
     s.api.env = cliptools.http.Environment {}
     s.focus_field_ticks = 2u64
@@ -213,7 +264,15 @@ priv fn library_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Plat
         s.api.commit = false
         try { commit_api(mut s)? } catch { cliptools.http.HttpStoreError { message } => {
             s.api.error = message
-            if s.api.page == .EditEnv || s.api.page == .Save {
+            if project_popup_open(s) {
+                // Remain bound to the reviewed revision until the popup closes.
+                s.api.refresh = true
+                let fresh = cliptools.http.load_library(s.data_dir) ?? return true
+                if fresh.revision != s.api.library.revision {
+                    s.tree.popup.stale = true
+                    s.api.error = "项目库已更新，请取消后重新选择。"
+                }
+            } else if s.api.page == .EditEnv || s.api.page == .Save {
                 // Preserve the form when an Agent updated unrelated requests.
                 let fresh = cliptools.http.load_library(s.data_dir) ?? return true
                 if fresh.envs == s.api.library.envs && fresh.revision != s.api.library.revision {
@@ -225,6 +284,9 @@ priv fn library_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Plat
         } }
         return true
     }
+    // Keep the revision that was reviewed until confirmation. save_library
+    // checks it again under the write lock, including for a same-path replacement.
+    if project_popup_open(s) { return false }
     let checking = s.work.run_pending || s.http_pending_send
     let deferred = s.work.deferred && s.api.page == .Editor && !s.http_sending && s.api.ws_state == WS_IDLE
     if deferred { sync_active_request(mut s) }

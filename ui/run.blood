@@ -40,7 +40,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_close(.QuitApp)
     // Only retry focus while the receiving field is being mounted. Normal polling
     // must not send a UI message that invalidates the whole panel on every timeout.
-    if s.visible && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS &&
+    if s.visible && !(s.exit_state is .Unsaved) && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS &&
         (s.feature != FEATURE_VAULT || !vault_focus(s.vault).is_none()) &&
         (s.feature != FEATURE_JSON || (s.finding && !s.json_diff_open)) {
         sh.every("focus", std.time.millis(16i64), .Noop)
@@ -51,6 +51,12 @@ pub fn data_directory() -> str needs { std.sys.Env, cliptools.Platform } {
     let custom = std.sys.Env.var("CLIPTOOLS_DATA_DIR")
     if custom is .Some(path) && path.len > 0u64 {
         return path
+    }
+    if cliptools.Platform.is_linux() != 0u32 {
+        let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+        let home = std.sys.Env.var("HOME") ?? "."
+        let dir = if base.starts_with("/") { base } else { std.path.join(home, ".local/share") }
+        return std.path.join(dir, "com.flygethu.cliptools")
     }
     if cliptools.Platform.is_macos() != 0u32 {
         let home = std.sys.Env.var("HOME") ?? "."
@@ -65,10 +71,14 @@ pub fn data_directory() -> str needs { std.sys.Env, cliptools.Platform } {
 
 pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Platform } {
     let data_dir = data_directory()
+    if cliptools.Platform.is_linux() != 0u32 {
+        try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } => return 1u8 }
+    }
     if !cliptools.single_instance(data_dir) {
         return 0u8
     }
-    let workspace = cliptools.has_arg("--http-window")
+    let linux = cliptools.Platform.is_linux() != 0u32
+    let workspace = linux || cliptools.has_arg("--http-window")
     let log_dir = if workspace { std.path.join(data_dir, "http-window") } else { data_dir.clone() }
     cliptools.Platform.log_start(std.bytes.of_str(log_dir))
     defer cliptools.Platform.workspace_close()
@@ -79,6 +89,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     let settings = cliptools.SettingsStore.open(data_dir, macos)
     let state = new_state(cliptools.Store {}, move settings)
     state.macos = macos
+    state.linux = linux
     state.data_dir = data_dir.clone()
     state.api.app_path = app_path()
     state.api.custom_data = !(std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").is_empty()
@@ -120,31 +131,41 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     let handle: u64 = 0u64
     let last_feature: Option<u64> = .None
     let was_visible = false
-    while !state.quit {
-        runner.set_idle_wait_ms(if state.http_sending || state.suite.active { 16u64 } else { POLL_MS })
+    let status = 0u8
+    while !(state.exit_state is .Approved) {
+        runner.set_idle_wait_ms(if state.http_sending || state.suite.active || state.api.ws_state != WS_IDLE ||
+            (linux && state.visible && (body_visible(state) || state.http_tab == TAB_AUTH ||
+                state.http_response is .Some(_) || state.suite.inspect is .Some(_))) { 16u64 } else { POLL_MS })
         let previous_viewer = state.image_view.clone()
         let keep = runner.next(mut state, shell, draw, update)
         let prior_tick = state.tick_count
         state.tick_count = runner.now_ns() / (POLL_MS * 1000000u64)
         let edited = false
+        // Advance a secondary native event loop once, independently of visible slots.
+        cliptools.Platform.editor_pump()
         while panes.read_input(mut state) { edited = true }
         if state.tabs.pending is .Some(action) && action is .Close {
             let from_body = cliptools.Platform.editor_take_body_close() != 0u32
             if state.tabs.confirm_close.is_none() {
-                // Only the Mac editor reports the source of the shortcut.
-                state.tabs.resume_body = if state.macos { from_body } else { tab_body_visible(state) }
+                // Native Mac and Linux editors report the source of the shortcut.
+                state.tabs.resume_body = if state.macos || linux { from_body } else { tab_body_visible(state) }
             }
         }
         if apply_work_tab(mut state) { edited = true }
+        if state.exit_state is .Approved { break }
         if !keep {
             log_event(.RunnerStop)
-            let _ = save_drafts(mut state, true)
+            if !draft_is_durable(save_drafts(mut state, true)) {
+                log_event(.DraftExitFailed)
+                status = 1u8
+            }
             break
         }
         let h = runner.window_handle(ui.app.MAIN)
         if h != 0u64 {
             if handle == 0u64 {
                 cliptools.Platform.panel_attach(h)
+                state.detached_editors = cliptools.Platform.editor_detached() != 0u32
                 // Install menu/reopen handlers after the native shell has finished launching.
                 if !workspace { let _ = cliptools.tray_start() }
                 cliptools.set_window_icon(h)
@@ -193,7 +214,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     }
     expire_vault_copy(mut state.vault)
     dismiss_undo(mut state)
-    0u8
+    status
 }
 
 priv fn sync_brand_icon(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Platform } {
@@ -456,9 +477,8 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         changed = true
     } else if tray_cmd == TRAY_QUIT {
         log_event(.TrayQuit)
-        s.quit = true
-        let _ = save_drafts(mut s, true)
-        return true
+        s.exit_state = .Requested
+        return draft_turn(mut s)
     }
 
     if std.mem.take(mut s.work.launch) is .Some(curl) {
@@ -499,7 +519,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             log_event(.Focused)
             changed = true
         }
-        if !s.workspace && panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
+        if !s.workspace && !(s.exit_state is .Unsaved) && panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
             s.visible = false
             s.confirm_clear = false
             s.http_clear_confirm = false
@@ -514,6 +534,6 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         s.revealed_header = .None
     }
 
-    let saved = save_drafts(mut s, s.quit)
-    changed || saved
+    let draft_changed = draft_turn(mut s)
+    changed || draft_changed
 }

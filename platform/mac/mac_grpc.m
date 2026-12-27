@@ -1,4 +1,5 @@
 #import "mac_transport.h"
+#include "../grpc_frame.h"
 #include <fcntl.h>
 #include <crt_externs.h>
 #include <signal.h>
@@ -71,16 +72,18 @@ static BOOL exchange(CTRequest *request, int fd, NSData *frame, NSMutableData *r
 void ct_mac_grpc(CTRequest *request) {
     NSData *url = [request.url dataUsingEncoding:NSUTF8StringEncoding];
     NSData *headers = [request.headers dataUsingEncoding:NSUTF8StringEncoding];
-    if (url.length > 65536 || headers.length > (1 << 20) || request.body.length > CT_BODY_LIMIT) {
-        [request fail:CT_REQUEST_FAILED message:@"gRPC 地址、元数据和正文上限分别为 64 KiB、1 MiB 和 4 MiB"];
+    CTGrpcRequest fields = {
+        .timeout_ms = request.timeoutMS, .insecure = request.insecure,
+        .url = {url.bytes, url.length}, .headers = {headers.bytes, headers.length},
+        .body = {request.body.bytes, request.body.length}
+    };
+    size_t length;
+    uint8_t *encoded = ct_grpc_encode(fields, &length);
+    if (!encoded) {
+        [request fail:CT_REQUEST_FAILED message:@"无法编码 gRPC 请求，请检查地址、元数据、正文大小和超时"];
         return;
     }
-    uint32_t lengths[] = {request.timeoutMS, request.insecure, (uint32_t)url.length,
-                          (uint32_t)headers.length, (uint32_t)request.body.length};
-    NSMutableData *frame = [NSMutableData dataWithBytes:lengths length:sizeof(lengths)];
-    [frame appendData:url];
-    [frame appendData:headers];
-    if (request.body) [frame appendData:request.body];
+    NSData *frame = [NSData dataWithBytesNoCopy:encoded length:length freeWhenDone:YES];
 
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
