@@ -54,6 +54,7 @@ pub enum Msg {
     ClipClearMulti
     Api { action: ApiMsg }
     WorkTab { action: TabMsg }
+    TabBrowse { action: TabBrowseMsg }
     WorkTree { action: TreeMsg }
     Work { action: WorkMsg }
     HttpListMode { mode: u64 }

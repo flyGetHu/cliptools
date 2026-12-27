@@ -7,8 +7,16 @@ pub enum TabMsg {
     Next
     Previous
     Close
+    CloseTabs { target: TabClose }
     Discard
     Cancel
+}
+
+@derive(Copy)
+pub enum TabClose {
+    One { index: u64 }
+    Others
+    All
 }
 
 // The live editor occupies the gap at active. Only inactive editors are
@@ -17,7 +25,9 @@ pub struct WorkTabs {
     pub active: u64 = 0u64
     pub others: Vec<WorkTab> = []
     pub pending: Option<TabMsg> = .None
-    pub confirm_close: bool = false
+    pub confirm_close: Option<TabClose> = .None
+    pub strip: ListCursor = ListCursor {}
+    pub menu: TabMenu = TabMenu {}
     pub resume_body: bool = false
 }
 
@@ -82,7 +92,7 @@ priv fn park_editor(mut s: State) {
 }
 
 priv fn clear_tab_view(mut s: State) {
-    s.tabs.confirm_close = false
+    reset_tab_dialog(mut s.tabs)
     s.tree_open = false
     s.work.conflict = ""
     s.work.deferred = false
@@ -129,6 +139,7 @@ priv fn prepare_import_tab(mut s: State) {
         s.tabs.active = s.tabs.others.len()
     }
     clear_tab_view(mut s)
+    reveal_tab(mut s.tabs)
     schedule_http_draft(mut s)
 }
 
@@ -183,8 +194,10 @@ priv fn select_tab(mut s: State, index: u64) {
         s.api.page = .Editor
         s.tree_open = false
         if !s.api.loaded.path.is_empty() { s.api.folder = parent_folder(s.api.loaded.path) }
-        s.tabs.confirm_close = false
-        tab_activated(mut s)
+        dismiss_tab_dialog(mut s)
+        reveal_tab(mut s.tabs)
+        s.work.focus_tree = false
+        sync_active_request(mut s)
         return
     }
     park_editor(mut s)
@@ -245,12 +258,11 @@ priv fn work_tab_update(mut s: State, move action: TabMsg) {
 pub fn apply_work_tab(mut s: State) -> bool {
     let .Some(action) = std.mem.take(mut s.tabs.pending) else { return false }
     if action is .Cancel {
-        if s.tabs.confirm_close && s.tabs.resume_body && body_visible(s) { s.focus_body = true }
-        s.tabs.confirm_close = false
-        s.tabs.resume_body = false
+        dismiss_tab_dialog(mut s)
         return true
     }
-    if s.http_sending || s.http_pending_send || s.suite.active || s.api.ws_state != WS_IDLE {
+    if s.tabs.confirm_close.is_some() && !(action is .Discard) { return true }
+    if tabs_busy(s) {
         s.http_message = "请先等待请求完成或断开连接，再切换标签"
         return true
     }
@@ -266,14 +278,92 @@ pub fn apply_work_tab(mut s: State) -> bool {
         .Select { index } => select_tab(mut s, index)
         .Next => select_tab(mut s, if active == last { 0u64 } else { active + 1u64 })
         .Previous => select_tab(mut s, if active == 0u64 { last } else { active - 1u64 })
-        .Close => {
-            if s.api.dirty { s.tabs.confirm_close = true }
-            else { close_editor(mut s) }
-        }
-        .Discard => if s.tabs.confirm_close { close_editor(mut s) }
+        .Close => request_tab_close(mut s, .One { index: active })
+        .CloseTabs { target } => request_tab_close(mut s, target)
+        .Discard => if s.tabs.confirm_close is .Some(target) { finish_tab_close(mut s, target) }
         .Cancel => ()
     }
     true
+}
+
+priv fn tabs_busy(s: State) -> bool {
+    s.http_sending || s.http_pending_send || s.suite.active || s.api.ws_state != WS_IDLE
+}
+
+priv fn reset_tab_dialog(mut tabs: WorkTabs) {
+    tabs.menu = TabMenu {}
+    tabs.confirm_close = .None
+    tabs.resume_body = false
+}
+
+priv fn tab_body_visible(s: State) -> bool {
+    body_visible(s) && !s.body_finding && !s.resp_finding
+}
+
+priv fn dismiss_tab_dialog(mut s: State) {
+    if tab_dialog_open(s) {
+        if s.tabs.resume_body && body_visible(s) { s.focus_body = true }
+        else { s.focus_field_ticks = 2u64 }
+    }
+    reset_tab_dialog(mut s.tabs)
+}
+
+// The live editor is the one gap in the vector of parked requests.
+priv fn parked_index(active: u64, index: u64) -> u64 {
+    if index < active { index } else { index - 1u64 }
+}
+
+priv fn unsaved_count(s: State, target: TabClose) -> u64 {
+    if target is .One { index } {
+        let dirty = if index == s.tabs.active { s.api.dirty }
+            else { s.tabs.others[parked_index(s.tabs.active, index)].draft.dirty }
+        return if dirty { 1u64 } else { 0u64 }
+    }
+    let count = if target is .All && s.api.dirty { 1u64 } else { 0u64 }
+    for tab in s.tabs.others { if tab.draft.dirty { count += 1u64 } }
+    count
+}
+
+priv fn request_tab_close(mut s: State, target: TabClose) {
+    if target is .One { index } && index > s.tabs.others.len() { return }
+    if target is .Others && s.tabs.others.is_empty() { return }
+    if unsaved_count(s, target) == 0u64 {
+        finish_tab_close(mut s, target)
+        return
+    }
+    if target is .One { index } && index != s.tabs.active {
+        s.tabs.resume_body = tab_body_visible(s)
+    }
+    s.tabs.menu = TabMenu {}
+    s.tabs.confirm_close = .Some(target)
+    s.focus_field_ticks = 0u64
+}
+
+priv fn finish_tab_close(mut s: State, target: TabClose) {
+    match target {
+        .One { index } => {
+            if index == s.tabs.active { close_editor(mut s); return }
+            let slot = parked_index(s.tabs.active, index)
+            let _ = s.tabs.others.remove(slot) ?? return
+            if index < s.tabs.active { s.tabs.active -= 1u64 }
+            if index < s.tabs.strip.first { s.tabs.strip.first -= 1u64 }
+            if index < s.tabs.strip.index { s.tabs.strip.index -= 1u64 }
+            s.tabs.strip.fit(s.tabs.others.len() + 1u64)
+        }
+        .Others => {
+            s.tabs.others.clear()
+            s.tabs.active = 0u64
+            reveal_tab(mut s.tabs)
+        }
+        .All => {
+            s.tabs.others.clear()
+            s.tabs.active = 0u64
+            close_editor(mut s)
+            return
+        }
+    }
+    dismiss_tab_dialog(mut s)
+    schedule_http_draft(mut s)
 }
 
 priv fn remap_tabs(mut s: State, old: str, next: str) {

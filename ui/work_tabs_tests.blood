@@ -22,7 +22,7 @@ test "cancelling a tab close restores only the body editor that issued the short
     s.tabs.resume_body = true
     switch_editor(mut s, .Close)
     switch_editor(mut s, .Cancel)
-    assert s.focus_body && !s.tabs.confirm_close
+    assert s.focus_body && s.tabs.confirm_close.is_none()
     s.focus_body = false
     switch_editor(mut s, .Close)
     switch_editor(mut s, .Cancel)
@@ -154,10 +154,10 @@ test "an old history entry or imported curl cannot replace the active project ta
 }
 
 test "tab titles support Chinese names and hide credentials and query values" {
-    assert tab_name("商城/库存/余量", "", 0u64) == "余量"
-    assert tab_name("", "https://u:p@example.test/path?secret=1#part", 0u64) == "path"
-    assert tab_name("", "https://u:p@example.test", 4u64) == "未命名 5"
-    assert tab_name("", "", 10u64) == "未命名 11"
+    assert request_caption("商城/库存/余量", "", 0u64, "GET", false).name == "余量"
+    assert request_caption("", "https://u:p@example.test/path?secret=1#part", 0u64, "GET", false).name == "path"
+    assert request_caption("", "https://u:p@example.test", 4u64, "GET", false).name == "未命名 5"
+    assert request_caption("", "", 10u64, "GET", false).name == "未命名 11"
 }
 
 test "changed environment invalidates a parked upload and response, leaving its edits intact" {
@@ -214,7 +214,7 @@ test "API tab captions distinguish clipped duplicates without exposing URL param
     let captions: Vec<TabCaption> = [tab_caption(s, 0u64), tab_caption(s, 1u64)]
     assert tab_label(captions, 0u64, 0u64, 18u64) == "items · 1"
     assert tab_label(captions, 1u64, 1u64, 18u64) == "items · 2"
-    assert tab_name("", "curl https://example.org/path", 1u64) == "未命名 2"
+    assert request_caption("", "curl https://example.org/path", 1u64, "GET", false).name == "未命名 2"
     let w = ui.Scene.new<Msg>(740.0, 535.0)
     let shell = ui.FakeShell {}
     let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
@@ -227,5 +227,126 @@ test "API tab captions distinguish clipped duplicates without exposing URL param
     assert apply_work_tab(mut s)
     assert s.tabs.active == 0u64 && s.http_url.ends_with("?a=1") && s.api.dirty
     switch_editor(mut s, .Close)
-    assert s.tabs.confirm_close && !s.http_pending_send
+    assert s.tabs.confirm_close.is_some() && !s.http_pending_send
+}
+
+priv fn open_test_tabs(n: u64, active: u64) -> State {
+    let s = State { workspace: true, feature: FEATURE_HTTP, visible: true }
+    for i in 0u64..n {
+        if i > 0u64 { switch_editor(mut s, .New { folder: "" }) }
+        s.http_url = "{{base}}/orders/$i"
+        s.http_body = "body $i"
+        s.api.dirty = i == 0u64 || i == 2u64 || i == 4u64
+    }
+    switch_editor(mut s, .Select { index: active })
+    s.http_draft_dirty = false
+    s.reset_body = false
+    s
+}
+
+test "closing before and after the active tab preserves its live input and marks the order for saving" {
+    let s = open_test_tabs(5u64, 2u64)
+    s.http_response = .Some(cliptools.http.HttpResponse { status: 202u32, body: "selected" })
+    switch_editor(mut s, .CloseTabs { target: .One { index: 1u64 } })
+    assert s.tabs.active == 1u64 && s.http_draft_dirty && s.tabs.others.len() == 3u64
+    switch_editor(mut s, .CloseTabs { target: .One { index: 2u64 } })
+    assert s.tabs.active == 1u64 && s.tabs.others.len() == 2u64
+    assert s.http_body == "body 2" && s.api.dirty && !s.reset_body
+    assert s.http_response is .Some(r) && r.body == "selected"
+    assert s.tabs.others[0].draft.request.body == "body 0" && s.tabs.others[1].draft.request.body == "body 4"
+    switch_editor(mut s, .CloseTabs { target: .One { index: 3u64 } })
+    assert s.tabs.others.len() == 2u64 && s.tabs.confirm_close.is_none()
+}
+
+test "discard and cancel keep the exact inactive target even if the live editor is dirty" {
+    let s = open_test_tabs(5u64, 2u64)
+    switch_editor(mut s, .CloseTabs { target: .One { index: 4u64 } })
+    assert s.tabs.confirm_close is .Some(.One { index: 4u64 })
+    switch_editor(mut s, .Cancel)
+    switch_editor(mut s, .Discard)
+    assert !s.http_draft_dirty && s.tabs.others.len() == 4u64
+    switch_editor(mut s, .CloseTabs { target: .One { index: 0u64 } })
+    switch_editor(mut s, .Close)
+    switch_editor(mut s, .Next)
+    assert s.tabs.confirm_close is .Some(.One { index: 0u64 }) && s.tabs.active == 2u64
+    switch_editor(mut s, .Discard)
+    assert s.tabs.active == 1u64 && s.tabs.others.len() == 3u64
+    assert s.tabs.others[0].draft.request.body == "body 1"
+    assert s.tabs.others[2].draft.request.body == "body 4"
+    assert s.http_body == "body 2" && s.api.dirty && s.http_draft_dirty && !s.reset_body
+}
+
+test "batch closure is atomic and counts only the unsaved editors that will close" {
+    for target in [TabClose.All, TabClose.Others] {
+        let s = open_test_tabs(24u64, 2u64)
+        let dirty = if target is .All { 3u64 } else { 2u64 }
+        assert unsaved_count(s, target) == dirty
+        browse_tabs(mut s, .Show)
+        browse_tabs(mut s, .Filter { text: "orders/20" })
+        switch_editor(mut s, .CloseTabs { target })
+        assert s.tabs.confirm_close.is_some() && !s.tabs.menu.open
+        switch_editor(mut s, .Cancel)
+        assert !tab_dialog_open(s) && s.tabs.others.len() == 23u64 && s.tabs.active == 2u64
+        assert unsaved_count(s, .All) == 3u64 && !s.http_draft_dirty
+        switch_editor(mut s, .CloseTabs { target })
+        assert !s.http_draft_dirty && s.tabs.others.len() == 23u64
+        switch_editor(mut s, .Discard)
+        assert s.tabs.active == 0u64 && s.tabs.others.is_empty() && s.http_draft_dirty
+        assert !tab_dialog_open(s) && !s.http_pending_send
+        if target is .All {
+            assert s.http_url.is_empty() && s.http_body.is_empty() && !s.api.dirty && s.http_method == "GET"
+        } else {
+            assert s.http_body == "body 2" && s.api.dirty && !s.reset_body
+        }
+    }
+}
+
+test "close others leaves the only dirty editor open without asking, close all resets clean tabs" {
+    let s = open_test_tabs(2u64, 0u64)
+    switch_editor(mut s, .CloseTabs { target: .Others })
+    assert !tab_dialog_open(s) && s.api.dirty && s.http_body == "body 0" && s.tabs.others.is_empty()
+    s.api.dirty = false
+    switch_editor(mut s, .New { folder: "" })
+    switch_editor(mut s, .CloseTabs { target: .All })
+    assert !tab_dialog_open(s) && s.tabs.others.is_empty() && pristine_tab(s)
+}
+
+test "bulk close waits for native writes and rechecks the guard on confirmation" {
+    let s = open_test_tabs(2u64, 0u64)
+    s.api.dirty = false
+    work_tab_update(mut s, .CloseTabs { target: .All })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .HttpBodyChanged { value: "final keystroke" }, mut cmds)
+    assert apply_work_tab(mut s) && s.tabs.confirm_close is .Some(.All)
+    s.api.pick_file = true
+    switch_editor(mut s, .Discard)
+    assert s.tabs.others.len() == 1u64 && s.http_body == "final keystroke"
+    switch_editor(mut s, .Cancel)
+    s.api.pick_file = false
+    s.http_sending = true
+    switch_editor(mut s, .CloseTabs { target: .One { index: 1u64 } })
+    s.http_sending = false
+    s.pending_import_curl = true
+    switch_editor(mut s, .CloseTabs { target: .Others })
+    s.pending_import_curl = false
+    s.api.ws_state = WS_OPEN
+    switch_editor(mut s, .CloseTabs { target: .All })
+    assert !tab_dialog_open(s) && s.tabs.others.len() == 1u64 && s.http_body == "final keystroke"
+}
+
+test "search covers saved paths and drafts without matching credentials or parameters" {
+    let s = open_test_tabs(3u64, 1u64)
+    s.http_url = "https://a:privatevalue@example.test/inventory?token=hiddenquery#details"
+    s.tabs.others[0].draft.context.path = "商城/库存/余量"
+    s.tabs.others[1].draft.request.url = "curl https://example.test/hiddencommand"
+    browse_tabs(mut s, .Show)
+    for value in ["privatevalue", "hiddenquery", "details", "hiddencommand"] {
+        browse_tabs(mut s, .Filter { text: value.clone() })
+        assert tab_matches(s).is_empty()
+    }
+    for value in ["库存", "INVENTORY", "#3"] {
+        browse_tabs(mut s, .Filter { text: value.clone() })
+        assert tab_matches(s).len() == 1u64
+    }
+    assert tab_matches(s)[0] == 2u64 && s.tabs.active == 1u64
 }

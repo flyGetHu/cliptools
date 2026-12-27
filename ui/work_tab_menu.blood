@@ -1,0 +1,206 @@
+namespace cliptools.ui
+
+pub struct TabMenu {
+    pub open: bool = false
+    pub search: str = ""
+    pub selection: ListCursor = ListCursor {}
+}
+
+pub enum TabBrowseMsg {
+    Show
+    Pan { points: f32, visible: u64 }
+    Filter { text: str }
+    Highlight { index: u64, count: u64, rows: u64 }
+    Scroll { points: f32, count: u64, rows: u64 }
+}
+
+priv const TAB_ROW_HEIGHT: f32 = 46.0
+
+priv fn tab_dialog_open(s: State) -> bool {
+    s.tabs.menu.open || s.tabs.confirm_close.is_some()
+}
+
+priv fn tab_search_id() -> ui.Id {
+    ui.key("viewer_root").child("dialog").child("place").child("card").child("input").child("search")
+}
+
+// A wheel gesture moves the strip's cursor, leaving the actual request alone.
+// Only opening, selecting or resuming a request brings it back into view.
+priv fn reveal_tab(mut tabs: WorkTabs) {
+    tabs.strip.select(tabs.active, tabs.others.len() + 1u64)
+}
+
+priv fn browse_tabs(mut s: State, move action: TabBrowseMsg) {
+    match move action {
+        .Pan { points, visible } => {
+            s.tabs.strip.visible = visible
+            s.tabs.strip.scroll(s.tabs.others.len() + 1u64, points, TAB_STEP)
+        }
+        .Show => {
+            if tabs_busy(s) || tab_dialog_open(s) { return }
+            s.tabs.menu = TabMenu { open: true, selection: ListCursor { index: s.tabs.active } }
+            s.tabs.resume_body = tab_body_visible(s)
+            s.focus_field_ticks = 2u64
+        }
+        .Filter { text } => {
+            s.tabs.menu.search = text
+            s.tabs.menu.selection.reset()
+            if s.tabs.menu.search.is_empty() { s.focus_field_ticks = 2u64 }
+        }
+        .Highlight { index, count, rows } => {
+            s.tabs.menu.selection.visible = rows
+            s.tabs.menu.selection.fit(count)
+            s.tabs.menu.selection.select(index, count)
+        }
+        .Scroll { points, count, rows } => {
+            s.tabs.menu.selection.visible = rows
+            s.tabs.menu.selection.scroll(count, points, TAB_ROW_HEIGHT)
+        }
+    }
+}
+
+priv fn tab_matches(s: State) -> Vec<u64> {
+    let query = std.text.lower(s.tabs.menu.search.trim())
+    let matches: Vec<u64> = []
+    for i in 0u64..s.tabs.others.len() + 1u64 {
+        if !query.is_empty() {
+            let tab = tab_caption(s, i)
+            if cliptools.match_position("#${i + 1u64} ${tab.method} ${tab.name} ${tab.detail}", query) is .None { continue }
+        }
+        matches.push(i)
+    }
+    matches
+}
+
+priv fn tab_list_keys(mut v: ui.View<Msg>, matches: Vec<u64>, cursor: ListCursor) {
+    let count = matches.len()
+    if count == 0u64 { return }
+    let rows = cursor.visible
+    let prev = if cursor.index == 0u64 { count - 1u64 } else { cursor.index - 1u64 }
+    let next = if cursor.index + 1u64 == count { 0u64 } else { cursor.index + 1u64 }
+    v.on_key(ui.KeyIn.Up, ui.Mods {}, .TabBrowse { action: .Highlight { index: prev, count, rows } })
+    v.on_key(ui.KeyIn.Down, ui.Mods {}, .TabBrowse { action: .Highlight { index: next, count, rows } })
+    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .WorkTab { action: .Select { index: matches[cursor.index] } })
+}
+
+priv fn tab_list_row(mut v: ui.View<Msg>, s: State, index: u64, highlighted: bool, t: ui.Theme) {
+    let tab = tab_caption(s, index)
+    let current = s.tabs.active == index
+    let style = row_ink(mut v, t, highlighted)
+    let status = if tab.dirty { "，未保存" } else { "" }
+    let label = "#${index + 1u64}  ${tab.method}  ${tab.name}${status}"
+    v.row("item_$index", ui.Box { w: .Fill, h: .Fixed { pt: TAB_ROW_HEIGHT }, style, align: .Center, gap: 8.0 }, { mut v =>
+        v.on_click(.WorkTab { action: .Select { index } })
+        let ordinal = text_style(mut v, t.muted, 12.0, ui.FACE_MEDIUM)
+        v.text_box("number", "#${index + 1u64}", .Fixed { pt: 44.0 }, .Hug, ordinal)
+        let method = text_style(mut v, method_ink(s.dark_mode, tab.method), 11.5, ui.FACE_SEMIBOLD)
+        v.text_box("method", fit_line(tab.method, 7u64), .Fixed { pt: 60.0 }, .Hug, method)
+        v.col("title", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
+            let ink = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
+            v.text_box("name", fit_line(tab.name, 45u64), .Fill, .Fixed { pt: 18.0 }, ink)
+            if !tab.detail.is_empty() && tab.detail != tab.name {
+                let muted = text_style(mut v, t.muted, 11.5, ui.FACE_REGULAR)
+                v.text_box("path", fit_line(tab.detail, 53u64), .Fill, .Fixed { pt: 16.0 }, muted)
+            }
+        })
+        if tab.dirty { small_label(mut v, "modified", "未保存", t) }
+        if current { icon(mut v, .Check, accent_ink(s.dark_mode)) }
+    })
+    v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, label)
+}
+
+priv fn draw_tab_menu(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let matches = tab_matches(s)
+    let count = matches.len()
+    let total = s.tabs.others.len() + 1u64
+    let filtered = !s.tabs.menu.search.trim().is_empty()
+    let rows = std.num.clamp(((v.height() - 200.0) / TAB_ROW_HEIGHT).to_u64(), 1u64, 9u64)
+    let cursor = s.tabs.menu.selection
+    cursor.visible = rows
+    cursor.fit(count)
+    v.row("head", ui.Box { align: .Center, gap: 10.0 }, { mut v =>
+        section_label(mut v, "title", "全部标签", t)
+        small_label(mut v, "count", if filtered { "匹配 $count / $total" } else { "$total 个" }, t)
+        v.spacer("gap", .Fill, .Hug)
+        action_button(mut v, "cancel", "返回  Esc", .Ghost, false, .WorkTab { action: .Cancel }, s.dark_mode)
+    })
+    v.stack("input", ui.Box { h: .Fixed { pt: 34.0 } }, { mut v =>
+        let empty = s.tabs.menu.search.is_empty()
+        let spec = search_spec(mut v, t, empty, 34.0)
+        v.field("search", "搜索名称、路径、方法或 #编号", s.tabs.menu.search, spec, |move text| .TabBrowse { action: .Filter { text } })
+        tab_list_keys(mut v, matches, cursor)
+        search_controls(mut v, t, empty, .TabBrowse { action: .Filter { text: "" } })
+    })
+    let end = std.num.min(count, cursor.first + rows)
+    // Keep the destructive actions in place while a filter changes the rows.
+    let height = std.num.min(rows, total).to_f32() * TAB_ROW_HEIGHT
+    v.col("results", ui.Box { w: .Fill, h: .Fixed { pt: height } }, { mut v =>
+        if count == 0u64 { small_label(mut v, "empty", "没有匹配的标签", t) }
+        for pos in cursor.first..end { tab_list_row(mut v, s, matches[pos], cursor.index == pos, t) }
+    })
+    v.on_input(|move e| {
+        if e.kind is .Wheel { dy, precise, .. } && dy != 0.0 {
+            let points = wheel_points(dy, precise, TAB_ROW_HEIGHT)
+            return .Send(.TabBrowse { action: .Scroll { points, count, rows } })
+        }
+        .Pass
+    })
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
+        let hint = if filtered { "关闭其他保留当前 #${s.tabs.active + 1u64}，全部关闭含未匹配项" } else { "↑ ↓ 选择    Enter 切换" }
+        small_label(mut v, "hint", hint, t)
+        v.spacer("gap", .Fill, .Hug)
+        action_button(mut v, "others", "关闭其他", .Secondary, s.tabs.others.is_empty(),
+            .WorkTab { action: .CloseTabs { target: .Others } }, s.dark_mode)
+        action_button(mut v, "all", "全部关闭", .Secondary, false,
+            .WorkTab { action: .CloseTabs { target: .All } }, s.dark_mode)
+    })
+}
+
+priv fn draw_close_prompt(mut v: ui.View<Msg>, s: State, t: ui.Theme, target: TabClose) {
+    let count = s.tabs.others.len()
+    let dirty = unsaved_count(s, target)
+    let heading = match target {
+        .One { .. } => "关闭未保存的标签？"
+        .Others => "关闭其他 $count 个标签？"
+        .All => "关闭全部 ${count + 1u64} 个标签？"
+    }
+    let title = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
+    v.text("title", heading, title)
+    if target is .One { index } {
+        let tab = tab_caption(s, index)
+        small_label(mut v, "target", "#${index + 1u64}  ${tab.method}  ${fit_line(tab.name, 44u64)}", t)
+    } else {
+        if target is .Others {
+            let tab = tab_caption(s, s.tabs.active)
+            small_label(mut v, "keep", "保留当前标签 #${s.tabs.active + 1u64}  ${fit_line(tab.name, 36u64)}", t)
+        }
+        small_label(mut v, "count", "其中 $dirty 个标签有未保存的修改，关闭后将丢失。", t)
+    }
+    v.row("actions", ui.Box { align: .Center, gap: 10.0 }, { mut v =>
+        v.spacer("gap", .Fill, .Hug)
+        action_button(mut v, "cancel", "取消  Esc", .Secondary, false, .WorkTab { action: .Cancel }, s.dark_mode)
+        action_button(mut v, "discard", "放弃修改并关闭", .Danger, false, .WorkTab { action: .Discard }, s.dark_mode)
+    })
+}
+
+priv fn draw_tab_dialog(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.40)) })
+    v.stack("dialog", ui.Box { w: .Fill, h: .Fill, style: scrim }, { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .WorkTab { action: .Cancel })
+        v.rect("backdrop", ui.Box.fill())
+        v.on_click(.WorkTab { action: .Cancel })
+        v.decorative()
+        let card = v.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0
+            shadow_alpha: 0.18, shadow_blur: 18.0, radius: 12.0, pad: ui.Insets.all(16.0)
+        })
+        let menu = s.tabs.menu.open
+        v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if menu { .Start } else { .Center },
+            align: if menu { .End } else { .Center }, pad: ui.Insets { top: 38.0, right: 12.0 } }, { mut v =>
+            v.col("card", ui.Box { w: .Fixed { pt: if menu { 580.0 } else { 480.0 } }, gap: 10.0, style: card }, { mut v =>
+                if s.tabs.confirm_close is .Some(target) { draw_close_prompt(mut v, s, t, target) }
+                else { draw_tab_menu(mut v, s, t) }
+            })
+        })
+    })
+}

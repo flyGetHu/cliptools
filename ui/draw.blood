@@ -6,7 +6,8 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         let id = i.to_u32() + 1u32
         v.key(ui.KeyIn.Hotkey { id }, ui.Mods {}, .HotkeyActivated { id })
     }
-    if s.image_view is .None && !s.text_view && !s.help_open {
+    let tab_dialog = tab_dialog_open(s)
+    if !tab_dialog && s.image_view is .None && !s.text_view && !s.help_open {
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
         v.key(ui.KeyIn.F { n: 1u8 }, ui.Mods {}, .ToggleHelp)
         if !s.workspace {
@@ -99,7 +100,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     }
     let t = panel_theme(s.dark_mode)
     let root_style = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
-    if s.image_view is .Some(_) || s.text_view || s.help_open {
+    if tab_dialog || s.image_view is .Some(_) || s.text_view || s.help_open {
         v.stack("viewer_root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
             // The macOS Metal overlay sits above the native text view after a redraw.
             // A full-window reader needs no underlying list or overlay.
@@ -108,7 +109,8 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
                     draw_app(s, mut v)
                 })
             }
-            if s.help_open { draw_help_overlay(s, mut v) }
+            if tab_dialog { draw_tab_dialog(mut v, s, t) }
+            else if s.help_open { draw_help_overlay(s, mut v) }
             else if s.image_view is .Some(_) { draw_image_viewer(s, mut v) }
             else if s.text_view { draw_text_viewer(s, mut v) }
         })
