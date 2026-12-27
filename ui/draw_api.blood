@@ -3,25 +3,36 @@ namespace cliptools.ui
 priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let rule = v.style(ui.Style { bg: .Some(t.border) })
     v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
-    section_label(mut v, "heading", "快速开始", t)
+    v.row("templates", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, { mut v =>
+        section_label(mut v, "heading", "快速开始", t)
+        small_label(mut v, "hint", "先编辑，再手动发送", t)
+    })
     for method in ["POST", "WS", "GRPC"] {
-        let note = if method == "POST" { "创建 JSON 请求" } else if method == "WS" { "连接服务器，收发文本消息" } else { "发现服务或通过 .proto 调用方法" }
+        let note = if method == "POST" { "创建带 JSON 正文的请求" } else if method == "WS" { "连接服务器，收发文本消息" } else { "发现服务或用 .proto 调用方法" }
         let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
         let hover = v.style(ui.Style {
-            hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.11))
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.10))
+            pressed_bg: .Some(t.border)
             focus_for: v.scope_id().child(method)
             radius: 7.0
-            pad: ui.Insets.xy(10.0, 10.0)
+            squircle: true
+            pad: ui.Insets.xy(6.0, 0.0)
         })
-        v.row(method, ui.Box { w: .Fill, align: .Center, gap: 12.0, style: hover }, { mut v =>
+        v.row(method, ui.Box { w: .Fill, max_w: 520.0, h: .Fixed { pt: 38.0 }, align: .Center, gap: 12.0, style: hover }, { mut v =>
             v.on_click(msg.clone())
-            let ink = text_style(mut v, method_ink(s.dark_mode, method), 13.0, ui.FACE_SEMIBOLD)
-            v.text_box("label", method_label(method), .Fixed { pt: 84.0 }, .Hug, ink)
-            let body = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
+            let color = method_ink(s.dark_mode, method)
+            let badge = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, color, 0.11)), radius: 6.0, squircle: true })
+            v.col("method", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: badge }, { mut v =>
+                let ink = text_style(mut v, color, 12.0, ui.FACE_SEMIBOLD)
+                v.text("label", method_label(method), ink)
+            })
+            let body = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
             v.text("note", note, body)
+            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             icon(mut v, .ChevronRight, t.muted)
-            v.describe(ui.SELECTABLE, "${method_label(method)}  ${note}")
         })
+        v.describe(ui.SELECTABLE, "${method_label(method)}  ${note}")
     }
 }
 

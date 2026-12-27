@@ -4,22 +4,27 @@ pub struct WorkTree {
     pub search: str = ""
     pub updates: bool = false
     pub collapsed: Set<str> = Set.new<str>()
-    pub cursor: u64 = 0u64
+    pub selection: ListCursor = ListCursor {}
 }
 
 pub enum TreeMsg {
     View { updates: bool }
     Toggle { path: str }
     Search { value: str }
-    Select { index: u64 }
+    Select { index: u64, count: u64 }
+    Scroll { points: f32, count: u64 }
     Open { path: str }
     New { folder: str }
     Review { folder: str }
     Batch { paths: Vec<str>, label: str }
 }
 
+priv fn tree_root() -> ui.Id {
+    ui.key("root").child("workspace").child("work_tree")
+}
+
 pub fn tree_search_id() -> ui.Id {
-    ui.key("root").child("workspace").child("work_tree").child("search")
+    tree_root().child("input").child("search")
 }
 
 pub fn show_updates(mut s: State) {
@@ -27,7 +32,7 @@ pub fn show_updates(mut s: State) {
     s.tree_open = true
     s.tree.updates = true
     s.tree.search = ""
-    s.tree.cursor = 0u64
+    s.tree.selection.reset()
 }
 
 priv fn tree_busy(s: State) -> bool {
@@ -51,7 +56,7 @@ priv fn work_tree_update(mut s: State, move action: TreeMsg) {
         .View { updates } => {
             s.tree.updates = updates
             s.tree.search = ""
-            s.tree.cursor = 0u64
+            s.tree.selection.reset()
             s.api.refresh = true
         }
         .Toggle { path } => {
@@ -59,14 +64,19 @@ priv fn work_tree_update(mut s: State, move action: TreeMsg) {
         }
         .Search { value } => {
             s.tree.search = value
-            s.tree.cursor = 0u64
+            s.tree.selection.reset()
+            if s.tree.search.is_empty() {
+                s.work.focus_tree = true
+                s.focus_field_ticks = 2u64
+            }
         }
-        .Select { index } => s.tree.cursor = index
+        .Select { index, count } => s.tree.selection.select(index, count)
+        .Scroll { points, count } => s.tree.selection.scroll(count, points, MATCH_ROW_HEIGHT)
         .Open { path } => {
             if tree_busy(s) { return }
             reveal_folder(mut s.tree, parent_folder(path))
             s.tree.search = ""
-            s.tree.cursor = 0u64
+            s.tree.selection.reset()
             begin_load(mut s, path)
             s.tree_open = false
         }

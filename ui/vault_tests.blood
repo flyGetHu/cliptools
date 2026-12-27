@@ -59,3 +59,150 @@ test "project launch command quotes the executable and has no authorization mate
     assert toml.contains("[mcp_servers.cliptools-vault.env]") && toml.contains("--vault-mcp")
     assert !toml.contains("CLIPTOOLS_DATA_DIR")
 }
+
+priv fn sample_vault(macos: bool) -> State {
+    let s = State { visible: true, feature: FEATURE_VAULT, had_foreground: true, macos }
+    s.vault.open = true
+    s.vault.total = 35u64
+    s.vault.selection.visible = 5u64
+    for i in 0u64..VAULT_PAGE_SIZE {
+        s.vault.rows.push(VaultRow {
+            id: "entry-${i}", name: "示例 · 数据服务 ${i}", kind: "API Key"
+            fields: ["Password", "UserName", "Field.ReadOnly"]
+        })
+    }
+    s
+}
+
+test "vault search drives selection without taking a value and returns to the same row" {
+    for macos in [false, true] {
+        let s = sample_vault(macos)
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let field = vault_focus(s.vault)
+        let search = w.rect_of(field) ?? ui.Rect.zero()
+        assert search.w > 260.0 && search.x + search.w <= 560.0
+        w.input_with(mut s, .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+        assert w.focused() == field
+        for i in 0u64..6u64 {
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            w.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+            assert s.vault.selection.index == i + 1u64 && s.vault.pending is .None
+        }
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let list = vault_root().child("entries").child("rows")
+        assert s.vault.selection.first == 2u64
+        assert w.rect_of(list.index(0u64)) is .None
+        let last = w.rect_of(list.index(6u64)) ?? ui.Rect.zero()
+        let view = w.rect_of(list) ?? ui.Rect.zero()
+        assert last.w > 0.0 && last.y + last.h <= view.y + view.h
+        w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        assert s.vault.page == .Detail && s.vault.draft.id == "entry-6"
+        assert s.vault.pending is .None && s.vault.shown.is_empty()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let form = vault_root().child("detail")
+        let copy = form.child("value").child("copy")
+        let before = w.rect_of(copy) ?? ui.Rect.zero()
+        let account = w.rect_of(form.child("field").child("choice_1")) ?? ui.Rect.zero()
+        assert account.w > 0.0 && account.x + account.w <= 560.0
+        click_test_button(mut w, mut s, account)
+        assert s.vault.field == "UserName" && s.vault.pending is .None && s.vault.shown.is_empty()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert w.rect_of(form.child("value").child("replace")) is .None
+        w.input_with(mut s, .Key { key: .Char { ch: 99u32 }, mods: ui.Mods { cmd: true, shift: true } }, root_test_draw, root_test_update)
+        assert s.vault.pending == .Some(.Copy)
+        s.vault.pending = .None
+        s.vault.message = "已复制，30 秒后尝试清空，期间复制的新内容会保留"
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let after = w.rect_of(copy) ?? ui.Rect.zero()
+        assert before.w > 0.0 && (before.y - after.y).abs() < 0.01 && (before.x - after.x).abs() < 0.01
+        w.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+        assert s.vault.page == .List && s.vault.pending == .Some(.List)
+        assert s.vault.selection.first == 2u64 && s.vault.selection.index == 6u64
+    }
+}
+
+test "vault wheel, paging and pending searches keep the cursor inside valid results" {
+    let s = sample_vault(true)
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let rows = vault_root().child("entries").child("rows")
+    let r = w.rect_of(rows.index(1u64)) ?? ui.Rect.zero()
+    assert r.h == VAULT_ROW_HEIGHT
+    w.input_with(mut s, .Wheel { x: r.x + 60.0, y: r.y + 10.0, dy: 24.0 }, root_test_draw, root_test_update)
+    assert s.vault.selection.first == 1u64 && s.vault.selection.index == 1u64
+    scroll_vault(mut s.vault, 30.0)
+    scroll_vault(mut s.vault, 20.0)
+    assert s.vault.selection.first == 2u64
+    scroll_vault(mut s.vault, 9999.0)
+    assert s.vault.selection.first == 27u64
+    move_vault_cursor(mut s.vault, 5i64)
+    assert s.vault.selection.index == 31u64 && s.vault.offset == 0u64
+    move_vault_cursor(mut s.vault, 1i64)
+    assert s.vault.offset == 1u64 && s.vault.pending == .Some(.List)
+    vault_update(mut s.vault, .Pick { index: 0u64 })
+    assert s.vault.page == .List
+    s.vault.pending = .None
+    request_vault_page(mut s.vault, true)
+    assert s.vault.offset == 1u64 && s.vault.pending is .None
+    move_vault_cursor(mut s.vault, -1i64)
+    assert s.vault.offset == 0u64 && s.vault.selection.index == 31u64
+    vault_update(mut s.vault, .Change { key: .Query, value: "pending" })
+    assert s.vault.selection.index == 0u64 && s.vault.selection.first == 0u64
+    vault_update(mut s.vault, .Pick { index: 1u64 })
+    assert s.vault.page == .List && s.vault.draft.id.is_empty()
+}
+
+test "vault footer and page keys cover every match before requesting the next server page" {
+    let s = sample_vault(false)
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let footer = ui.key("root").child("app_status")
+    let next = w.rect_of(footer.child("next")) ?? ui.Rect.zero()
+    assert next.w > 0.0 && next.x + next.w <= 560.0
+    click_test_button(mut w, mut s, next)
+    assert s.vault.selection.first == 5u64 && s.vault.selection.index == 5u64
+    assert s.vault.offset == 0u64 && s.vault.pending is .None
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert w.focused() == vault_focus(s.vault)
+    w.input_with(mut s, .Key { key: .PageUp }, root_test_draw, root_test_update)
+    assert s.vault.selection.first == 0u64
+    for first in [5u64, 10u64, 15u64, 20u64, 25u64, 27u64] {
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        w.input_with(mut s, .Key { key: .PageDown }, root_test_draw, root_test_update)
+        assert s.vault.selection.first == first && s.vault.pending is .None
+    }
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    w.input_with(mut s, .Key { key: .PageDown }, root_test_draw, root_test_update)
+    assert s.vault.offset == 1u64 && s.vault.pending == .Some(.List)
+    s.vault.pending = .None
+    s.vault.rows = []
+    s.vault.error = "读取失败"
+    vault_update(mut s.vault, .Pick { index: 0u64 })
+    assert s.vault.page == .List && s.vault.error == "读取失败"
+}
+
+test "vault focus retries end on locked or detail pages and field choice does not reveal a value" {
+    let s = State { visible: true, feature: FEATURE_VAULT, had_foreground: true }
+    dispatch(mut s, .FocusPrimary)
+    assert s.focus_field_ticks == 0u64
+    s.vault.open = true
+    s.vault.page = .Detail
+    s.vault.draft = VaultRow { id: "demo", fields: ["Password", "UserName", "Field.A", "Field.B"] }
+    dispatch(mut s, .FocusPrimary)
+    assert s.focus_field_ticks == 0u64
+    s.vault.shown = "temporary"
+    dispatch(mut s, .Vault { action: .ToggleFields })
+    assert s.vault.fields_open && s.vault.shown.is_empty() && s.vault.pending is .None
+    assert esc_action_label(s) == "收起字段"
+    dispatch(mut s, .Escape)
+    assert s.vault.page == .Detail && !s.vault.fields_open && s.vault.pending is .None
+    dispatch(mut s, .Vault { action: .Change { key: .Field, value: "Field.B" } })
+    assert s.vault.field == "Field.B" && s.vault.pending is .None
+    dispatch(mut s, .ToggleHelp)
+    assert s.help_open && s.vault.shown.is_empty()
+}

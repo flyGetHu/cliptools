@@ -1,0 +1,169 @@
+namespace cliptools.ui
+
+priv fn dispatch(mut s: State, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds)
+}
+
+priv fn sample_history(macos: bool) -> State {
+    let s = State { macos, visible: true, had_foreground: true, json_text: "old draft" }
+    s.store.entries = [
+        cliptools.ClipboardEntry { id: 1i64, text: .Some("{\"id\":1}") },
+        cliptools.ClipboardEntry { id: 2i64, text: .Some("{\"id\":2}") },
+        cliptools.ClipboardEntry { id: 3i64, text: .Some("curl https://example.org/item") },
+        cliptools.ClipboardEntry { id: 4i64, text: .Some("plain text") }
+    ]
+    refresh_clipboard_select_first(mut s)
+    s
+}
+
+test "modified Return visits the current JSON or imports cURL without pasting or sending" {
+    for macos in [true, false] {
+        let s = sample_history(macos)
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let search = primary_field_id(FEATURE_CLIPBOARD)
+        click_test_button(mut w, mut s, w.rect_of(search) ?? ui.Rect.zero())
+        let open = ui.Input.Key { key: .Enter, mods: ui.Mods { cmd: true } }
+        w.input_with(mut s, open.clone(), root_test_draw, root_test_update)
+        assert s.feature == FEATURE_JSON && s.json_visit is .Some(_)
+        assert s.pending_paste_entry == 0i64 && !s.http_pending_send
+        dispatch(mut s, .FeaturePicked { feature: FEATURE_CLIPBOARD })
+        dispatch(mut s, .MoveSelection { delta: 1i64 })
+        dispatch(mut s, .OpenClipTool)
+        dispatch(mut s, .Escape)
+        assert s.clip_selected == 2i64 && s.json_text == "old draft" && s.json_visit is .None
+
+        dispatch(mut s, .MoveSelection { delta: 1i64 })
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut w, mut s, w.rect_of(search) ?? ui.Rect.zero())
+        w.input_with(mut s, open.clone(), root_test_draw, root_test_update)
+        assert s.work.launch == .Some("curl https://example.org/item")
+        s.work.launch = .None
+        w.input_with(mut s, .Key { key: .Up, mods: ui.Mods { shift: true } }, root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        w.input_with(mut s, open.clone(), root_test_draw, root_test_update)
+        assert s.clip_multi.len() == 2u64 && s.feature == FEATURE_CLIPBOARD
+        w.input_with(mut s, .Key { key: .End }, root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        w.input_with(mut s, open, root_test_draw, root_test_update)
+        assert s.clip_selected == 4i64 && s.work.launch is .None && !s.http_pending_send
+        assert s.pending_paste_entry == 0i64 && s.pending_paste_text is .None
+    }
+}
+
+test "history search and check marks keep the text column still, empty categories preserve the query" {
+    let s = sample_history(true)
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let field = primary_field_id(FEATURE_CLIPBOARD)
+    let clip = ui.key("root").child("clip")
+    let search = clip.child("clip_search_row").child("input")
+    let list = clip.child("clip_body").child("clip_list_col").child("clip_list")
+    let title = list.index(0u64).child("content").child("title")
+    let before = w.rect_of(title) ?? ui.Rect.zero()
+    let blank = w.rect_of(field) ?? ui.Rect.zero()
+    dispatch(mut s, .ClipMultiStep { delta: 1i64 })
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert before.w > 0.0 && before.x == (w.rect_of(title) ?? ui.Rect.zero()).x
+    dispatch(mut s, .ClipQueryChanged { value: "id" })
+    dispatch(mut s, .ClipCategoryPicked { index: category_index(.Star) })
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert w.rect_of(clip.child("filters").child("clear_btn")) is .None
+    let all = w.rect_of(clip.child("empty").child("show_all")) ?? ui.Rect.zero()
+    assert all.w > 0.0 && all.x + all.w <= 560.0
+    click_test_button(mut w, mut s, all)
+    assert s.clip_entries.len() == 2u64 && s.clip_query == "id" && s.clip_category == .All
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let filled = w.rect_of(field) ?? ui.Rect.zero()
+    let clear = w.rect_of(search.child("trailing").child("clear")) ?? ui.Rect.zero()
+    assert clear.w > 0.0 && clear.x + clear.w <= filled.x + filled.w
+    assert blank.w == filled.w && blank.x == filled.x
+    click_test_button(mut w, mut s, clear)
+    assert s.clip_query.is_empty() && s.clip_entries.len() == 4u64 && w.focused() == field
+    dispatch(mut s, .ClipQueryChanged { value: "id" })
+    dispatch(mut s, .ClipToggleExpand)
+    assert esc_action_label(s) == "折叠预览"
+    dispatch(mut s, .Escape)
+    assert !s.clip_expanded && s.clip_query == "id" && s.visible
+}
+
+test "contextual help keeps private values hidden and the current viewer in place" {
+    for macos in [true, false] {
+        let s = sample_history(macos)
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let f1 = ui.Input.Key { key: .F { n: 1u8 } }
+        let esc = ui.Input.Key { key: .Escape }
+        let sheet = ui.key("viewer_root").child("help_overlay").child("help_center").child("help_sheet")
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        w.input_with(mut s, f1.clone(), root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert w.rect_of(sheet.child("help_剪贴板").child("open")) is .Some(_)
+        w.input_with(mut s, esc.clone(), root_test_draw, root_test_update)
+        dispatch(mut s, .OpenTextViewer)
+        dispatch(mut s, .TextFind)
+        dispatch(mut s, .TextFindChanged { value: "id" })
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let body = ui.key("viewer_root").child("text_viewer").child("text_viewer_sheet").child("text_body")
+        let before = w.rect_of(body) ?? ui.Rect.zero()
+        s.text_find_miss = true
+        s.clip_status = "已复制到剪贴板"
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let after = w.rect_of(body) ?? ui.Rect.zero()
+        assert before.h > 0.0 && (before.h - after.h).abs() < 0.01
+        w.input_with(mut s, f1.clone(), root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert w.rect_of(sheet.child("help_全文").child("find")) is .Some(_)
+        w.input_with(mut s, esc.clone(), root_test_draw, root_test_update)
+        assert s.text_view && s.text_find_open && s.text_find_text == "id" && !s.help_open
+        dispatch(mut s, .CloseTextViewer)
+        dispatch(mut s, .FeaturePicked { feature: FEATURE_VAULT })
+        s.vault.shown = "sample"
+        dispatch(mut s, .ToggleHelp)
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert s.vault.shown.is_empty() && w.rect_of(sheet.child("help_密钥库").child("copy")) is .Some(_)
+    }
+}
+
+// ui.Color stores linear channels. Check the contrast after blending rather
+// than comparing the original palette values in encoded sRGB.
+priv fn reading_contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let x = 0.2126f32 * a.r + 0.7152f32 * a.g + 0.0722f32 * a.b
+    let y = 0.2126f32 * b.r + 0.7152f32 * b.g + 0.0722f32 * b.b
+    (std.num.max(x, y) + 0.05) / (std.num.min(x, y) + 0.05)
+}
+
+test "list selection preserves title and metadata contrast in both appearances" {
+    for dark in [false, true] {
+        let regular = list_row_theme(dark, false)
+        let current = list_row_theme(dark, true)
+        assert current.surface == primary_fill(dark)
+        assert current.surface != regular.surface
+        let checked = ui.Color.over_srgb(regular.surface, regular.accent, 0.12)
+        assert reading_contrast(checked, regular.muted) >= 4.5
+        assert reading_contrast(checked, accent_ink(dark)) >= 4.5
+        for row in [regular, current] {
+            assert reading_contrast(row.surface, row.text) >= 4.5
+            assert reading_contrast(row.surface, row.muted) >= 4.5
+        }
+    }
+}
+
+test "Mac key hints distinguish Return and the physical Control used by API tabs" {
+    assert key_hint(true, "Ctrl+Enter") == "⌘↩"
+    assert key_hint(true, "Shift + Enter") == "⇧↩"
+    assert key_hint(true, "Ctrl+Shift+C") == "⇧⌘C"
+    assert key_hint(true, "Ctrl+Shift+Tab") == "⌃⇧Tab"
+    assert global_hint(true, "Ctrl+Shift+V") == "⌃⇧V"
+    assert key_hint(false, "Ctrl+Enter") == "Ctrl+Enter"
+    assert key_hint(false, "Shift + Enter") == "Shift + Enter"
+}

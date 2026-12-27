@@ -41,6 +41,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     // Only retry focus while the receiving field is being mounted. Normal polling
     // must not send a UI message that invalidates the whole panel on every timeout.
     if s.visible && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS &&
+        (s.feature != FEATURE_VAULT || !vault_focus(s.vault).is_none()) &&
         (s.feature != FEATURE_JSON || (s.finding && !s.json_diff_open)) {
         sh.every("focus", std.time.millis(16i64), .Noop)
     }

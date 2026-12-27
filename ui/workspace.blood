@@ -75,6 +75,13 @@ priv fn workspace_divider(mut v: ui.View<Msg>, t: ui.Theme, sidebar: bool) {
     })
 }
 
+priv const WORK_STATUS_MIN_HEIGHT: f32 = 620.0
+
+// Keep short-lived copy and save feedback out of the editable area.
+priv fn workspace_notice(s: State, height: f32) -> bool {
+    s.workspace && height >= WORK_STATUS_MIN_HEIGHT && !s.http_sending && s.http_error.is_empty() && !s.http_message.is_empty()
+}
+
 priv fn draw_workspace(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.api.page != .Editor {
         draw_library_page(mut v, s)
@@ -100,18 +107,24 @@ priv fn draw_workspace(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         }
         if !overlay { draw_http(s, mut v) }
     })
-    if v.height() >= 620.0 {
+    if v.height() >= WORK_STATUS_MIN_HEIGHT {
         v.rect("foot_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
         v.row("work_status", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center }, { mut v =>
             if width == 0.0 {
                 action_button(mut v, "updates", updates_label(s.api.library.updates.len(), false), .Ghost, false, .Work { action: .Updates }, s.dark_mode)
                 api_button(mut v, "setup", "接入 MCP", .Ghost, .Connect, s.dark_mode)
             }
-            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            if !history_keys_active(s, v.width()) {
+            let notice = !overlay && workspace_notice(s, v.height())
+            if notice {
+                let ink = text_style(mut v, accent_ink(s.dark_mode), 12.0, ui.FACE_MEDIUM)
+                v.text_box("message", s.http_message, .Fill, .Hug, ink)
+            } else {
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            }
+            if !notice && !history_keys_active(s, v.width()) {
                 shortcut_hint(mut v, "search", key_hint(s.macos, "Ctrl+P"), "找请求", t)
             }
-            if !overlay {
+            if !overlay && !notice {
                 if v.width() >= COMPACT_WIDTH {
                     shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+Tab"), "切换标签", t)
                 }

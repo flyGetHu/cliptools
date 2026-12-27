@@ -26,11 +26,19 @@ pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
         } else if s.tree.updates {
             draw_changes(mut v, s, t, inside)
         } else {
-            let spec = field_spec(mut v, t, .Fill)
-            v.field("search", "搜索请求或 URL", s.tree.search, spec, |move value| .WorkTree { action: .Search { value } })
-            v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Noop)
+            let matches = tree_matches(s.api.library, s.tree.search)
+            let selection = s.tree.selection
+            selection.fit(matches.len())
+            v.stack("input", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 } }, { mut v =>
+                let empty = s.tree.search.is_empty()
+                let spec = search_spec(mut v, t, empty, 32.0)
+                v.field("search", if inside < 196.0 { "搜索请求" } else { "搜索请求或 URL" }, s.tree.search, spec, |move value| .WorkTree { action: .Search { value } })
+                v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Noop)
+                if !empty { match_keys(mut v, s, matches, selection.index) }
+                search_controls(mut v, t, empty, .WorkTree { action: .Search { value: "" } })
+            })
             if s.tree.search.trim().is_empty() { draw_projects(mut v, s, t, inside) }
-            else { draw_matches(mut v, s, t, inside) }
+            else { draw_matches(mut v, s, t, inside, matches, selection) }
         }
         v.row("tools", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
             if s.api.load_error.is_empty() { api_button(mut v, "manage", "管理项目", .Ghost, .Browse, dark) }
@@ -79,9 +87,14 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
     let busy = tree_busy(s)
     v.scroll("folders", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, { mut v =>
         if rows.is_empty() {
-            section_label(mut v, "empty", "还没有项目", t)
-            small_label(mut v, "hint", "保存请求即可创建项目。", t)
-            if !s.http_url.is_empty() { api_button(mut v, "save", "保存当前请求", .Secondary, .Save, s.dark_mode) }
+            v.col("empty", ui.Box { w: .Fill, gap: 9.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }, { mut v =>
+                icon_tile(mut v, "symbol", .Folder, accent_ink(s.dark_mode), t.bg)
+                section_label(mut v, "title", "还没有项目", t)
+                small_label(mut v, "hint", "保存请求时可新建项目", t)
+                if !s.http_url.is_empty() {
+                    api_button(mut v, "save", "保存当前请求", .Secondary, .Save, s.dark_mode)
+                }
+            })
         }
         for branch in rows {
             let path = branch.prefix[0u64..branch.prefix.len - 1u64]
@@ -122,7 +135,8 @@ priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: clipt
     let st = row_ink(mut v, t, selected)
     let method = entry.request.method
     let busy = tree_busy(s)
-    v.row("request_${entry.path}", ui.Box { w: .Fill, align: .Center, gap: 4.0, style: st }, { mut v =>
+    let height = if detail { ui.Sizing.Fixed { pt: MATCH_ROW_HEIGHT } } else { ui.Sizing.Hug }
+    v.row("request_${entry.path}", ui.Box { w: .Fill, h: height, align: .Center, gap: 4.0, style: st }, { mut v =>
         if !busy { v.on_click(.WorkTree { action: .Open { path: entry.path.clone() } }) }
         if indent > 0.0 { v.spacer("indent", .Fixed { pt: indent }, .Fixed { pt: 1.0 }) }
         let method_color = method_ink(s.dark_mode, method)
@@ -139,23 +153,28 @@ priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: clipt
             v.text_box("name", tree_text(file_basename(entry.path), space), .Fill, .Fixed { pt: 20.0 }, title)
             if detail { small_label(mut v, "folder", tree_text(parent_folder(entry.path), space), t) }
         })
-        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, entry.path.clone())
     })
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, entry.path.clone())
 }
 
-priv fn draw_matches(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
-    let matches = tree_matches(s.api.library, s.tree.search)
+priv const MATCH_ROW_HEIGHT: f32 = 46.0
+
+priv fn match_keys(mut v: ui.View<Msg>, s: State, matches: Vec<u64>, cursor: u64) {
     let count = matches.len()
-    let cursor = if count == 0u64 { 0u64 } else { std.num.min(s.tree.cursor, count - 1u64) }
     if count > 0u64 && !tree_busy(s) {
         let up = if cursor == 0u64 { count - 1u64 } else { cursor - 1u64 }
         let down = if cursor + 1u64 == count { 0u64 } else { cursor + 1u64 }
         let selected = s.api.library.entries[matches[cursor]].path.clone()
-        v.on_key(ui.KeyIn.Up, ui.Mods {}, .WorkTree { action: .Select { index: up } })
-        v.on_key(ui.KeyIn.Down, ui.Mods {}, .WorkTree { action: .Select { index: down } })
+        v.on_key(ui.KeyIn.Up, ui.Mods {}, .WorkTree { action: .Select { index: up, count } })
+        v.on_key(ui.KeyIn.Down, ui.Mods {}, .WorkTree { action: .Select { index: down, count } })
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, .WorkTree { action: .Open { path: selected } })
     }
     v.on_key(ui.KeyIn.Escape, ui.Mods {}, .WorkTree { action: .Search { value: "" } })
+}
+
+priv fn draw_matches(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32, matches: Vec<u64>, selection: ListCursor) {
+    let cursor = selection.index
+    let count = matches.len()
     v.row("summary", ui.Box { w: .Fill, align: .Center }, { mut v =>
         let hint = if count == 0u64 { "未找到请求" } else if width < 200.0 { "${cursor + 1u64} / ${count}" }
             else { "${cursor + 1u64} / ${count}   Enter 打开" }
@@ -166,14 +185,19 @@ priv fn draw_matches(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
             for index in matches { paths.push(s.api.library.entries[index].path.clone()) }
             tree_button(mut v, "test", "批测", s.dark_mode, .Batch { paths, label: "搜索结果" })
         }
-        tree_button(mut v, "reset", "清空", s.dark_mode, .Search { value: "" })
     })
-    v.scroll("matches_${cursor}", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }, { mut v =>
-        for position in 0u64..count {
-            // Rotate the keyboard selection to the top, even for very long result lists.
-            let i = (cursor + position) % count
+    let end = std.num.min(count, selection.first + selection.visible)
+    v.col("matches", ui.Box.fill(), { mut v =>
+        for i in selection.first..end {
             draw_tree_entry(mut v, s, t, s.api.library.entries[matches[i]], i == cursor, width, 0.0, true)
         }
+    })
+    v.on_input(|move e| {
+        if e.kind is .Wheel { dy, precise, .. } && dy != 0.0 {
+            let points = wheel_points(dy, precise, MATCH_ROW_HEIGHT)
+            return .Send(.WorkTree { action: .Scroll { points, count } })
+        }
+        .Pass
     })
 }
 

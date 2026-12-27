@@ -27,9 +27,9 @@ priv fn split_request_response(s: State, height: f32) -> bool {
 
 // With a result on screen, empty GET headers need just the add-header row.
 // Keep the full editor whenever there is a warning or the user sized it.
-priv fn compact_get_headers(s: State, width: f32) -> bool {
+priv fn compact_get_headers(s: State) -> bool {
     s.http_method == "GET" && s.http_tab == TAB_HEADERS && s.http_headers.is_empty() &&
-        editor_width(s, width) < 900.0 && !s.http_url.is_empty() && s.http_error.is_empty() &&
+        !s.http_url.is_empty() && s.http_error.is_empty() &&
         s.http_draft_blocked.is_empty() && s.http_retry_at == 0u64 && s.persist_error.is_empty() &&
         s.api.load_error.is_empty() && s.work.conflict.is_empty()
 }
@@ -57,7 +57,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
         let locked = s.http_sending || s.api.ws_state != WS_IDLE
         let height = v.height()
         let room = height - (if s.resp_finding { 390.0 } else { 342.0 })
-        let empty_get = split && compact_get_headers(s, v.width())
+        let empty_get = split && compact_get_headers(s)
         let fit_headers = empty_get && s.work.split is .None
         let request_h: ui.Sizing = if fit_headers || !details { .Hug }
             else if split {
@@ -66,7 +66,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 .Fixed { pt: std.num.min(room, std.num.max(minimum, wanted)) }
             } else { .Fill }
         v.col("http_request_card", ui.Box { w: .Fill, h: request_h, gap: 10.0 }, { mut v =>
-            let url_spec = field_spec(mut v, t, .Fill)
+            let url_spec = input_spec(mut v, t, s.http_url)
             v.row("http_url_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
                 if locked {
                     section_label(mut v, "method", method_label(s.http_method), t)
@@ -162,8 +162,8 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     (s.clock_ms - s.http_send_start_ms) / 1000i64
                 } else { 0i64 }
                 small_label(mut v, "sending", if waited > 0i64 { "正在发送请求… ${waited} 秒" } else { "正在发送请求…" }, t)
-            } else if s.http_message.len > 0u64 {
-                let st = ok_style(mut v, s.dark_mode)
+            } else if !s.http_message.is_empty() && !workspace_notice(s, height) {
+                let st = text_style(mut v, t.text, 12.0, ui.FACE_MEDIUM)
                 v.text("http_msg", s.http_message, st)
             }
             if !s.http_draft_blocked.is_empty() {
@@ -233,7 +233,7 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             }
         }
     })
-    let search = field_spec(mut v, t, .Fill)
+    let search = input_spec(mut v, t, s.http_search)
     request_field(mut v, s, "history_search", "搜索项目、请求名、URL 或方法", s.http_search, search, |move value| .HttpSearch { value })
     let total = s.http_list_indices.len()
     let start = s.http_list_window_start
@@ -342,12 +342,11 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.http_body_type == BODY_RAW {
         if s.body_finding {
             v.row("find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                let spec = field_spec(mut v, t, .Fill)
+                let spec = input_spec(mut v, t, s.body_find_text)
                 v.field("query", "查找请求体", s.body_find_text, spec, |move value| .BodyFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .BodyFindNext)
                 v.on_key(ui.KeyIn.Escape, ui.Mods {}, if s.tabs.confirm_close { .Escape } else { .BodyFind })
-                action_button(mut v, "next", "下一个", .Secondary, s.body_find_text.len == 0u64, .BodyFindNext, s.dark_mode)
-                action_button(mut v, "close", "关闭", .Ghost, false, .BodyFind, s.dark_mode)
+                find_actions(mut v, s.body_find_text, s.body_find_miss, .BodyFindNext, .BodyFind, s.dark_mode)
             })
         }
         if s.body_error.len > 0u64 {
@@ -445,12 +444,11 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         draw_socket_input(mut v, s, t)
         if s.resp_finding && (s.http_show_headers || (!r.is_binary && r.body.len > 0u64)) {
             v.row("resp_find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                let spec = field_spec(mut v, t, .Fill)
+                let spec = input_spec(mut v, t, s.resp_find_text)
                 v.field("query", if s.http_show_headers { "查找响应头" } else { "查找响应正文" }, s.resp_find_text, spec, |move value| .RespFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext)
                 v.on_key(ui.KeyIn.Escape, ui.Mods {}, if s.tabs.confirm_close { .Escape } else { .RespFind })
-                action_button(mut v, "next", "下一个", .Secondary, s.resp_find_text.len == 0u64, .RespFindNext, s.dark_mode)
-                action_button(mut v, "close", "关闭", .Ghost, false, .RespFind, s.dark_mode)
+                find_actions(mut v, s.resp_find_text, s.resp_find_miss, .RespFindNext, .RespFind, s.dark_mode)
             })
         }
         if r.url != s.http_url {

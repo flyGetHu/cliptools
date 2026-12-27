@@ -129,14 +129,14 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
 
 - (void)drawRect:(NSRect)rect {
     CTDocument *text = self.scrollView.documentView;
-    [ink(0xf8f9fc, 0x1d1e25) setFill];
+    [ink(0xf6f6f7, 0x242426) setFill];
     NSRectFill(rect);
-    [ink(0xe7e9f1, 0x30323f) setFill];
+    [ink(0xdedee2, 0x414144) setFill];
     NSRectFill(NSMakeRect(NSWidth(self.bounds) - 1, NSMinY(rect), 1, NSHeight(rect)));
     NSFont *font = mono(12);
     NSColor *error = ink(0xbf252f, 0xff8286);
-    NSColor *normal = ink(0x575e76, 0xa0a5bb);
-    NSColor *accent = ink(0x4d4acd, 0xbec4ff);
+    NSColor *normal = ink(0x57575d, 0xb0b0b6);
+    NSColor *accent = ink(0x0056ae, 0x89c5ff);
     [self eachVisibleRow:^(NSUInteger row, NSUInteger start, NSRect r) {
         BOOL deleted = text.slot == CTPreview && row <= removedLines.length &&
                        ((const uint8_t *)removedLines.bytes)[row - 1] != 0;
@@ -201,11 +201,11 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
 
 - (void)applyTheme {
     self.enclosingScrollView.appearance = [NSAppearance appearanceNamed:darkMode ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    self.backgroundColor = ink(0xffffff, 0x202129);
+    self.backgroundColor = ink(0xffffff, 0x1e1e20);
     self.enclosingScrollView.backgroundColor = self.backgroundColor;
     self.enclosingScrollView.verticalRulerView.needsDisplay = YES;
-    self.insertionPointColor = ink(0x4d4acd, 0xbec4ff);
-    self.textColor = ink(0x1c2033, 0xf4f5fa);
+    self.insertionPointColor = ink(0x0056ae, 0x89c5ff);
+    self.textColor = ink(0x1d1d1f, 0xf5f5f7);
     [self highlight];
 }
 
@@ -316,7 +316,7 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
     NSUInteger lines = [self.lineStarts countOfIndexesInRange:self.folded];
     NSString *label = [NSString stringWithFormat:@" … %@   已折叠 %lu 行", suffix, (unsigned long)lines];
     [label drawAtPoint:NSMakePoint(origin.x + NSMaxX(r), origin.y + NSMinY(r))
-        withAttributes:@{NSFontAttributeName:self.font, NSForegroundColorAttributeName:ink(0x4d4acd, 0xbec4ff)}];
+        withAttributes:@{NSFontAttributeName:self.font, NSForegroundColorAttributeName:ink(0x0056ae, 0x89c5ff)}];
 }
 
 - (void)highlight {
@@ -326,7 +326,7 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
     NSRange all = NSMakeRange(0, s.length);
     [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
     if ((self.slot == CTPreview && reading) || s.length > 16384) return;
-    NSColor *key = ink(0x454cc0, 0xb5baff);
+    NSColor *key = ink(0x005ab5, 0x8ecbff);
     NSColor *string = ink(0x167340, 0x89dab6);
     NSColor *number = ink(0xa85200, 0xffc484);
     NSColor *word = ink(0x783ca0, 0xd3a5ff);
@@ -507,8 +507,8 @@ static NSScrollView *newContainer(CTEditorSlot slot, NSRect frame) {
 
 static void applySecretTheme(void) {
     secret.appearance = [NSAppearance appearanceNamed:darkMode ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    secret.textColor = ink(0x1c2033, 0xf4f5fa);
-    secret.backgroundColor = ink(0xffffff, 0x202129);
+    secret.textColor = ink(0x1d1d1f, 0xf5f5f7);
+    secret.backgroundColor = ink(0xffffff, 0x1e1e20);
 }
 
 void ct_editor_theme(uint32_t dark) {

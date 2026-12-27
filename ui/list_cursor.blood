@@ -1,0 +1,42 @@
+namespace cliptools.ui
+
+// One selection for the keyboard and wheel. Drawing only complete rows
+// keeps the current item reachable when the panel is resized.
+@derive(Copy)
+pub struct ListCursor {
+    pub index: u64 = 0u64
+    pub first: u64 = 0u64
+    pub visible: u64 = 9u64
+    remainder: f32 = 0.0
+}
+
+pub fn ListCursor.reset(mut c: ListCursor) {
+    c = ListCursor { visible: c.visible }
+}
+
+pub fn ListCursor.fit(mut c: ListCursor, count: u64) {
+    c.index = if count == 0u64 { 0u64 } else { std.num.min(c.index, count - 1u64) }
+    let first = window_start(c.first, c.index, c.visible)
+    c.first = std.num.min(first, count - std.num.min(count, c.visible))
+}
+
+pub fn ListCursor.select(mut c: ListCursor, index: u64, count: u64) {
+    c.remainder = 0.0
+    c.index = index
+    c.fit(count)
+}
+
+pub fn ListCursor.scroll(mut c: ListCursor, count: u64, points: f32, height: f32) {
+    c.fit(count)
+    if count <= c.visible { return }
+    c.remainder += points
+    let lines = (c.remainder / height).to_i64()
+    if lines == 0i64 { return }
+    c.remainder -= lines.to_f32() * height
+    c.first = std.num.clamp(c.first.to_i64() + lines, 0i64, (count - c.visible).to_i64()).to_u64()
+    c.index = std.num.clamp(c.index, c.first, c.first + c.visible - 1u64)
+}
+
+priv fn wheel_points(dy: f32, precise: bool, height: f32) -> f32 {
+    if precise { dy } else if dy > 0.0 { height } else { -height }
+}

@@ -231,6 +231,13 @@ void ct_panel_attach(uint64_t host) {
             panel.styleMask |= NSWindowStyleMaskResizable;
             panel.movableByWindowBackground = YES;
             panel.minSize = NSMakeSize(560, 480);
+            // Clip the opaque backing and native editors along with the Metal canvas.
+            CALayer *root = panel.contentView.layer;
+            root.cornerCurve = kCACornerCurveContinuous;
+            root.cornerRadius = 18;
+            root.masksToBounds = YES;
+            panel.hasShadow = YES;
+            [panel invalidateShadow];
         } else {
             // The API toolbar owns the entire content area, below native title buttons.
             panel.styleMask &= ~NSWindowStyleMaskFullSizeContentView;

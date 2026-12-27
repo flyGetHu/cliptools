@@ -97,6 +97,8 @@ priv fn clear_tab_view(mut s: State) {
     s.resp_finding = false
     s.focus_resp_find = false
     s.resp_find_next = false
+    s.resp_find_miss = false
+    s.body_find_miss = false
     s.body_find_text = ""
     s.http_search = ""
     s.http_list_selected = 0i64

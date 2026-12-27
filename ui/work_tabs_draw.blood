@@ -4,6 +4,7 @@ namespace cliptools.ui
 // remains the place to inspect or edit the full URL.
 priv fn tab_name(path: str, url: str, index: u64) -> str {
     if !path.is_empty() { return file_basename(path) }
+    if cliptools.http.starts_curl_command(url) { return "未命名 ${index + 1u64}" }
     let stop = std.num.min(url.find("?") ?? url.len, url.find("#") ?? url.len)
     let clean = url[0u64..stop]
     let leaf = file_basename(clean)
@@ -13,40 +14,86 @@ priv fn tab_name(path: str, url: str, index: u64) -> str {
     "未命名 ${index + 1u64}"
 }
 
-priv fn tab_button(mut v: ui.View<Msg>, key: str, title: str, width: f32, dark: bool,
-    active: bool, move msg: Msg) {
+priv fn tab_button(mut v: ui.View<Msg>, key: str, title: str, width: f32, dark: bool, move msg: Msg) {
     let t = panel_theme(dark)
-    let tint = ui.Color.over_srgb(t.surface, t.accent, 0.13)
     let st = v.style(ui.Style {
-        font: ui.Font.aligned(12.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, .Center)
-        color: .Some(if active { accent_ink(dark) } else { t.muted })
-        bg: .Some(if active { tint } else { ui.Color.clear() })
-        hover_bg: .Some(if active { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.07) })
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
+        color: .Some(t.muted)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.07))
         pressed_bg: .Some(t.border)
         focus_for: v.scope_id().child(key)
-        pad: ui.Insets.xy(3.0, 6.0)
         radius: 6.0
         squircle: true
     })
-    let limit = ((width - 10.0) / 7.0).to_u64()
-    v.button_box(key, fit_line(title, limit), .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
-    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, title.clone())
+    v.button_box(key, title, .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
+    v.describe(ui.SELECTABLE, title.clone())
 }
 
-priv fn draw_tab(mut v: ui.View<Msg>, s: State, index: u64, width: f32) {
-    let active = s.tabs.active == index
-    let title = if active {
-        let name = tab_name(s.api.loaded.path, s.http_url, index)
-        let prefix = if s.api.dirty { "* " } else { "" }
-        "${prefix}${s.http_method}  ${name}"
-    } else {
-        let i = if index < s.tabs.active { index } else { index - 1u64 }
-        let draft = s.tabs.others[i].draft
-        let name = tab_name(draft.context.path, draft.request.url, index)
-        let prefix = if draft.dirty { "* " } else { "" }
-        "${prefix}${draft.request.method}  ${name}"
+priv struct TabCaption {
+    method: str
+    name: str
+    dirty: bool
+}
+
+priv fn tab_caption(s: State, index: u64) -> TabCaption {
+    if index == s.tabs.active {
+        return TabCaption { method: s.http_method.clone(), name: tab_name(s.api.loaded.path, s.http_url, index), dirty: s.api.dirty }
     }
-    tab_button(mut v, "tab_$index", title, width, s.dark_mode, active, .WorkTab { action: .Select { index } })
+    let i = if index < s.tabs.active { index } else { index - 1u64 }
+    let draft = s.tabs.others[i].draft
+    TabCaption {
+        method: draft.request.method.clone()
+        name: tab_name(draft.context.path, draft.request.url, index)
+        dirty: draft.dirty
+    }
+}
+
+// Compare the labels that fit on screen. A tab position is safe to expose
+// even when two long names or two URLs with different queries look alike.
+priv fn tab_label(captions: Vec<TabCaption>, slot: u64, index: u64, limit: u64) -> str {
+    let tab = captions[slot]
+    let name = fit_line(tab.name, limit)
+    for i in 0u64..captions.len() {
+        if i != slot && captions[i].method == tab.method && fit_line(captions[i].name, limit) == name {
+            let suffix = " · ${index + 1u64}"
+            let budget = display_cells(suffix)
+            if budget >= limit { return "#${index + 1u64}" }
+            return "${fit_line(tab.name, limit - budget)}${suffix}"
+        }
+    }
+    name
+}
+
+priv fn draw_tab(mut v: ui.View<Msg>, index: u64, active: bool, width: f32, tab: TabCaption, title: str, dark: bool) {
+    let t = panel_theme(dark)
+    let tint = if dark { ui.Color.over_srgb(t.bg, t.text, 0.11) } else { t.surface }
+    let key = "tab_$index"
+    let st = v.style(ui.Style {
+        bg: .Some(if active { tint } else { ui.Color.clear() })
+        shadow_blur: if active { 3.0 } else { 0.0 }
+        shadow_dy: 1.0
+        shadow_alpha: if active { 0.12 } else { 0.0 }
+        hover_bg: .Some(if active { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.07) })
+        pressed_bg: .Some(t.border)
+        focus_for: v.scope_id().child(key)
+        radius: 6.0
+        squircle: true
+        pad: ui.Insets.xy(9.0, 0.0)
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0, style: st }, { mut v =>
+        v.on_click(.WorkTab { action: .Select { index } })
+        let verb = text_style(mut v, method_ink(dark, tab.method), 11.0, ui.FACE_SEMIBOLD)
+        v.text("verb", if tab.method == "GRPC" { "gRPC" } else { fit_line(tab.method, 7u64) }, verb)
+        let ink = text_style(mut v, if active { t.text } else { t.muted }, 12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+        v.text_box("name", title, .Fill, .Fixed { pt: 22.0 }, ink)
+        if tab.dirty {
+            let mark = v.style(ui.Style { bg: .Some(if active { accent_ink(dark) } else { t.muted }), corners: .Capsule })
+            v.rect("modified", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: mark })
+        }
+    })
+    let status = if tab.dirty { "，未保存" } else { "" }
+    v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${tab.method} ${title}${status}")
 }
 
 priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
@@ -67,22 +114,30 @@ priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let start = (s.tabs.active / shown) * shown
     let end = std.num.min(count, start + shown)
     let dark = s.dark_mode
-    let st = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(12.0, 4.0) })
+    let st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(12.0, 4.0) })
     v.row("work_tabs", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 4.0, style: st }, { mut v =>
-        for index in start..end { draw_tab(mut v, s, index, width) }
+        let captions: Vec<TabCaption> = []
+        for index in start..end { captions.push(tab_caption(s, index)) }
+        for index in start..end {
+            let tab = captions[index - start]
+            let verb_width = std.num.min(display_cells(tab.method), 7u64).to_f32() * 8.0
+            let limit = ((width - 40.0 - verb_width) / 7.0).to_u64()
+            let title = tab_label(captions, index - start, index, limit)
+            draw_tab(mut v, index, s.tabs.active == index, width, tab, title, dark)
+        }
         v.spacer("space", .Fill, .Fixed { pt: 1.0 })
         if overflow {
             let before = if start == 0u64 { count - 1u64 } else { start - 1u64 }
             let after = if end == count { 0u64 } else { end }
-            tab_button(mut v, "before", "上页", 42.0, dark, false, .WorkTab { action: .Select { index: before } })
+            tab_button(mut v, "before", "上页", 42.0, dark, .WorkTab { action: .Select { index: before } })
             small_label(mut v, "position", "${s.tabs.active + 1u64} / $count", t)
-            tab_button(mut v, "after", "下页", 42.0, dark, false, .WorkTab { action: .Select { index: after } })
+            tab_button(mut v, "after", "下页", 42.0, dark, .WorkTab { action: .Select { index: after } })
         }
         if live {
             small_label(mut v, "lock", if s.api.ws_state != WS_IDLE { "断开后可切换" } else { "完成后可切换" }, t)
         } else {
-            tab_button(mut v, "new", "新建标签", action_width, dark, false, .Api { action: .New })
-            tab_button(mut v, "close", "关闭标签", action_width, dark, false, .WorkTab { action: .Close })
+            tab_button(mut v, "new", "新建标签", action_width, dark, .Api { action: .New })
+            tab_button(mut v, "close", "关闭标签", action_width, dark, .WorkTab { action: .Close })
         }
     })
 }

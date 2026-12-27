@@ -57,6 +57,9 @@ priv fn handle_escape(mut s: State) {
             s.confirm_clear = false
         } else if s.clip_multi.len() > 1u64 {
             s.clip_multi = []
+        } else if s.clip_expanded {
+            s.clip_expanded = false
+            s.focus_field_ticks = 3u64
         } else if s.clip_query.len > 0u64 {
             clear_query(mut s)
         } else {
@@ -72,6 +75,8 @@ priv fn handle_escape(mut s: State) {
             }
         } else if s.finding {
             s.finding = false
+            s.find_miss = false
+            s.find_next = false
             s.focus_field_ticks = 1u64
         } else if s.json_types is .Some(_) {
             s.json_types = .None
@@ -87,7 +92,10 @@ priv fn handle_escape(mut s: State) {
     } else if s.feature == FEATURE_VAULT {
         if s.vault.page is .List && s.vault.shown.is_empty() && s.vault.query.is_empty() {
             s.visible = false
-        } else { vault_update(mut s.vault, .Back) }
+        } else {
+            vault_update(mut s.vault, .Back)
+            if s.vault.page == .List { s.focus_field_ticks = 3u64 }
+        }
     } else if s.feature == FEATURE_SETTINGS {
         if s.retention_choice is .Some(_) {
             s.retention_choice = .None
@@ -101,12 +109,16 @@ priv fn handle_escape(mut s: State) {
         leave_api_page(mut s)
     } else if s.resp_finding {
         s.resp_finding = false
+        s.resp_find_next = false
+        s.resp_find_miss = false
     } else if s.feature == FEATURE_HTTP && s.http_method_open {
         s.http_method_open = false
     } else if s.feature == FEATURE_HTTP && s.http_clear_confirm {
         s.http_clear_confirm = false
     } else if body_visible(s) && s.body_finding {
         s.body_finding = false
+        s.body_find_next = false
+        s.body_find_miss = false
         s.focus_body = true
     } else if s.feature == FEATURE_HTTP && s.http_request_expanded {
         s.http_request_expanded = false
@@ -180,6 +192,7 @@ priv fn handle_entry_click(mut s: State, id: i64) {
 pub fn esc_action_label(s: State) -> str {
     if s.feature == FEATURE_VAULT && !s.help_open {
         if !s.vault.shown.is_empty() { return "隐藏密钥" }
+        if s.vault.fields_open { return "收起字段" }
         if !(s.vault.page is .List) { return "返回列表" }
         if !s.vault.query.is_empty() { return "清空搜索" }
         return "收起"
@@ -191,6 +204,7 @@ pub fn esc_action_label(s: State) -> str {
     if s.feature == FEATURE_CLIPBOARD {
         if s.confirm_clear { return "取消清空" }
         if s.clip_multi.len() > 1u64 { return "取消多选" }
+        if s.clip_expanded { return "折叠预览" }
         if s.clip_query.len > 0u64 { return "清空搜索" }
         return "收起面板"
     }

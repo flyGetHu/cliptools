@@ -126,7 +126,15 @@ priv fn current_http_draft(s: State) -> cliptools.http.HttpRequest {
     draft
 }
 
+// Modified Return has another meaning in each editor. Only an actionable
+// single row can start a visit or prepare a request.
+priv fn can_open_clip_tool(s: State) -> bool {
+    s.feature == FEATURE_CLIPBOARD && !s.confirm_clear && !s.help_open &&
+        !s.text_view && s.image_view is .None && s.clip_multi.is_empty() && !(s.clip_tool is .None)
+}
+
 priv fn open_clip_tool(mut s: State) {
+    if !can_open_clip_tool(s) { return }
     match s.clip_tool.clone() {
         .None => return
         .Json => {
@@ -139,7 +147,12 @@ priv fn open_clip_tool(mut s: State) {
                     return
                 } }
             s.clip_error = ""
-            if s.json_visit is .None {
+            if std.mem.take(mut s.json_visit) is .Some(visit) {
+                // A second visit after switching tabs keeps the original
+                // draft, but returns to the newly selected row.
+                visit.source_id = s.clip_selected
+                s.json_visit = .Some(move visit)
+            } else {
                 let draft = cliptools.JsonDraft { text: s.json_text.clone(), expr: s.json_expr.clone(), original: s.json_original.clone() }
                 s.json_visit = .Some(JsonVisit { source_id: s.clip_selected, draft, types: s.json_types.clone(), error: s.json_error.clone() })
             }

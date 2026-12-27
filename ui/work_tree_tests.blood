@@ -95,7 +95,7 @@ test "keyboard navigation opens only the selected search result" {
     click_tree(mut w, mut s, tree_search_id())
     let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
     w.input_with(mut s, .Key { key: .Down }, draw_test_tree, on_test_tree)
-    assert s.tree.cursor == 1u64
+    assert s.tree.selection.index == 1u64
     let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
     assert w.focused() == tree_search_id()
     w.input_with(mut s, .Key { key: .Enter }, draw_test_tree, on_test_tree)
@@ -138,4 +138,31 @@ test "search result batch button reaches the multi-project review at compact and
         assert s.suite.paths.contains("Other/four") && !s.suite.paths.contains("P/Tree/two")
         assert !s.suite.active && !s.suite.started && !s.http_pending_send
     }
+}
+
+test "API search keeps order and wheel focus without limiting batch review to visible rows" {
+    let s = sample_tree()
+    s.tree.search = "orders"
+    s.tree.selection.visible = 2u64
+    let tree = tree_root()
+    let results = tree.child("matches")
+    let w = ui.Scene.new<Msg>(244.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    click_tree(mut w, mut s, tree_search_id())
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    let first = results.child("request_P/Tree/Deep/one")
+    let second = results.child("request_P/Tree/two")
+    let before = w.rect_of(first) ?? ui.Rect.zero()
+    assert before.h == MATCH_ROW_HEIGHT
+    w.input_with(mut s, .Key { key: .Down }, draw_test_tree, on_test_tree)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    assert s.tree.selection.index == 1u64 && s.tree.selection.first == 0u64
+    assert (before.y - (w.rect_of(first) ?? ui.Rect.zero()).y).abs() < 0.01
+    w.input_with(mut s, .Wheel { x: before.x + 32.0, y: before.y + 12.0, dy: 40.0 }, draw_test_tree, on_test_tree)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_tree)
+    assert s.tree.selection.first == 1u64 && w.rect_of(first) is .None
+    assert w.rect_of(second) is .Some(_) && w.focused() == tree_search_id()
+    click_tree(mut w, mut s, tree.child("summary").child("test"))
+    assert s.suite.rows.len() == 4u64 && !s.suite.started && !s.http_pending_send
 }
