@@ -13,8 +13,8 @@ import uuid
 
 MANIFEST = "cliptools-build.json"
 VERSION = re.compile(rb'(?m)^[ \t]*version:[ \t]*"([^"\r\n]*)"')
-SOURCE_DIRS = (".agents", "docs", "http", "installer", "json", "mcp", "platform", "scripts", "skills", "tests", "ui")
-SOURCE_TYPES = set(".blood .cmd .md .lock .py .ps1 .sh .yaml .c .h .m .go .mod .sum .proto .ico .isl .iss .plist .ttf .txt".split())
+SOURCE_DIRS = (".agents", ".github", "docs", "http", "installer", "json", "mcp", "platform", "scripts", "skills", "tests", "ui")
+SOURCE_TYPES = set(".blood .cmd .md .lock .py .ps1 .sh .yaml .yml .c .h .m .go .mod .sum .proto .ico .isl .iss .plist .ttf .txt".split())
 
 
 def digest(path):
