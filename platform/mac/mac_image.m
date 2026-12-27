@@ -37,18 +37,23 @@ static CGImageRef frame(CGImageSourceRef source, size_t longest) {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
 }
 
-NSData *ct_mac_png(NSData *data) {
+CGImageRef ct_mac_create_image(NSData *data) {
     CGImageSourceRef source = image_source(data);
-    if (!source) return nil;
+    if (!source) return NULL;
     uint64_t dims = dimensions(source);
     uint64_t w = dims >> 32, h = (uint32_t)dims;
     // Bound allocation for untrusted compressed clipboard representations.
     if (!dims || w * h > 64ULL * 1024 * 1024) {
         CFRelease(source);
-        return nil;
+        return NULL;
     }
     CGImageRef image = frame(source, MAX(w, h));
     CFRelease(source);
+    return image;
+}
+
+NSData *ct_mac_png(NSData *data) {
+    CGImageRef image = ct_mac_create_image(data);
     if (!image) return nil;
     NSMutableData *png = [NSMutableData data];
     CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png,

@@ -1,0 +1,119 @@
+namespace cliptools.ui
+
+test "screenshot activation reuses neither a tab nor a tray navigation number" {
+    let s = State { visible: true, feature: FEATURE_JSON, json_text: "draft" }
+    assert tray_feature(TRAY_SHOT) is .None
+    assert TRAY_QUIT == 4i32 && TRAY_SHOT == 6i32
+    handle_hotkey(mut s, 4u32)
+    assert s.pending_shot is .Some(.Desktop) && s.json_text == "draft" && s.feature == FEATURE_JSON
+    s.pending_shot = .None
+    s.shot_running = true
+    handle_hotkey(mut s, 4u32)
+    handle_hotkey(mut s, 1u32)
+    assert s.pending_shot is .None && s.feature == FEATURE_JSON
+    s.shot_running = false
+    s.workspace = true
+    handle_hotkey(mut s, 4u32)
+    assert s.pending_shot is .None
+}
+
+test "image annotation uses the selected original, never a live capture or a paste" {
+    let entry = cliptools.ClipboardEntry { kind: .Image, blob_path: .Some("original.png") }
+    let s = State { feature: FEATURE_CLIPBOARD, clip_query: "find", clip_tool: clip_tool(entry) }
+    s.clip_multi = [1i64,2i64]
+    open_clip_tool(mut s)
+    assert s.pending_shot is .None
+    s.clip_multi = []
+    open_clip_tool(mut s)
+    assert s.pending_shot is .Some(.Image { path }) && path == "original.png" && s.clip_query == "find"
+    assert s.pending_copy_entry == 0i64
+    entry.blob_path = .Some("")
+    assert clip_tool(entry) is .None
+}
+
+test "clipboard annotation and paste stay on one line on both desktops" {
+    let row = ui.key("root").child("clip").child("clip_body").child("clip_actions")
+    for width in [560.0f32, 679.0f32, 680.0f32, 779.0f32, 780.0f32, 840.0f32] {
+        for mac in [true, false] {
+            let image = cliptools.ClipboardEntry { id: 1i64, kind: .Image, blob_path: .Some("original.png") }
+            let s = State {
+                macos: mac, visible: true, clip_selected: 1i64, clip_entries: [image.clone()],
+                clip_detail: .Some(image.clone()), clip_tool: clip_tool(image)
+            }
+            let w = ui.Scene.new<Msg>(width, 480.0)
+            let shell = ui.FakeShell {}
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw_test_panel)
+            let edge = 0.0f32
+            for key in ["copy_btn", "pin_btn", "del_btn", "view", "annotate", "paste_btn"] {
+                let r = w.rect_of(row.child(key)) ?? ui.Rect.zero()
+                assert r.w > 0.0 && r.x >= edge && r.y + r.h <= 480.0
+                edge = r.x + r.w
+            }
+            assert edge <= width
+        }
+    }
+}
+
+test "screenshot button and hotkey share the same guards even after a failed binding" {
+    for macos in [true, false] {
+        let s = State { macos, visible: true, feature: FEATURE_CLIPBOARD }
+        s.settings.settings = cliptools.parse_settings("{}", macos)?
+        fill_hotkeys(mut s)
+        assert help_hotkey(s, .Screenshot) == (if macos { "⌃⇧X" } else { "Ctrl+Alt+X" })
+        s.unavailable_hotkeys = [.Screenshot]
+        dispatch(mut s, .HotkeyInputChanged { which: 3u64, value: "Ctrl+Alt+Q" })
+        assert registered_hint(s, .Screenshot).is_empty() && help_hotkey(s, .Screenshot).contains("未生效")
+        assert !registered_hint(s, .Clipboard).is_empty()
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let id = ui.key("root").child("clip").child("empty").child("screenshot")
+        let r = w.rect_of(id) ?? ui.Rect.zero()
+        assert r.w > 0.0 && r.x >= 0.0 && r.x + r.w <= 560.0 && r.y + r.h <= 480.0
+        click_test_button(mut w, mut s, r)
+        assert s.pending_shot is .Some(.Desktop)
+        request_shot(mut s, .Image { path: "other.png" })
+        assert s.pending_shot is .Some(.Desktop)
+        s.pending_shot = .None
+        s.recording = 3u64
+        handle_hotkey(mut s, 4u32)
+        assert s.pending_shot is .None
+        s.recording = NO_HOTKEY_SAVE
+        s.linux = true
+        dispatch(mut s, .CaptureScreen)
+        assert s.pending_shot is .None
+    }
+}
+
+test "screenshot annotation accepts exactly one image file even with focus in search" {
+    for macos in [true, false] {
+        let s = State { macos, visible: true, feature: FEATURE_CLIPBOARD }
+        let entry = cliptools.ClipboardEntry { id: 33i64, kind: .Files, files: ["sample.PNG"] }
+        s.store.entries = [entry.clone()]
+        refresh_clipboard_select_first(mut s)
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let row = ui.key("root").child("clip").child("clip_body").child("clip_actions")
+        let edge = 0.0f32
+        for name in ["files", "view", "annotate", "paste_btn"] {
+            let r = w.rect_of(row.child(name)) ?? ui.Rect.zero()
+            assert r.w > 0.0 && r.x >= edge && r.x + r.w <= 560.0
+            edge = r.x + r.w
+        }
+        let search = w.rect_of(primary_field_id(FEATURE_CLIPBOARD)) ?? ui.Rect.zero()
+        click_test_button(mut w, mut s, search)
+        w.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+        assert s.pending_shot is .Some(.Image { path }) && path == "sample.PNG"
+        assert s.pending_paste_entry == 0i64 && s.pending_copy_entry == 0i64
+        s.pending_shot = .None
+        request_shot(mut s, .Image { path: "" })
+        assert s.pending_shot is .None
+        entry.files = ["sample.png", "other.png"]
+        assert clip_tool(entry) is .None
+        entry.files = ["sample.png", "doc.txt"]
+        assert clip_tool(entry) is .None
+        entry.files = ["doc.txt"]
+        assert clip_tool(entry) is .None
+    }
+}

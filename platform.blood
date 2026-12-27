@@ -12,6 +12,8 @@ pub extern service Platform {
     fn is_linux() -> u32 = "ct_is_linux"
     fn is_macos() -> u32 = "ct_is_macos"
     fn hotkey_code(name: [u8], fallback: u32) -> u32 = "ct_hotkey_code"
+    fn shot_begin(image: [u8]) -> u32 = "ct_shot_begin"
+    fn shot_active() -> u32 = "ct_shot_active"
     fn clip_capture_blocked() -> u32 = "ct_clip_capture_blocked"
     fn library_protect(data: [u8], mut out: [u8]) -> u64 = "ct_library_protect"
     fn library_unprotect(data: [u8], mut out: [u8]) -> u64 = "ct_library_unprotect"

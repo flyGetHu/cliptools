@@ -19,6 +19,7 @@ static inline uint64_t ct_copy(NSData *data, uint8_t *out, uint64_t capacity) {
 NSWindow *ct_mac_window(void);
 void ct_mac_focus_ui(void);
 void ct_mac_notice(NSString *text);
+CGImageRef ct_mac_create_image(NSData *data) CF_RETURNS_RETAINED;
 NSData *ct_mac_png(NSData *data);
 NSInteger ct_mac_written_sequence(void);
 void ct_mac_event(const char *name);

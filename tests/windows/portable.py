@@ -23,6 +23,23 @@ def exercise(tmp):
     assert artifacts.digest(app) == artifacts.digest(build / app.name)
     cc = os.environ.get("BLOOD_CC") or "clang"
     native = ROOT / "platform/win"
+    shot = tmp / "shot.exe"
+    subprocess.run([cc, "-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
+                    "-DCOBJMACROS", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0a00",
+                    "-D_CRT_SECURE_NO_WARNINGS", ROOT / "tests/windows/shot.c", native / "win_clipboard.c",
+                    "-luser32", "-lgdi32", "-lgdiplus", "-ldwmapi", "-lshell32", "-lcomdlg32",
+                    "-lole32", "-luuid", "-lwindowscodecs", "-ladvapi32", "-o", shot], cwd=tmp, check=True)
+    # The hosted test desktop can show the actual overlay. Keep ordinary local
+    # verification hidden unless the operator explicitly opts in.
+    overlay = (os.environ.get("GITHUB_ACTIONS") == "true" and
+               os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted") or os.environ.get("CLIPTOOLS_TEST_SHOT_WINDOW") == "1"
+    if overlay:
+        result = subprocess.check_output([shot, "--overlay"], cwd=tmp, timeout=45)
+        if b"OK: 20 Windows overlay sessions" not in result:
+            raise RuntimeError("Missing native screenshot window test result")
+        print(result.decode("ascii").strip(), flush=True)
+    else:
+        subprocess.run([shot], cwd=tmp, check=True, timeout=20)
     fixture = tmp / "fixture.exe"
     subprocess.run([cc, "-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
                     "-DCOBJMACROS", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0a00",

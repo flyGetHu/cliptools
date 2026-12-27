@@ -1,0 +1,149 @@
+// Exercise the actual WIC and GDI+ code on a memory bitmap, no screen access.
+#define win_publish_image test_publish_image
+#include "../../platform/win/win_shot.c"
+#undef win_publish_image
+#include <assert.h>
+
+const wchar_t *ct_workspace_init(uint64_t key) { (void)key; return NULL; }
+void ct_workspace_allow_foreground(void) {}
+void ct_workspace_pump(BOOL active) { (void)active; }
+BOOL ct_is_workspace(void) { return FALSE; }
+void ct_workspace_reveal(HWND h) { (void)h; }
+uint8_t *win_shot_window(HWND target, DWORD pid, int *w, int *h) {
+    (void)target; (void)pid; (void)w; (void)h;
+    abort();
+}
+
+// Simulate a busy clipboard, then accept the retry without touching the user's clipboard.
+static int writes;
+uint32_t test_publish_image(const uint8_t *png, uint64_t len, const uint8_t *pixels, UINT w, UINT h) {
+    assert(pixels && png && len>8 && w==200 && h==120);
+    return ++writes==2;
+}
+
+static void repeat_overlay(const uint8_t *input,size_t length) {
+    DWORD warm=0;
+    for (int i=0;i<20;i++) {
+        assert(ct_shot_begin(input,length) && ct_shot_active());
+        HWND h=current->hwnd;
+        Shot *s=&current->ui;
+        assert(s->source==SH_HISTORY && IsWindowVisible(h));
+        ShotRect r=sh_display(s);
+        SendMessageW(h,WM_KEYDOWN,'R',0);
+        SendMessageW(h,WM_LBUTTONDOWN,0,MAKELPARAM((int)r.x+15,(int)r.y+15));
+        SendMessageW(h,WM_LBUTTONUP,0,MAKELPARAM((int)r.x+80,(int)r.y+50));
+        SendMessageW(h,WM_RBUTTONDOWN,0,0);
+        assert(ct_shot_active() && s->count==1 && !s->tool && s->notice);
+        writes=0;
+        if (i%2) {
+            SendMessageW(h,WM_KEYDOWN,VK_TAB,0);
+            SendMessageW(h,WM_KEYDOWN,VK_RETURN,0);
+            assert(ct_shot_active() && s->hidden && s->notice && s->count==1 && writes==1);
+            UpdateWindow(h);
+            SendMessageW(h,WM_KEYDOWN,VK_RETURN,0);
+            assert(writes==2);
+        } else {
+            SendMessageW(h,WM_KEYDOWN,VK_ESCAPE,0);
+            assert(!writes);
+        }
+        assert(!ct_shot_active() && !IsWindow(h));
+        if (i==3) warm=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    }
+    assert(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=warm+2);
+}
+
+static uint8_t *render_png(Shot *s, uint8_t *src, size_t *length) {
+    uint8_t *pixels=render_pixels(s,src);
+    assert(pixels);
+    uint8_t *png=win_shot_encode(pixels,s->crop.w,s->crop.h,length);
+    free(pixels);
+    return png;
+}
+
+static void type_text(WinShot *win) {
+    Shot *s=&win->ui;
+    act(win,shot_key(s,'T',0));
+    act(win,shot_down(s,(ShotPoint){130,60},0));
+    assert(win->edit && s->editing);
+    SendMessageW(win->edit,WM_CHAR,'T',0);
+    assert(s->tool==SH_TEXT && GetWindowTextLengthW(win->edit)==1);
+    win->composing=1;
+    act(win,SH_CONFIRM);
+    assert(s->count==1 && s->editing && s->notice);
+    win->composing=0;
+    SendMessageW(win->edit,WM_KEYDOWN,VK_ESCAPE,0);
+    assert(!win->edit && !s->editing && s->count==1);
+    act(win,shot_down(s,(ShotPoint){130,60},0));
+    SetWindowTextW(win->edit,L"Test\r\n文字 A");
+    SendMessageW(win->edit,WM_KEYDOWN,VK_RETURN,0);
+    assert(!win->edit && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
+}
+
+int main(int argc,char **argv) {
+    int overlay=argc==2 && !strcmp(argv[1],"--overlay");
+    assert(argc==1 || overlay);
+    ULONG_PTR token=0;
+    GpStart start={1,NULL,FALSE,FALSE};
+    assert(!GdiplusStartup(&token,&start,NULL));
+    WinShot *win=calloc(1,sizeof(*win));
+    Shot *s=&win->ui;
+    // Use a hidden parent so the actual EDIT control and keyboard path run.
+    WNDCLASSW wc={0};
+    wc.lpfnWndProc=shot_proc;
+    wc.hInstance=GetModuleHandleW(NULL);
+    wc.lpszClassName=L"ShotTest";
+    assert(RegisterClassW(&wc));
+    win->hwnd=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,800,600,NULL,NULL,wc.hInstance,NULL);
+    win->dc=CreateCompatibleDC(NULL);
+    assert(win->hwnd && win->dc);
+    SetWindowLongPtrW(win->hwnd,GWLP_USERDATA,(LONG_PTR)win);
+    shot_init(s,800,600,1);
+    uint8_t *src=calloc(800*600,4);
+    for (int i=0;i<800*600;++i) src[4*i+(i/800<90)]=255;
+    shot_down(s,(ShotPoint){100,30},0);
+    shot_up(s,(ShotPoint){300,150});
+    shot_key(s,'R',0);
+    shot_down(s,(ShotPoint){110,40},0);
+    shot_up(s,(ShotPoint){280,130});
+    type_text(win);
+    SendMessageW(win->hwnd,WM_KEYDOWN,'F',0);
+    SendMessageW(win->hwnd,WM_RBUTTONDOWN,0,0);
+    assert(s->selected && !s->tool && s->count==2);
+    size_t length=0;
+    uint8_t *png=render_png(s,src,&length);
+    assert(png && length>8);
+    int w=0,h=0;
+    uint8_t *data=win_shot_decode(png,length,&w,&h);
+    assert(data && w==200 && h==120);
+    assert(data[4*(10*200+40)+2]>220);
+    assert(data[4*(20*200+40)+1]>220 && data[4*(90*200+40)]>220);
+    int top=0,bottom=0;
+    for (int y=30;y<90;++y) for (int x=30;x<165;++x) {
+        if (data[4*(y*200+x)+2]>180) { if (y<55) ++top; else ++bottom; }
+    }
+    assert(top>10 && bottom>10);
+    assert(data[3]==255 && !src[3]);
+    if (overlay) repeat_overlay(png,length);
+    free(data); free(png); free(src);
+    shot_source(s,SH_HISTORY,5120,128);
+    src=calloc(5120*128,4);
+    src[3]=96;
+    png=render_png(s,src,&length);
+    data=win_shot_decode(png,length,&w,&h);
+    assert(data && w==5120 && h==128 && data[3]==96);
+    free(data); free(png); free(src);
+    shot_source(s,SH_HISTORY,800,600);
+    src=calloc(800*600,4);
+    shot_key(s,'T',0);
+    assert(shot_down(s,(ShotPoint){200,200},0)==SH_EDIT);
+    assert(sh_commit_text(s,L"PNG",3,60,30));
+    data=render_pixels(s,src);
+    assert(data && !data[3]);
+    int alpha=0;
+    for (int i=0;i<800*600;++i) if (data[4*i+3]>180) ++alpha;
+    assert(alpha>10);
+    free(data); free(src);
+    finish(win,0);
+    GdiplusShutdown(token);
+    if (overlay) puts("OK: 20 Windows overlay sessions including retry and GDI cleanup");
+}

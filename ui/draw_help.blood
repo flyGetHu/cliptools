@@ -12,9 +12,14 @@ priv fn help_topic(s: State) -> str {
     "剪贴板"
 }
 
+priv fn help_hotkey(s: State, target: cliptools.HotkeyTarget) -> str {
+    let hint = registered_hint(s, target)
+    if hint.is_empty() { return "未生效，请检查设置" }
+    hint
+}
+
 pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
-    let saved = s.settings.settings
     let topic = help_topic(s)
     let max_h = v.height() - 126.0
     let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)) })
@@ -59,10 +64,11 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                     if !s.linux {
-                        help_group(mut v, "global", "全局唤起", t)
-                        help_row(mut v, "clip", "剪贴板", global_hint(s.macos, saved.clipboard_hotkey), t)
-                        help_row(mut v, "json", "JSON", global_hint(s.macos, saved.json_hotkey), t)
-                        help_row(mut v, "http", "API 调试", global_hint(s.macos, saved.http_hotkey), t)
+                        help_group(mut v, "global", if s.workspace { "全局唤起（主程序设置）" } else { "全局唤起" }, t)
+                        help_row(mut v, "clip", "剪贴板", help_hotkey(s, .Clipboard), t)
+                        help_row(mut v, "json", "JSON", help_hotkey(s, .Json), t)
+                        help_row(mut v, "http", "API 调试", help_hotkey(s, .Http), t)
+                        help_row(mut v, "shot", "截图与标注", help_hotkey(s, .Screenshot), t)
                     }
                 })
             })
@@ -75,12 +81,13 @@ priv fn panel_help(mut v: ui.View<Msg>, s: State) {
     let mac = s.macos
     if s.text_view || s.image_view is .Some(_) {
         if s.text_view { help_row(mut v, "find", "查找全文 / 下一个匹配", key_hint(mac, "Ctrl+F  /  Enter"), t) }
+        if s.image_view is .Some(_) { help_row(mut v, "annotate", "标注图片副本", key_hint(mac, "Ctrl+Enter"), t) }
         help_row(mut v, "reader_back", "关闭查找或返回列表", "Esc", t)
     } else if s.feature == FEATURE_CLIPBOARD {
         help_row(mut v, "find", "聚焦搜索框", key_hint(mac, "Ctrl+F"), t)
         help_row(mut v, "move", "选择 / 翻页 / 首尾", "↑ ↓  /  PgUp PgDn  /  Home End", t)
         help_row(mut v, "read", "查看全文、文件列表或原图", "→", t)
-        help_row(mut v, "open", "临时查看 JSON 或导入 cURL", key_hint(mac, "Ctrl+Enter"), t)
+        help_row(mut v, "open", "查看 JSON、导入 cURL 或标注图片", key_hint(mac, "Ctrl+Enter"), t)
         help_row(mut v, "paste", "粘贴 / 粘贴纯文本", key_hint(mac, "Enter  /  Shift+Enter"), t)
         help_row(mut v, "quick", "按右侧编号粘贴", key_hint(mac, "Alt+1…9"), t)
         help_row(mut v, "multi", "多选并合并文本", key_hint(mac, "Shift + ↑ ↓  /  Shift + 单击"), t)

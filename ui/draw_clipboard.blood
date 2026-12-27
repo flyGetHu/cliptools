@@ -19,6 +19,13 @@ priv fn global_hint(macos: bool, shortcut: str) -> str {
         .replace("Alt+", "⌥").replace("Option+", "⌥").replace("Super+", "⌘")
 }
 
+priv fn registered_hint(s: State, target: cliptools.HotkeyTarget) -> str {
+    for unavailable in s.unavailable_hotkeys {
+        if unavailable == target { return "" }
+    }
+    global_hint(s.macos, s.settings.settings.hotkey_for(target))
+}
+
 priv fn shortcut_label(shortcut: str) -> str {
     let parts: Vec<str> = []
     for part in shortcut.split("+") {
@@ -154,8 +161,10 @@ priv fn empty_clipboard(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             small_label(mut v, "hint", "恢复后只记录新复制的内容", t)
         } else {
             v.text("title", "复制的内容会出现在这里", title)
-            small_label(mut v, "hint", "先复制文字、文件或截图，再用快捷键打开剪贴板。", t)
-            shortcut_hint(mut v, "open", global_hint(s.macos, s.settings.settings.clipboard_hotkey), "打开剪贴板", t)
+            small_label(mut v, "hint", "复制文字、图片或文件，也可以直接截图。", t)
+            let shortcut = registered_hint(s, .Screenshot)
+            let label = if shortcut.is_empty() { "截图" } else { "截图  ${shortcut}" }
+            action_button(mut v, "screenshot", label, .Secondary, false, .CaptureScreen, s.dark_mode)
         }
     })
 }
@@ -246,9 +255,10 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                 }
                 if can_open_clip_tool(s) {
                     let json = s.clip_tool is .Json
-                    let label = if json { "打开 JSON" } else { "导入 API" }
+                    let image = s.clip_tool is .Annotate { .. }
+                    let label = if json { "打开 JSON" } else if image { "标注" } else { "导入 API" }
                     let title = if v.width() >= 780.0 { key_hint(s.macos, "${label}  Ctrl+Enter") } else { label }
-                    action_button(mut v, if json { "open_json" } else { "open_http" }, title, .Secondary, false, .OpenClipTool, s.dark_mode)
+                    action_button(mut v, if json { "open_json" } else if image { "annotate" } else { "open_http" }, title, .Secondary, false, .OpenClipTool, s.dark_mode)
                 }
                 action_button(mut v, "paste_btn", if compact { "粘贴" } else { key_hint(s.macos, "粘贴  Enter") }, .Primary, false, .PasteEntry { id }, s.dark_mode)
             })

@@ -1,0 +1,123 @@
+// Exercise the real CoreGraphics exporter and the public PNG write path against
+// a synthetic bitmap and anonymous pasteboard, without requesting screen access.
+#define CT_TESTING 1
+#import "../../platform/mac/mac_clipboard.m"
+#import "../../platform/mac/mac_image.m"
+#import "../../platform/mac/mac_shot.m"
+#include <assert.h>
+
+NSWindow *ct_mac_window(void) { return nil; }
+void ct_mac_notice(NSString *text) { (void)text; assert(0); }
+
+static CGImageRef sample(int w, int h) {
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    assert(ctx);
+    CGContextSetRGBFillColor(ctx,0,0,1,1);
+    CGContextFillRect(ctx,CGRectMake(0,0,w,h));
+    CGContextSetRGBFillColor(ctx,0,1,0,1);
+    CGContextFillRect(ctx,CGRectMake(0,h-90,w,90));
+    CGImageRef image=CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image;
+}
+static void testShotTextInput(CTShotView *view) {
+    Shot *s=view->state;
+    [view act:shot_key(s,'T',0)];
+    [view act:shot_down(s,(ShotPoint){130,60},0)];
+    assert(view->editor && s->editing && shotPanel.firstResponder==view->editor);
+    [view->editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:NSMakeRange(NSNotFound,0)];
+    assert(view->editor.hasMarkedText);
+    [view act:SH_CONFIRM];
+    assert(s->count==1 && s->editing && s->notice);
+    [view->editor unmarkText];
+    [view act:shot_key(s,27,0)];
+    assert(!view->editor && !s->editing && s->count==1 && shotPanel.firstResponder==view);
+    [view act:shot_down(s,(ShotPoint){130,60},0)];
+    [view->editor insertText:@"Test\n文字 A" replacementRange:NSMakeRange(0,0)];
+    assert([view textView:view->editor doCommandBySelector:@selector(insertNewline:)]);
+    assert(!view->editor && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
+    assert(shotPanel.firstResponder==view);
+}
+static void rightClick(CTShotView *view) {
+    NSEvent *event=[NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:NSZeroPoint
+                                 modifierFlags:0 timestamp:0 windowNumber:shotPanel.windowNumber
+                                       context:nil eventNumber:1 clickCount:1 pressure:1];
+    [view rightMouseDown:event];
+}
+// Show the overlay only on an isolated hosted desktop. Use the
+// history entry point so this never requests recording access or captures a screen.
+static void repeatOverlay(NSData *input) {
+    const char *runner=getenv("RUNNER_ENVIRONMENT");
+    if (!runner || strcmp(runner,"github-hosted")!=0) return;
+    for (int i=0;i<20;i++) {
+        @autoreleasepool {
+            uint32_t before=ct_clip_sequence();
+            assert(ct_shot_begin(input.bytes,input.length) && ct_shot_active());
+            CTShotView *view=activeShot;
+            Shot *s=view->state;
+            assert(s->source==SH_HISTORY && shotPanel.isVisible);
+            [view act:shot_key(s,'R',0)];
+            ShotRect r=sh_display(s);
+            [view act:shot_down(s,(ShotPoint){r.x+15,r.y+15},0)];
+            [view act:shot_up(s,(ShotPoint){r.x+80,r.y+50})];
+            rightClick(view);
+            assert(ct_shot_active() && s->count==1 && !s->tool && s->notice);
+            [view act:shot_key(s,i%2 ? 13:27,0)];
+            assert(!ct_shot_active() && !shotPanel);
+            assert((ct_clip_sequence()!=before)==(i%2));
+        }
+    }
+    puts("OK: 20 macOS overlay sessions with a private pasteboard");
+}
+int main(void) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        CTShotView *view=[[CTShotView alloc] initWithFrame:NSMakeRect(0,0,800,600)];
+        Shot *s=view->state=calloc(1,sizeof(*s));
+        shot_init(s,800,600,1);
+        view->desktop=sample(800,600);
+        activeShot=view;
+        shotPanel=[[CTShotWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        shotPanel.releasedWhenClosed=NO;
+        shotPanel.contentView=view;
+        assert([shotPanel makeFirstResponder:view]);
+        uint32_t before=ct_clip_sequence();
+        [view act:shot_down(s,(ShotPoint){100,30},0)];
+        [view act:shot_up(s,(ShotPoint){300,150})];
+        [view act:shot_key(s,'R',0)];
+        [view act:shot_down(s,(ShotPoint){110,40},0)];
+        [view act:shot_up(s,(ShotPoint){280,130})];
+        testShotTextInput(view);
+        [view act:shot_key(s,'F',0)];
+        rightClick(view);
+        assert(ct_shot_active() && s->selected && !s->tool && s->count==2);
+        assert(ct_clip_sequence()==before);
+        [view act:shot_key(s,13,0)];
+        assert(!ct_shot_active() && ct_clip_sequence()!=before);
+        NSData *png=[board() dataForType:NSPasteboardTypePNG];
+        assert(ct_image_dimensions(png.bytes,png.length)==((200ULL<<32)|120));
+        uint8_t data[120*200*4];
+        assert(ct_decode_image_rgba(png.bytes,png.length,200,120,data,sizeof data)==sizeof data);
+        assert(data[4*(10*200+40)]>220); // red stroke, relative to crop
+        assert(data[4*(20*200+40)+1]>220 && data[4*(90*200+40)+2]>220);
+        int top=0,bottom=0;
+        for (int y=30;y<90;++y) for (int x=30;x<165;++x) {
+            if (data[4*(y*200+x)]>180) { if (y<55) ++top; else ++bottom; }
+        }
+        assert(top>10 && bottom>10); // both text lines, away from the rectangle
+        view->picture=sample(5120,128);
+        shot_source(s,SH_HISTORY,5120,128);
+        NSData *full=shotPNG(s,view->picture);
+        assert(ct_image_dimensions(full.bytes,full.length)==((5120ULL<<32)|128));
+        before=ct_clip_sequence();
+        activeShot=view;
+        [view act:shot_key(s,27,0)];
+        assert(!ct_shot_active() && ct_clip_sequence()==before);
+        assert(!ct_shot_begin((const uint8_t *)"bad",3));
+        repeatOverlay(png);
+        [board() releaseGlobally];
+    }
+}

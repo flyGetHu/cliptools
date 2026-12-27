@@ -18,6 +18,7 @@ static const char ct_subsystem_directive[] = "-subsystem:windows -entry:mainCRTS
 #include <stdio.h>
 #include "cliptools_icon.h"
 #include "win_panel.h"
+#include "win_shot.h"
 
 static void *ct_alloc(size_t n) { return malloc(n ? n : 1); }
 
@@ -405,7 +406,9 @@ static int encode_png_from_bgra(const uint8_t *bgra, UINT w, UINT h, UINT stride
         SUCCEEDED(IWICBitmapEncoder_Commit(enc))) {
         HGLOBAL hg = NULL;
         if (SUCCEEDED(GetHGlobalFromStream(stm, &hg)) && hg) {
-            SIZE_T sz = GlobalSize(hg);
+            STATSTG info = {0};
+            SIZE_T sz = SUCCEEDED(IStream_Stat(stm, &info, STATFLAG_NONAME)) &&
+                info.cbSize.QuadPart <= GlobalSize(hg) ? (SIZE_T)info.cbSize.QuadPart : 0;
             void *p = GlobalLock(hg);
             if (p) { ok = buf_append(out, p, (size_t)sz); GlobalUnlock(hg); }
         }
@@ -491,6 +494,31 @@ static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT 
     }
     close_wic_image(&image);
     return ok;
+}
+
+uint8_t *win_shot_encode(const uint8_t *pixels, int w, int h, size_t *length) {
+    CtBuf png = {0};
+    if (!encode_png_from_bgra(pixels, w, h, w * 4, &png) || !png.len) {
+        buf_free(&png);
+        return NULL;
+    }
+    *length = png.len;
+    return png.data;
+}
+
+uint8_t *win_shot_decode(const uint8_t *data, uint64_t length, int *w, int *h) {
+    WicImage image = {0};
+    if (!open_wic_image(&image, data, length)) return NULL;
+    uint64_t count = (uint64_t)image.width * image.height;
+    uint8_t *pixels = count <= 64u * 1024 * 1024 ? malloc(count * 4) : NULL;
+    if (pixels && !copy_wic_pixels(&image, image.width, image.height, pixels)) {
+        free(pixels);
+        pixels = NULL;
+    }
+    *w = image.width;
+    *h = image.height;
+    close_wic_image(&image);
+    return pixels;
 }
 
 uint64_t ct_image_dimensions(const uint8_t *data, uint64_t len) {
@@ -701,13 +729,11 @@ uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
     return need;
 }
 
-uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
-    if (!png || len == 0) return 0;
-    UINT w = 0, h = 0;
-    CtBuf bgra = {0};
-    int decoded = decode_png_to_bgra(png, (size_t)len, &w, &h, &bgra);
+// A screenshot already owns the full-resolution BGRA surface. Reuse it for
+// CF_DIB instead of decoding the freshly encoded PNG again.
+uint32_t win_publish_image(const uint8_t *png, uint64_t len, const uint8_t *bgra, UINT w, UINT h) {
     HGLOBAL dib_mem = NULL;
-    if (decoded) {
+    if (bgra) {
         size_t row = (size_t)w * 4;
         size_t pixels = row * h;
         size_t total = sizeof(BITMAPINFOHEADER) + pixels;
@@ -722,13 +748,12 @@ uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
                 bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = BI_RGB;
                 memcpy(dst, &bi, sizeof(bi));
                 for (UINT y = 0; y < h; y++) {
-                    const uint8_t *src = bgra.data + (size_t)(h - 1 - y) * row;
+                    const uint8_t *src = bgra + (size_t)(h - 1 - y) * row;
                     memcpy(dst + sizeof(bi) + (size_t)y * row, src, row);
                 }
                 GlobalUnlock(dib_mem);
             }
         }
-        buf_free(&bgra);
     }
     HGLOBAL png_mem = utf8_global(png, (size_t)len, 0);
     if (!png_mem) { if (dib_mem) GlobalFree(dib_mem); return 0; }
@@ -742,6 +767,16 @@ uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
         GlobalFree(png_mem); if (dib_mem) GlobalFree(dib_mem);
     }
     return finish_clip_write(ok);
+}
+
+uint32_t ct_clip_write_png(const uint8_t *png, uint64_t len) {
+    if (!png || len == 0) return 0;
+    UINT w = 0, h = 0;
+    CtBuf bgra = {0};
+    int decoded = decode_png_to_bgra(png, (size_t)len, &w, &h, &bgra);
+    uint32_t result = win_publish_image(png, len, decoded ? bgra.data : NULL, w, h);
+    buf_free(&bgra);
+    return result;
 }
 
 // ---------- single instance per data directory ----------
@@ -1116,7 +1151,7 @@ void ct_clear_foreground(void) {
 }
 
 // ---------- tray icon ----------
-enum { TrayClipboard = 1, TrayJSON, TrayAPI, TrayQuit, TrayVault };
+enum { TrayClipboard = 1, TrayJSON, TrayAPI, TrayQuit, TrayVault, TrayShot };
 static HANDLE g_tray_thread = NULL;
 static HWND g_tray_hwnd = NULL;
 static volatile LONG g_tray_cmd = 0;
@@ -1174,12 +1209,17 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(menu, MF_STRING, TrayJSON, L"JSON 格式化");
             AppendMenuW(menu, MF_STRING, TrayAPI, L"API 调试");
             AppendMenuW(menu, MF_STRING, TrayVault, L"密钥");
+            AppendMenuW(menu, MF_STRING, TrayShot, L"截图");
             AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(menu, MF_STRING, TrayQuit, L"退出 cliptools");
             POINT pt; GetCursorPos(&pt);
+            HWND previous = GetForegroundWindow();
             SetForegroundWindow(h);
             int cmd = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
             DestroyMenu(menu);
+            // Let the overlay remember the original application, not this hidden menu owner.
+            if (cmd == TrayShot && GetForegroundWindow() == h && IsWindowVisible(previous))
+                SetForegroundWindow(previous);
             if (cmd) InterlockedExchange(&g_tray_cmd, cmd);
         }
         return 0;

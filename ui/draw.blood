@@ -158,10 +158,9 @@ priv fn draw_unsaved_exit(mut v: ui.View<Msg>, s: State) {
 priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     if s.workspace { draw_workspace(mut v, s, t); return }
-    let saved = s.settings.settings
-    let clip_hk = global_hint(s.macos, saved.clipboard_hotkey)
-    let json_hk = global_hint(s.macos, saved.json_hotkey)
-    let http_hk = global_hint(s.macos, saved.http_hotkey)
+    let clip_hk = registered_hint(s, .Clipboard)
+    let json_hk = registered_hint(s, .Json)
+    let http_hk = registered_hint(s, .Http)
     // The default shortcuts fit at 780 pt. Collapse all three hints
     // together for longer custom labels, keeping their full names in F1.
     let hint_cells = display_cells(clip_hk) + display_cells(json_hk) + display_cells(http_hk)
@@ -289,6 +288,10 @@ pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
                 } else { one_line(file_basename(view.path), 24u64) }
                 v.text("viewer_title", "${name}  ·  ${dims}", title_st)
                 v.spacer("viewer_gap", .Fill, .Fixed { pt: 1.0 })
+                if view.image is .Some(_) {
+                    v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .AnnotateImage)
+                    action_button(mut v, "viewer_annotate", "标注", .Secondary, false, .AnnotateImage, s.dark_mode)
+                }
                 let zoom = if view.width > IMAGE_EDGE || view.height > IMAGE_EDGE { "放大预览" } else { "1:1 原图" }
                 action_button(mut v, "viewer_fit", if view.fit { zoom } else { "适应窗口" }, .Secondary, false, .ToggleImageFit, s.dark_mode)
                 action_button(mut v, "viewer_close", "关闭", .Ghost, false, .CloseImageViewer, s.dark_mode)
