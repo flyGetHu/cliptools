@@ -1,0 +1,78 @@
+namespace cliptools.ui
+
+// A page comes from the KDBX helper. A window only holds complete rows that
+// fit at the current panel height. Arrows and wheel share the same cursor.
+priv const VAULT_PAGE_SIZE: u64 = 32u64
+priv const VAULT_ROW_HEIGHT: f32 = 50.0
+
+priv fn vault_search(mut a: VaultState, value: str) {
+    a.query = value.clone()
+    a.offset = 0u64
+    a.selection.reset()
+    a.pending = .Some(.List)
+}
+
+priv fn request_vault_page(mut a: VaultState, forward: bool) {
+    if a.pending is .Some(_) || a.page != .List { return }
+    if forward {
+        if (a.offset + 1u64) * VAULT_PAGE_SIZE >= a.total { return }
+        a.offset += 1u64
+    } else {
+        if a.offset == 0u64 { return }
+        a.offset -= 1u64
+    }
+    a.selection.reset()
+    if !forward { a.selection.index = VAULT_PAGE_SIZE - 1u64 }
+    a.pending = .Some(.List)
+}
+
+// PgDn and the footer page the visible rows. Fetch another server page
+// only after every row of this one has been reachable.
+priv fn page_vault(mut a: VaultState, forward: bool) {
+    if a.pending is .Some(_) || a.page != .List { return }
+    let size = a.selection.visible
+    let count = a.rows.len()
+    let first = a.selection.first
+    if forward && first + size < count {
+        a.selection.first += size
+        a.selection.select(std.num.min(a.selection.index + size, count - 1u64), count)
+    } else if !forward && first > 0u64 {
+        a.selection.first -= std.num.min(size, first)
+        a.selection.select(a.selection.index - std.num.min(size, a.selection.index), count)
+    } else {
+        request_vault_page(mut a, forward)
+    }
+}
+
+priv fn move_vault_cursor(mut a: VaultState, delta: i64) {
+    if a.pending is .Some(_) || a.page != .List || a.rows.is_empty() { return }
+    let last = a.rows.len() - 1u64
+    if delta > 0i64 && a.selection.index == last {
+        request_vault_page(mut a, true)
+    } else if delta < 0i64 && a.selection.index == 0u64 && a.offset > 0u64 {
+        request_vault_page(mut a, false)
+    } else {
+        let index = std.num.clamp(a.selection.index.to_i64() + delta, 0i64, last.to_i64()).to_u64()
+        a.selection.select(index, a.rows.len())
+    }
+}
+
+priv fn scroll_vault(mut a: VaultState, points: f32) {
+    if a.pending is .None && a.page == .List {
+        a.selection.scroll(a.rows.len(), points, VAULT_ROW_HEIGHT)
+    }
+}
+
+priv fn vault_root() -> ui.Id {
+    ui.key("root").child("vault")
+}
+
+priv fn vault_focus(a: VaultState) -> ui.Id {
+    if !a.open { return ui.Id.none() }
+    let root = vault_root()
+    if a.page == .List { return root.child("filter").child("input").child("search") }
+    if a.page == .Edit { return root.child("edit").child("name").child("input") }
+    if a.page == .Bindings { return root.child("bindings").child("project").child("input") }
+    if a.page == .Projects { return root.child("projects").child("project").child("input") }
+    ui.Id.none()
+}

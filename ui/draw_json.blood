@@ -26,9 +26,9 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             action_button(mut v, "compare", "对比 JSON", .Secondary, empty, .JsonDiffToggle, s.dark_mode)
             action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard, s.dark_mode)
         })
-        let spec = field_spec(mut v, t, .Fill)
         v.row("json_filter_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             section_label(mut v, "label", "路径过滤", t)
+            let spec = input_spec(mut v, t, s.json_expr)
             v.field("json_expr", "例如 .items[0].name", s.json_expr, spec, |move value| .JsonExprChanged { value })
             if s.json_expr.len > 0u64 {
                 if filtering && !failed && !types {
@@ -53,11 +53,11 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
         }
         if s.finding {
             v.row("find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                let spec = input_spec(mut v, t, s.find_text)
                 v.field("query", "查找原文", s.find_text, spec, |move value| .JsonFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .JsonFindNext)
                 v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
-                action_button(mut v, "next", "下一个", .Secondary, s.find_text.len == 0u64, .JsonFindNext, s.dark_mode)
-                action_button(mut v, "close", "收起查找", .Ghost, false, .JsonFind, s.dark_mode)
+                find_actions(mut v, s.find_text, s.find_miss, .JsonFindNext, .JsonFind, s.dark_mode)
             })
         }
         v.spacer("editor", .Fill, .Fill)
@@ -65,7 +65,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             if types || (filtering && !failed) {
                 section_label(mut v, "title", if types { "TypeScript 类型" } else { "过滤结果" }, t)
             } else if empty {
-                small_label(mut v, "hint", "在上方输入或粘贴 JSON", t)
+                small_label(mut v, "hint", "输入或粘贴 JSON 即可开始", t)
             } else if s.json_message.len == 0u64 {
                 if length > 16384u64 {
                     small_label(mut v, "hint", "大文本已简化高亮", t)

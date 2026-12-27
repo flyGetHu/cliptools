@@ -204,3 +204,28 @@ test "find targets the visible editor and keeps independent queries in split vie
     s.http_request_expanded = true
     assert find_in_request(s, 500.0)
 }
+
+test "API tab captions distinguish clipped duplicates without exposing URL parameters" {
+    let s = State { workspace: true, visible: true, feature: FEATURE_HTTP, http_url: "https://example.org/one/items?a=1" }
+    s.api.dirty = true
+    switch_editor(mut s, .New { folder: "" })
+    s.http_url = "https://example.org/two/items#part"
+    s.api.dirty = true
+    let captions: Vec<TabCaption> = [tab_caption(s, 0u64), tab_caption(s, 1u64)]
+    assert tab_label(captions, 0u64, 0u64, 18u64) == "items · 1"
+    assert tab_label(captions, 1u64, 1u64, 18u64) == "items · 2"
+    assert tab_name("", "curl https://example.org/path", 1u64) == "未命名 2"
+    let w = ui.Scene.new<Msg>(740.0, 535.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let tabs = ui.key("root").child("work_tabs")
+    let first = tabs.child("tab_0")
+    assert w.rect_of(first.child("modified")) is .Some(_)
+    let action = w.rect_of(first) ?? ui.Rect.zero()
+    assert action.w > 0.0
+    click_test_button(mut w, mut s, action)
+    assert apply_work_tab(mut s)
+    assert s.tabs.active == 0u64 && s.http_url.ends_with("?a=1") && s.api.dirty
+    switch_editor(mut s, .Close)
+    assert s.tabs.confirm_close && !s.http_pending_send
+}

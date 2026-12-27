@@ -10,7 +10,7 @@ priv fn vault_field(mut v: ui.View<Msg>, key: str, title: str, field: VaultField
     v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
         let st = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
         v.text_box("label", title, .Fixed { pt: 84.0 }, .Hug, st)
-        let spec = field_spec(mut v, t, .Fill)
+        let spec = input_spec(mut v, t, value)
         v.field("input", hint, value, spec, |move next| .Vault { action: .Change { key: field, value: next } })
     })
 }
@@ -20,12 +20,17 @@ priv fn vault_locked(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme
     let card = panel_style(mut v, t, 22.0)
     v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, { mut v =>
         v.col("card", ui.Box { w: .Fixed { pt: width }, style: card, gap: 14.0 }, { mut v =>
-            let st = text_style(mut v, t.text, 21.0, ui.FACE_SEMIBOLD)
-            v.text("title", "个人密钥库", st)
-            small_label(mut v, "note", "主密码解锁同一份 KDBX 文件。项目引用随库保存，授权只留在本机。", t)
             let recent = !a.account.is_empty()
+            v.row("title", ui.Box { gap: 10.0, align: .Center }, { mut v =>
+                icon_tile(mut v, "lock", .Lock, accent_ink(dark), ui.Color.over_srgb(t.surface, t.accent, 0.12))
+                let st = text_style(mut v, t.text, 19.0, ui.FACE_SEMIBOLD)
+                v.text("name", if recent { "解锁密钥库" } else { "个人密钥库" }, st)
+            })
             if recent {
+                section_label(mut v, "name", fit_line(file_basename(a.path), 52u64), t)
                 draw_text_lines(mut v, "file", a.path, t.muted, 12.0, ui.FACE_REGULAR, 3u64, 58u64)
+            } else {
+                small_label(mut v, "note", "主密码解锁同一份 KDBX 文件。项目引用随库保存，授权只留在本机。", t)
             }
             v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
                 if recent { vault_button(mut v, "unlock", "解锁", .Primary, .Unlock, dark) }
@@ -37,7 +42,7 @@ priv fn vault_locked(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme
             } else {
                 mac_switch(mut v, "remember", "在本机记住主密码，启动时自动解锁", a.remember, .Vault { action: .Remember }, dark)
             }
-            small_label(mut v, "offline", "关闭自动解锁时，只需在每次启动后手动解锁一次。", t)
+            small_label(mut v, "offline", "关闭自动解锁后，每次启动时手动解锁一次。", t)
         })
     })
 }
@@ -46,93 +51,209 @@ priv fn vault_index(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme)
     let imported = a.page == .Import
     if !imported {
         v.row("filter", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-            let spec = field_spec(mut v, t, .Fill)
-            v.field("search", "搜索名称、用途、项目或变量名", a.query, spec, |move value| .Vault { action: .Change { key: .Query, value } })
+            v.stack("input", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }, { mut v =>
+                let spec = search_spec(mut v, t, a.query.is_empty(), 36.0)
+                v.field("search", "搜索名称、用途、项目或变量名", a.query, spec, |move value| .Vault { action: .Change { key: .Query, value } })
+                v.on_key(ui.KeyIn.Up, ui.Mods {}, .Vault { action: .Move { delta: -1i64 } })
+                v.on_key(ui.KeyIn.Down, ui.Mods {}, .Vault { action: .Move { delta: 1i64 } })
+                v.on_key(ui.KeyIn.PageUp, ui.Mods {}, .Vault { action: .Turn { forward: false } })
+                v.on_key(ui.KeyIn.PageDown, ui.Mods {}, .Vault { action: .Turn { forward: true } })
+                v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Vault { action: .Pick { index: a.selection.index } })
+                v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+                search_controls(mut v, t, a.query.is_empty(), .Vault { action: .ClearSearch })
+            })
             vault_button(mut v, "refresh", "刷新", .Ghost, .List, dark)
             action_button(mut v, "new", "新增密钥", .Primary, false, .Vault { action: .New }, dark)
         })
     }
+    let card = panel_style(mut v, t, 4.0)
     if a.rows.is_empty() {
-        let title = if imported { "没有可导入的静态变量" } else if a.query.is_empty() { "还没有密钥" } else { "没有匹配的密钥" }
+        let title = if imported { "没有可导入的静态变量" } else if !a.error.is_empty() { "未能加载密钥" }
+            else if a.query.is_empty() { "还没有密钥" } else { "没有匹配的密钥" }
         let hint = if imported { "不执行 Shell 语句，重复变量和动态表达式会被跳过" }
-            else if a.query.is_empty() { "新增第一条凭据，或从 .env 和 secrets.zsh 选择要导入的变量" }
-            else { "试试项目名或环境变量名" }
-        v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center }, { mut v =>
+            else if !a.error.is_empty() { "检查上方提示后重试" }
+            else if a.query.is_empty() { "新增一条凭据，或从 .env 和 secrets.zsh 选择变量导入" }
+            else { "试试项目名或环境变量名，按 Esc 清除搜索" }
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, justify: .Center, style: card }, { mut v =>
+            icon_tile(mut v, "mark", if a.query.is_empty() { .Key } else { .Search }, accent_ink(dark), ui.Color.over_srgb(t.surface, t.accent, 0.12))
             section_label(mut v, "title", title, t)
             small_label(mut v, "hint", hint, t)
         })
+    } else if imported {
+        // Import still requires an explicit choice. Enter in search can
+        // never select a value from a preview.
+        v.scroll("entries", ui.Box { w: .Fill, h: .Fill, style: card }, { mut v =>
+            for i in 0u64..a.rows.len() { vault_row(mut v, a.rows[i], i, false, true, dark) }
+        })
     } else {
-        let compact = v.width() < 680.0
-        let card = panel_style(mut v, t, 6.0)
-        v.scroll("entries", ui.Box { w: .Fill, h: .Fill, gap: 3.0, style: card }, { mut v =>
-            for i in 0u64..a.rows.len() {
-                let row = a.rows[i]
-                let st = v.style(ui.Style {
-                    radius: 7.0, hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.10))
-                    pad: ui.Insets.xy(10.0, 8.0)
-                })
-                v.row_ix(i, ui.Box { w: .Fill, gap: 12.0, align: .Center, style: st }, { mut v =>
-                    v.on_click(.Vault { action: .Pick { index: i } })
-                    let title = text_style(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
-                    v.col("summary", ui.Box { w: .Fill, gap: 4.0 }, { mut v =>
-                        v.text("name", fit_line(row.name, if compact { 31u64 } else { 48u64 }), title)
-                        let places = if !row.places.is_empty() { row.places.clone() } else if imported { "仅导入所选变量" } else { "尚未绑定项目" }
-                        small_label(mut v, "refs", fit_line(places, if compact { 34u64 } else { 57u64 }), t)
-                    })
-                    if !imported {
-                        let kind = text_style(mut v, accent_ink(dark), 12.0, ui.FACE_MEDIUM)
-                        v.text_box("kind", fit_line(row.kind, 12u64), .Fixed { pt: 95.0 }, .Hug, kind)
-                        let count = row.bindings.len()
-                        small_label(mut v, "links", if row.archived { "已归档" } else if row.personal { "仅本人" } else { "${count} 处引用" }, t)
-                    }
-                    icon(mut v, .ChevronRight, t.muted)
-                    v.describe(ui.SELECTABLE, row.name.clone())
-                })
-            }
+        let end = std.num.min(a.rows.len(), a.selection.first + a.selection.visible)
+        v.col("entries", ui.Box { w: .Fill, h: .Fill, style: card }, { mut v =>
+            v.col("rows", ui.Box.fill(), { mut v =>
+                for i in a.selection.first..end {
+                    vault_row(mut v, a.rows[i], i, i == a.selection.index, false, dark)
+                }
+            })
+            v.on_input(|move e| {
+                if e.kind is .Wheel { dy, precise, .. } && dy != 0.0 {
+                    let points = wheel_points(dy, precise, VAULT_ROW_HEIGHT)
+                    return .Send(.Vault { action: .Scroll { points } })
+                }
+                .Pass
+            })
         })
     }
-    if !imported && (a.total > 32u64 || a.offset > 0u64) {
-        v.row("pages", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, { mut v =>
-            action_button(mut v, "prev", "上一页", .Ghost, a.offset == 0u64, .Vault { action: .Turn { forward: false } }, dark)
-            small_label(mut v, "number", "第 ${a.offset + 1u64} 页", t)
-            action_button(mut v, "next", "下一页", .Ghost, (a.offset + 1u64) * 32u64 >= a.total, .Vault { action: .Turn { forward: true } }, dark)
+}
+
+priv fn vault_row(mut v: ui.View<Msg>, row: VaultRow, i: u64, selected: bool, imported: bool, dark: bool) {
+    let t = list_row_theme(dark, selected)
+    let st = list_row_style(mut v, t, selected, false)
+    let title = text_style(mut v, t.text, 14.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+    let limit = ((v.width() - (if imported { 158.0 } else { 326.0 })) / 7.8).to_u64()
+    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: VAULT_ROW_HEIGHT }, gap: 10.0, align: .Center, style: st }, { mut v =>
+        v.on_click(.Vault { action: .Pick { index: i } })
+        let ink = if selected { t.text } else { t.muted }
+        icon_tile(mut v, "kind_icon", if row.personal { .Lock } else { .Key }, ink, ui.Color.over_srgb(t.surface, ink, 0.12))
+        v.col("summary", ui.Box { w: .Fill, gap: 3.0 }, { mut v =>
+            v.text_box("name", fit_line(row.name, limit), .Fill, .Fixed { pt: 19.0 }, title)
+            let places = if !row.places.is_empty() { row.places.clone() } else if imported { "仅导入所选变量" } else { "尚未绑定项目" }
+            small_label(mut v, "refs", fit_line(places, limit), t)
+        })
+        if !imported {
+            let kind = text_style(mut v, t.muted, 12.0, ui.FACE_MEDIUM)
+            v.text_box("kind", fit_line(row.kind, 12u64), .Fixed { pt: 95.0 }, .Hug, kind)
+            let count = row.bindings.len()
+            let status = if row.archived { "已归档" } else if row.personal { "仅本人" } else { "${count} 处引用" }
+            v.text_box("links", status, .Fixed { pt: 66.0 }, .Hug, kind)
+        }
+        icon(mut v, .ChevronRight, ink)
+    })
+    v.describe(ui.SELECTABLE | if selected { ui.SELECTED } else { 0u8 }, row.name.clone())
+}
+
+priv fn vault_footer(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let a = s.vault
+    if !a.message.is_empty() && a.error.is_empty() {
+        let ink = text_style(mut v, accent_ink(s.dark_mode), 12.0, ui.FACE_MEDIUM)
+        v.text_box("message", a.message, .Fill, .Hug, ink)
+        return
+    }
+    if a.open && a.page == .List {
+        if !a.rows.is_empty() {
+            shortcut_hint(mut v, "select", "↑ ↓", "选择", t)
+            shortcut_hint(mut v, "open", key_hint(s.macos, "Enter"), "详情", t)
+        }
+        if v.width() >= COMPACT_WIDTH { shortcut_hint(mut v, "add", key_hint(s.macos, "Ctrl+N"), "新增", t) }
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        let previous = a.offset > 0u64 || a.selection.first > 0u64
+        let next = a.selection.first + a.selection.visible < a.rows.len() || (a.offset + 1u64) * VAULT_PAGE_SIZE < a.total
+        let pages = previous || next
+        if pages {
+            action_button(mut v, "prev", "上页", .Ghost, !previous, .Vault { action: .Turn { forward: false } }, s.dark_mode)
+        }
+        if !a.rows.is_empty() {
+            let first = a.offset * VAULT_PAGE_SIZE + a.selection.first + 1u64
+            let end = a.offset * VAULT_PAGE_SIZE + std.num.min(a.rows.len(), a.selection.first + a.selection.visible)
+            small_label(mut v, "range", "${first}–${end} / ${a.total}", t)
+        }
+        if pages {
+            action_button(mut v, "next", "下页", .Ghost, !next, .Vault { action: .Turn { forward: true } }, s.dark_mode)
+        }
+    } else {
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if a.open && a.page == .Detail && !a.draft.archived {
+            shortcut_hint(mut v, "copy", key_hint(s.macos, "Ctrl+Shift+C"), "复制当前字段", t)
+        } else {
+            small_label(mut v, "privacy", if a.open { "已解锁  ·  仅在本机使用" } else { "KDBX 4.1" }, t)
+        }
+    }
+}
+
+// Only field names come from the metadata list. Choosing one never requests
+// the value. Keep the full identifier editable for new custom fields.
+priv fn vault_field_picker(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) {
+    let fields = a.draft.fields
+    let current = if a.field.trim().is_empty() { "Password" } else { a.field.trim() }
+    v.row("field", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+        let label = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+        v.text_box("label", "字段", .Fixed { pt: 86.0 }, .Hug, label)
+        let spec = input_spec(mut v, t, a.field)
+        v.field("input", "默认 Password", a.field, spec, |move value| .Vault { action: .Change { key: .Field, value } })
+        if fields.len() > 3u64 {
+            action_button(mut v, "choose", if a.fields_open { "收起字段" } else { "选择字段" }, .Secondary, false, .Vault { action: .ToggleFields }, dark)
+        } else {
+            for i in 0u64..fields.len() {
+                let field = fields[i]
+                let name = if field == "Password" { "密码" } else if field == "UserName" { "账号" }
+                    else if field.starts_with("Field.") { fit_line(field["Field.".len..field.len].clone(), 10u64) }
+                    else { fit_line(field, 10u64) }
+                let selected = field == current
+                action_button(mut v, "choice_${i}", name, if selected { .Secondary } else { .Ghost }, false,
+                    .Vault { action: .Change { key: .Field, value: field.clone() } }, dark)
+                v.describe(ui.SELECTABLE | if selected { ui.SELECTED } else { 0u8 }, field.clone())
+            }
+        }
+    })
+    if a.fields_open {
+        v.col("choices", ui.Box { w: .Fill, gap: 3.0 }, { mut v =>
+            for i in 0u64..fields.len() {
+                let field = fields[i]
+                let selected = field == current
+                let row = list_row_theme(dark, selected)
+                let st = list_row_style(mut v, row, selected, false)
+                v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0, style: st, pad: ui.Insets.xy(9.0, 6.0) }, { mut v =>
+                    v.on_click(.Vault { action: .Change { key: .Field, value: field.clone() } })
+                    draw_text_lines(mut v, "name", field, row.text, 13.0, ui.FACE_REGULAR, 4u64, 44u64)
+                    if selected { icon(mut v, .Check, row.text) }
+                })
+                v.describe(ui.SELECTABLE | if selected { ui.SELECTED } else { 0u8 }, field.clone())
+            }
         })
     }
 }
 
 priv fn vault_detail(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) {
     let item = a.draft
-    section_label(mut v, "title", fit_line(item.name, 52u64), t)
-    let user = if item.user.is_empty() { "无账号" } else { fit_line(item.user, 22u64) }
-    small_label(mut v, "info", "${fit_line(item.kind, 16u64)}   ·   ${user}   ·   更新于 ${item.updated}", t)
+    v.row("identity", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, { mut v =>
+        icon_tile(mut v, "mark", if item.personal { .Lock } else { .Key }, accent_ink(dark), ui.Color.over_srgb(t.surface, t.accent, 0.12))
+        v.col("info", ui.Box { w: .Fill, gap: 4.0 }, { mut v =>
+            let st = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
+            v.text("title", fit_line(item.name, if v.width() < COMPACT_WIDTH { 40u64 } else { 64u64 }), st)
+            let user = if item.user.is_empty() { "" } else { "  ·  ${fit_line(item.user, 20u64)}" }
+            small_label(mut v, "summary", "${fit_line(item.kind, 16u64)}${user}  ·  更新于 ${item.updated}", t)
+        })
+        vault_page(mut v, "edit", "编辑资料", .Edit, dark)
+    })
     if !item.notes.is_empty() { draw_text_lines(mut v, "notes", item.notes, t.muted, 13.0, ui.FACE_REGULAR, 6u64, 48u64) }
     if !item.archived {
-        let fields = std.text.join(item.fields, "、")
-        vault_field(mut v, "field", "当前字段", .Field, "Password、UserName 或 Field.字段名", a.field, t)
-        small_label(mut v, "fields", fit_line("已有字段   ${fields}", 58u64), t)
+        vault_field_picker(mut v, a, dark, t)
         v.row("value", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             let st = text_style(mut v, t.text, 14.0, ui.FACE_MEDIUM)
             v.text_box("dots", if a.shown.is_empty() { "•••• •••• ••••" } else { "10 秒后隐藏" }, .Fill, .Hug, st)
-            vault_button(mut v, "reveal", if a.shown.is_empty() { "查看" } else { "隐藏" }, .Secondary, .Reveal, dark)
-            vault_button(mut v, "copy", "复制", .Secondary, .Copy, dark)
-            vault_button(mut v, "replace", "写入新值", .Ghost, .Replace, dark)
+            if a.field.trim() != "UserName" { vault_button(mut v, "replace", "写入新值", .Ghost, .Replace, dark) }
+            vault_button(mut v, "reveal", if a.shown.is_empty() { "查看" } else { "隐藏" }, .Ghost, .Reveal, dark)
+            vault_button(mut v, "copy", "复制", .Primary, .Copy, dark)
         })
         if !a.shown.is_empty() { draw_text_lines(mut v, "revealed", a.shown, t.text, 13.0, ui.FACE_REGULAR, 20u64, 45u64) }
     }
-    v.row("tools", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-        vault_page(mut v, "edit", "编辑资料", .Edit, dark)
-        if !item.archived { vault_page(mut v, "bind", "管理引用", .Bindings, dark) }
-        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        if item.archived { vault_button(mut v, "restore", "恢复使用", .Secondary, .Restore, dark) }
-        else if item.bindings.is_empty() { vault_button(mut v, "archive", "归档", .Ghost, .Archive, dark) }
-    })
     if item.personal { small_label(mut v, "personal", "仅本人可用，MCP 与项目启动均无法取值。", t) }
     if !item.last.is_empty() { small_label(mut v, "usage", "本机最近操作   ${item.last}", t) }
-    vault_links(mut v, item, t)
+    vault_links(mut v, item, t, dark, true)
 }
 
-priv fn vault_links(mut v: ui.View<Msg>, item: VaultRow, t: ui.Theme) {
-    section_label(mut v, "uses", "项目引用  ·  ${item.bindings.len()}", t)
+priv fn vault_links(mut v: ui.View<Msg>, item: VaultRow, t: ui.Theme, dark: bool, detail: bool) {
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.rect("links_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
+    v.row("tools", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+        section_label(mut v, "uses", "项目引用  ·  ${item.bindings.len()}", t)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        if detail {
+            if item.archived { vault_button(mut v, "restore", "恢复使用", .Secondary, .Restore, dark) }
+            else {
+                if item.bindings.is_empty() { vault_button(mut v, "archive", "归档", .Ghost, .Archive, dark) }
+                vault_page(mut v, "bind", "管理引用", .Bindings, dark)
+            }
+        }
+    })
     for i in 0u64..item.bindings.len() {
         let binding = item.bindings[i]
         let style = v.style(ui.Style { radius: 5.0, hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.10)), pad: ui.Insets.xy(6.0, 5.0) })
@@ -185,14 +306,14 @@ priv fn vault_form(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) 
         vault_field(mut v, "environment", "环境", .Environment, "例如  dev", a.environment, t)
         if binding {
             vault_field(mut v, "variable", "变量名", .Variable, "例如  DB_PASSWORD", a.variable, t)
-            vault_field(mut v, "field", "字段", .Field, "Password 或 UserName", a.field, t)
+            vault_field_picker(mut v, a, dark, t)
             v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
                 vault_button(mut v, "bind", "添加引用", .Primary, .Bind, dark)
                 vault_button(mut v, "remove", "解除指定引用", .Ghost, .Unbind, dark)
                 vault_page(mut v, "projects", "项目目录", .Projects, dark)
             })
             small_label(mut v, "help", "添加引用后，去「项目目录」关联本机路径。点击已有引用可填入上方。", t)
-            vault_links(mut v, a.draft, t)
+            vault_links(mut v, a.draft, t, dark, false)
         } else {
             v.row("buttons", ui.Box { gap: 8.0, align: .Center }, { mut v =>
                 vault_button(mut v, "map", "选择并关联目录", .Primary, .Map, dark)
@@ -214,13 +335,10 @@ priv fn draw_vault(a: VaultState, dark: bool, mut v: ui.View<Msg>) {
         if !a.error.is_empty() {
             let err = error_style(mut v, dark)
             v.text("error", a.error, err)
-        } else if !a.message.is_empty() {
-            let ink = text_style(mut v, accent_ink(dark), 12.5, ui.FACE_MEDIUM)
-            v.text("message", a.message, ink)
         }
         if !a.open { vault_locked(mut v, a, dark, t); return }
         let title = match a.page {
-            .List => "密钥库  ·  ${a.total}"
+            .List => "密钥库"
             .Detail => "密钥详情"
             .Bindings => "项目引用"
             .Edit => if a.draft.id.is_empty() { "新增密钥" } else { "编辑资料" }
@@ -231,19 +349,32 @@ priv fn draw_vault(a: VaultState, dark: bool, mut v: ui.View<Msg>) {
         v.row("bar", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
             let style = text_style(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
             v.text("title", title, style)
+            if a.page == .List {
+                small_label(mut v, "count", if a.query.is_empty() { "共 ${a.total} 项" } else { "${a.total} 项匹配" }, t)
+            }
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if a.page == .List {
                 vault_page(mut v, "projects", "项目目录", .Projects, dark)
                 vault_button(mut v, "import", "导入", .Ghost, .Preview, dark)
                 vault_page(mut v, "mcp", if a.authorized { "MCP 已授权" } else { "接入 MCP" }, .Agent, dark)
-            } else { vault_page(mut v, "back", "返回列表", .List, dark) }
-            vault_button(mut v, "lock", "锁定", .Ghost, .Lock, dark)
+            } else {
+                icon_action(mut v, "back", .ChevronLeft, "返回列表", accent_ink(dark), .Vault { action: .Page { page: .List } }, dark)
+            }
+            action_divider(mut v, "lock_rule", t)
+            icon_action(mut v, "lock", .Lock, "锁定", t.muted, .Vault { action: .Run { op: .Lock } }, dark)
         })
         if a.page == .List || a.page == .Import {
             vault_index(mut v, a, dark, t)
         } else {
             let card = panel_style(mut v, t, 16.0)
-            v.scroll("form_${title}", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: card }, { mut v =>
+            let form = match a.page {
+                .Edit => "edit"
+                .Bindings => "bindings"
+                .Projects => "projects"
+                .Agent => "agent"
+                _ => "detail"
+            }
+            v.scroll(form, ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: card }, { mut v =>
                 vault_form(mut v, a, dark, t)
             })
         }

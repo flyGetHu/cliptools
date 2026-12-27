@@ -107,3 +107,36 @@ test "API flow a stopped batch skips a long unselected prefix without starting a
         assert !s.suite.active && s.suite.rows[998].state == .Ready && s.suite.rows[999].state == .Stopped
     }
 }
+
+test "wide GET keeps headers reachable and transient feedback out of the response" {
+    for width in [740.0f32, 1220.0f32] {
+        let s = State {
+            workspace: true, feature: FEATURE_HTTP, http_url: "https://example.org/items"
+            http_response: .Some(cliptools.http.HttpResponse { status: 200u32, body: "sample" })
+        }
+        let w = ui.Scene.new<Msg>(width, 820.0)
+        let shell = ui.FakeShell {}
+        let card = http_view_id().child("http_request_card")
+        let response = http_view_id().child("http_response_card")
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let before = w.rect_of(response) ?? ui.Rect.zero()
+        assert before.h > 400.0 && w.rect_of(card.child("empty_headers")) is .Some(_)
+        s.http_message = "已复制响应正文"
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let after = w.rect_of(response) ?? ui.Rect.zero()
+        assert (before.y - after.y).abs() < 0.01 && (before.h - after.h).abs() < 0.01
+        assert w.rect_of(ui.key("root").child("work_status").child("message")) is .Some(_)
+        s.http_error = "请求失败"
+        dispatch(mut s, .RespFind)
+        dispatch(mut s, .RespFindNext)
+        assert !s.resp_find_next && s.http_error == "请求失败"
+        s.resp_find_miss = true
+        dispatch(mut s, .RespFindChanged { value: "abc" })
+        assert !s.resp_find_miss && s.http_error == "请求失败"
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert w.rect_of(card.child("http_error")) is .Some(_)
+        assert w.rect_of(card.child("empty_headers")) is .None
+    }
+}

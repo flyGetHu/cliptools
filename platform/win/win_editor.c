@@ -83,19 +83,19 @@ static const WCHAR *scrollbar_theme;
 void ct_editor_theme(uint32_t dark) {
     scrollbar_theme = dark ? L"DarkMode_Explorer" : L"Explorer";
     if (dark) {
-        editor_bg = RGB(32,33,41);
-        editor_fg = RGB(226,230,242);
-        editor_gutter_ink = RGB(143,151,177);
-        editor_fold_ink = RGB(160,180,255);
-        editor_key_ink = RGB(154,181,255);
+        editor_bg = RGB(30,30,32);
+        editor_fg = RGB(245,245,247);
+        editor_gutter_ink = RGB(176,176,182);
+        editor_fold_ink = RGB(137,197,255);
+        editor_key_ink = RGB(142,203,255);
         editor_str_ink = RGB(137,218,182);
         editor_num_ink = RGB(255,196,132);
         editor_word_ink = RGB(211,165,255);
     } else {
         editor_bg = RGB(255,255,255);
         editor_fg = RGB(29,29,31);
-        editor_gutter_ink = RGB(142,142,147);
-        editor_fold_ink = RGB(0,122,255);
+        editor_gutter_ink = RGB(87,87,93);
+        editor_fold_ink = RGB(0,86,174);
         editor_key_ink = RGB(0,102,204);
         editor_str_ink = RGB(24,128,72);
         editor_num_ink = RGB(168,82,0);

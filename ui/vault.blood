@@ -16,6 +16,10 @@ pub enum VaultAction {
     Page { page: VaultPage }
     Change { key: VaultField, value: str }
     Pick { index: u64 }
+    Move { delta: i64 }
+    Scroll { points: f32 }
+    ClearSearch
+    ToggleFields
     SelectBinding { index: u64 }
     Turn { forward: bool }
     New
@@ -59,10 +63,12 @@ pub struct VaultState {
     pub query: str = ""
     pub offset: u64 = 0u64
     pub total: u64 = 0u64
+    pub selection: ListCursor = ListCursor {}
     pub project: str = ""
     pub environment: str = "dev"
     pub variable: str = ""
     pub field: str = "Password"
+    pub fields_open: bool = false
     pub shown: str = ""
     pub unshow: u64 = 0u64
     pub copy_until: u64 = 0u64
@@ -72,10 +78,16 @@ pub struct VaultState {
 }
 
 pub fn vault_update(mut a: VaultState, move action: VaultAction) {
+    if action is .Pick { index } {
+        if !a.open || a.pending is .Some(_) || index >= a.rows.len() { return }
+        if a.page != .List && a.page != .Import { return }
+    }
     a.message = ""
-    a.error = ""
+    if !(action is .Scroll { .. } || action is .Move { .. }) { a.error = "" }
     let had_value = !a.shown.is_empty()
     a.shown = ""
+    let fields_open = a.fields_open
+    a.fields_open = false
     match move action {
         .Run { op } => {
             if op != .Reveal || !had_value { a.pending = .Some(op) }
@@ -85,7 +97,7 @@ pub fn vault_update(mut a: VaultState, move action: VaultAction) {
             if page == .List { a.pending = .Some(.List) }
         }
         .Change { key, value } => match key {
-            .Query => { a.query = value; a.offset = 0u64; a.pending = .Some(.List) }
+            .Query => vault_search(mut a, value)
             .Title => a.draft.name = value
             .Kind => a.draft.kind = value
             .User => a.draft.user = value
@@ -101,17 +113,20 @@ pub fn vault_update(mut a: VaultState, move action: VaultAction) {
             a.variable = ""
             a.page = .Edit
         }
+        .Move { delta } => move_vault_cursor(mut a, delta)
+        .Scroll { points } => scroll_vault(mut a, points)
+        .ClearSearch => vault_search(mut a, "")
+        .ToggleFields => a.fields_open = !fields_open
         .Pick { index } => {
-            if index < a.rows.len() {
-                a.draft = a.rows[index].clone()
-                a.field = "Password"
-                a.variable = ""
-                if a.page == .Import {
-                    a.variable = a.draft.name.clone()
-                    a.draft.kind = "导入"
-                    a.page = .Edit
-                } else { a.page = .Detail }
-            }
+            if a.page == .List { a.selection.index = index }
+            a.draft = a.rows[index].clone()
+            a.field = "Password"
+            a.variable = ""
+            if a.page == .Import {
+                a.variable = a.draft.name.clone()
+                a.draft.kind = "导入"
+                a.page = .Edit
+            } else { a.page = .Detail }
         }
         .SelectBinding { index } => {
             if index < a.draft.bindings.len() {
@@ -123,16 +138,12 @@ pub fn vault_update(mut a: VaultState, move action: VaultAction) {
                 a.page = .Bindings
             }
         }
-        .Turn { forward } => {
-            if forward { a.offset += 1u64 }
-            else if a.offset > 0u64 { a.offset -= 1u64 }
-            a.pending = .Some(.List)
-        }
+        .Turn { forward } => page_vault(mut a, forward)
         .Personal => a.draft.personal = !a.draft.personal
         .Remember => a.remember = !a.remember
         .Back => {
-            if had_value { return }
-            if a.page == .List { a.query = ""; a.offset = 0u64 }
+            if had_value || fields_open { return }
+            if a.page == .List { vault_search(mut a, ""); return }
             a.page = .List
             a.pending = .Some(.List)
         }
@@ -243,8 +254,10 @@ priv fn vault_status(mut a: VaultState, obj: cliptools.json.Value) {
         a.environment = "dev"
         a.variable = ""
         a.field = "Password"
+        a.fields_open = false
         a.offset = 0u64
         a.total = 0u64
+        a.selection = ListCursor {}
         a.shown = ""
         a.revision = ""
     }
@@ -256,9 +269,26 @@ priv fn vault_list(mut a: VaultState) needs { cliptools.Platform } {
         vault_status(mut a, obj)
         a.revision = vault_text(obj, "revision")
         vault_rows(mut a, obj)
+        // The last match can disappear after editing a name or binding.
+        if a.offset > 0u64 && a.rows.is_empty() && a.total <= a.offset * VAULT_PAGE_SIZE {
+            a.offset = if a.total == 0u64 { 0u64 } else { (a.total - 1u64) / VAULT_PAGE_SIZE }
+            a.selection.reset()
+            if a.total > 0u64 { a.pending = .Some(.List) }
+        }
+        // Import previews and search results have different identities.
+        // A reorder during a visit must not silently select another secret.
+        if !a.draft.id.is_empty() {
+            for i in 0u64..a.rows.len() {
+                if a.rows[i].id == a.draft.id { a.selection.index = i; break }
+            }
+        }
+        a.selection.fit(a.rows.len())
         a.page = .List
         a.draft = VaultRow {}
     } else {
+        // Never expose the previous query's rows under a failed new search.
+        a.rows = []
+        a.total = 0u64
         if vault_rpc(mut a, "status", "") is .Some(status) { vault_status(mut a, status) }
     }
 }
@@ -321,8 +351,13 @@ priv fn vault_apply(mut a: VaultState, op: VaultOp, app: str, data: str, tick: u
             return
         }
         let name = if op == .Lock { "lock" } else if op == .Forget { "forget" } else { "status" }
+        let account = a.account.clone()
         let status = vault_rpc(mut a, name, "") ?? return
         vault_status(mut a, status)
+        // Retain unsaved metadata when the user briefly visits another tool.
+        // Keep its original revision so a concurrent edit still conflicts.
+        if op == .Refresh && a.open && a.account == account &&
+            (a.page == .Edit || a.page == .Bindings || a.page == .Projects) { return }
         if op == .Startup && a.saved && !a.open { vault_open(mut a, op) }
         else if a.open { vault_list(mut a) }
         return
@@ -438,6 +473,8 @@ priv fn vault_effects(mut s: State) -> bool needs { cliptools.Platform } {
     if op == .Lock || op == .Revoke { expire_vault_copy(mut s.vault) }
     let app = s.api.app_path.clone()
     let dir = if s.api.custom_data { s.data_dir.clone() } else { "" }
+    let prior_page = s.vault.page
+    let was_open = s.vault.open
     if op == .CopyRun {
         if app.is_empty() || (!s.macos && !dir.is_empty()) {
             s.vault.error = "使用自定义数据目录时，请在终端中设置相同的 CLIPTOOLS_DATA_DIR"
@@ -449,6 +486,9 @@ priv fn vault_effects(mut s: State) -> bool needs { cliptools.Platform } {
         if vault_rpc(mut s.vault, "status", "") is .Some(status) { vault_status(mut s.vault, status) }
     }
     if s.feature == FEATURE_VAULT {
+        if was_open != s.vault.open || prior_page != s.vault.page || op == .Refresh {
+            s.focus_field_ticks = if vault_focus(s.vault).is_none() { 0u64 } else { 3u64 }
+        }
         s.clipboard_seq = cliptools.clip_sequence()
         if op != .List { s.shown_ms = cliptools.tick_ms() }
     }

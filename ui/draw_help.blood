@@ -1,12 +1,22 @@
 namespace cliptools.ui
 
+// Keep the first screen relevant to the current surface. In particular,
+// modified Return has a different effect in history, JSON and the API window.
+priv fn help_topic(s: State) -> str {
+    if s.workspace { return "API 调试" }
+    if s.text_view { return "全文" }
+    if s.image_view is .Some(_) { return "图片" }
+    if s.feature == FEATURE_VAULT { return "密钥库" }
+    if s.feature == FEATURE_JSON { return if s.json_diff_open { "JSON 对比" } else { "JSON" } }
+    if s.feature == FEATURE_SETTINGS { return "设置" }
+    "剪贴板"
+}
+
 pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     let saved = s.settings.settings
-    let clip_hk = global_hint(s.macos, saved.clipboard_hotkey)
-    let json_hk = global_hint(s.macos, saved.json_hotkey)
-    let http_hk = global_hint(s.macos, saved.http_hotkey)
-    let max_h = v.height() - 108.0
+    let topic = help_topic(s)
+    let max_h = v.height() - 126.0
     let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)) })
     v.stack("help_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }, { mut v =>
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
@@ -18,68 +28,115 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
             bg: .Some(t.surface)
             border_w: 1.0
             border: .Some(t.border)
-            radius: 12.0
+            radius: 14.0
             squircle: true
             pad: ui.Insets.all(16.0)
         })
         v.col("help_center", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }, { mut v =>
-            v.col("help_sheet", ui.Box { w: .Fill, max_w: 540.0, h: .Hug, gap: 10.0, style: sheet_st }, { mut v =>
+            v.col("help_sheet", ui.Box { w: .Fill, max_w: 518.0, h: .Hug, gap: 10.0, style: sheet_st }, { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, .ToggleHelp)
                 v.key(ui.KeyIn.F { n: 1u8 }, ui.Mods {}, .ToggleHelp)
-                v.row("help_head", ui.Box { w: .Fill, align: .Center }, { mut v =>
-                    let head = text_style(mut v, t.text, 15.0, ui.FACE_SEMIBOLD)
+                v.row("help_head", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, { mut v =>
+                    let head = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
                     v.text("title", "快捷键速查", head)
+                    action_divider(mut v, "rule", t)
+                    let ink = text_style(mut v, accent_ink(s.dark_mode), 13.0, ui.FACE_SEMIBOLD)
+                    v.text("topic", topic, ink)
                     v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-                    action_button(mut v, "help_close", "关闭", .Ghost, false, .ToggleHelp, s.dark_mode)
+                    action_button(mut v, "help_close", "关闭  Esc", .Ghost, false, .ToggleHelp, s.dark_mode)
                 })
-                v.scroll("help_scroll", ui.Box { w: .Fill, max_h, gap: 3.0 }, { mut v =>
-                    let dark = s.dark_mode
+                v.scroll("help_${topic}", ui.Box { w: .Fill, max_h, gap: 4.0 }, { mut v =>
                     if s.workspace {
-                        section_label(mut v, "work", "API 工作窗口", t)
-                        help_row(mut v, "search", if history_keys_active(s, v.width()) { "切换当前请求的收藏状态" } else { "搜索项目中的请求" }, key_hint(s.macos, "Ctrl+P"), dark)
-                        help_row(mut v, "new", "新建 / 关闭当前标签", key_hint(s.macos, "Ctrl+N / Ctrl+W"), dark)
-                        if s.macos { help_row(mut v, "close_window", "关闭 API 窗口并保留草稿", "⇧⌘W", dark) }
-                        help_row(mut v, "switch", "下一标签 / 上一标签", key_hint(s.macos, "Ctrl+Tab / Ctrl+Shift+Tab"), dark)
-                        help_row(mut v, "back", "返回 / 最小化窗口", "Esc", dark)
-                        help_row(mut v, "send", "发送请求", key_hint(s.macos, "Ctrl+Enter"), dark)
-                        help_row(mut v, "find", "查找正文 / 复制响应", key_hint(s.macos, "Ctrl+F / Ctrl+Shift+C"), dark)
+                        api_help(mut v, s, t)
                     } else {
-                        section_label(mut v, "grp_nav", "面板导航", t)
-                        help_row(mut v, "hr_tabs", "剪贴板、JSON、API、密钥", key_hint(s.macos, "Ctrl+1 / 2 / 3 / 4"), dark)
-                        help_row(mut v, "hr_settings", "打开设置 / 切换焦点", key_hint(s.macos, "Ctrl+,  /  Tab"), dark)
-                        help_row(mut v, "hr_help", "快捷键速查 / 返回上一步", "F1  /  Esc", dark)
-                        section_label(mut v, "grp_clip", "剪贴板", t)
-                        help_row(mut v, "hr_move", "选择 / 翻页 / 首尾", "↑ ↓  /  PgUp PgDn  /  Home End", dark)
-                        help_row(mut v, "hr_multi", "多选并合并文本", "Shift + ↑ ↓  /  Shift + 单击", dark)
-                        help_row(mut v, "hr_paste", "粘贴 / 粘贴纯文本", "Enter  /  Shift+Enter", dark)
-                        help_row(mut v, "hr_quick", "按右侧编号粘贴", key_hint(s.macos, "Alt+1…9"), dark)
-                        help_row(mut v, "hr_edit", "复制 / 收藏", key_hint(s.macos, "Ctrl+C  /  Ctrl+P"), dark)
-                        help_row(mut v, "hr_undo", "删除 / 撤销删除（搜索框为空）", if s.macos { "Fn + ⌫  /  ⌘Z" } else { "Delete  /  Ctrl+Z" }, dark)
-                        help_row(mut v, "hr_img", "查看原图或全文", "→", dark)
-                        section_label(mut v, "grp_tools", "JSON 和 API 调试", t)
-                        help_row(mut v, "hr_find", "查找 / 聚焦搜索框", key_hint(s.macos, "Ctrl+F"), dark)
-                        help_row(mut v, "hr_exec", "格式化 JSON 或发送请求", key_hint(s.macos, "Ctrl+Enter"), dark)
-                        help_row(mut v, "hr_copy", "复制结果或响应原文", key_hint(s.macos, "Ctrl+Shift+C"), dark)
-                        help_row(mut v, "hr_diff", "对比 JSON", key_hint(s.macos, "Ctrl+Shift+M"), dark)
+                        panel_help(mut v, s)
+                        if !s.text_view && s.image_view is .None {
+                            help_group(mut v, "panel", "面板导航", t)
+                            help_row(mut v, "tools", "剪贴板 / JSON / API 调试 / 密钥", key_hint(s.macos, "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4"), t)
+                            help_row(mut v, "settings", "打开设置 / 切换焦点", key_hint(s.macos, "Ctrl+,  /  Tab"), t)
+                            help_row(mut v, "back", "快捷键速查 / 逐层返回", "F1  /  Esc", t)
+                        }
                     }
-                    help_row(mut v, "hr_hist", "请求历史 / 收藏夹", key_hint(s.macos, "Ctrl+Shift+H / Ctrl+Shift+F"), dark)
-                    help_row(mut v, "hr_history_delete", "删除当前历史记录", key_hint(s.macos, "Ctrl+Shift+D"), dark)
-                    help_row(mut v, "hr_save", "保存请求到项目库", key_hint(s.macos, "Ctrl+S"), dark)
-                    help_row(mut v, "hr_http_expand", "展开或收起请求", key_hint(s.macos, "Ctrl+Shift+E"), dark)
-                    section_label(mut v, "grp_global", "全局唤起", t)
-                    help_row(mut v, "hr_clip", "剪贴板", clip_hk, dark)
-                    help_row(mut v, "hr_json", "JSON", json_hk, dark)
-                    help_row(mut v, "hr_http", "API 调试", http_hk, dark)
+                    help_group(mut v, "global", "全局唤起", t)
+                    help_row(mut v, "clip", "剪贴板", global_hint(s.macos, saved.clipboard_hotkey), t)
+                    help_row(mut v, "json", "JSON", global_hint(s.macos, saved.json_hotkey), t)
+                    help_row(mut v, "http", "API 调试", global_hint(s.macos, saved.http_hotkey), t)
                 })
             })
         })
     })
 }
 
-priv fn help_row(mut v: ui.View<Msg>, key: str, label: str, keys: str, dark: bool) {
-    let t = panel_theme(dark)
-    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 1.0) }, { mut v =>
-        let ls = text_style(mut v, t.text, 12.5, ui.FACE_REGULAR)
+priv fn panel_help(mut v: ui.View<Msg>, s: State) {
+    let t = panel_theme(s.dark_mode)
+    let mac = s.macos
+    if s.text_view || s.image_view is .Some(_) {
+        if s.text_view { help_row(mut v, "find", "查找全文 / 下一个匹配", key_hint(mac, "Ctrl+F  /  Enter"), t) }
+        help_row(mut v, "reader_back", "关闭查找或返回列表", "Esc", t)
+    } else if s.feature == FEATURE_CLIPBOARD {
+        help_row(mut v, "find", "聚焦搜索框", key_hint(mac, "Ctrl+F"), t)
+        help_row(mut v, "move", "选择 / 翻页 / 首尾", "↑ ↓  /  PgUp PgDn  /  Home End", t)
+        help_row(mut v, "read", "查看全文、文件列表或原图", "→", t)
+        help_row(mut v, "open", "临时查看 JSON 或导入 cURL", key_hint(mac, "Ctrl+Enter"), t)
+        help_row(mut v, "paste", "粘贴 / 粘贴纯文本", key_hint(mac, "Enter  /  Shift+Enter"), t)
+        help_row(mut v, "quick", "按右侧编号粘贴", key_hint(mac, "Alt+1…9"), t)
+        help_row(mut v, "multi", "多选并合并文本", key_hint(mac, "Shift + ↑ ↓  /  Shift + 单击"), t)
+        help_row(mut v, "edit", "复制 / 收藏", key_hint(mac, "Ctrl+C  /  Ctrl+P"), t)
+        help_row(mut v, "undo", "搜索为空时删除 / 撤销删除", if mac { "Fn + ⌫  /  ⌘Z" } else { "Delete  /  Ctrl+Z" }, t)
+    } else if s.feature == FEATURE_VAULT {
+        help_row(mut v, "find", "在已解锁的列表中搜索 / 新增", key_hint(mac, "Ctrl+F  /  Ctrl+N"), t)
+        help_row(mut v, "move", "选择密钥 / 翻页", "↑ ↓  /  PgUp PgDn", t)
+        help_row(mut v, "detail", "查看详情，保留密钥遮挡", key_hint(mac, "Enter"), t)
+        help_row(mut v, "copy", "在详情中复制当前字段", key_hint(mac, "Ctrl+Shift+C"), t)
+        help_row(mut v, "hide", "隐藏密钥、返回列表或清空搜索", "Esc", t)
+    } else if s.feature == FEATURE_JSON {
+        if s.json_diff_open {
+            help_row(mut v, "move", "在差异表中选择 / 翻页", "↑ ↓  /  PgUp PgDn", t)
+            help_row(mut v, "edit", "定位并编辑 / 返回差异表", key_hint(mac, "Enter  /  Esc"), t)
+        } else {
+            help_row(mut v, "format", "格式化 JSON", key_hint(mac, "Ctrl+Enter"), t)
+            help_row(mut v, "find", "查找原文 / 下一个匹配", key_hint(mac, "Ctrl+F  /  Enter"), t)
+            help_row(mut v, "copy", "复制当前结果", key_hint(mac, "Ctrl+Shift+C"), t)
+            if s.json_visit is .Some(_) { help_row(mut v, "return", "退出临时查看，恢复原草稿", "Esc", t) }
+        }
+        help_row(mut v, "diff", "打开或退出对比", key_hint(mac, "Ctrl+Shift+M"), t)
+    } else if s.feature == FEATURE_SETTINGS {
+        help_row(mut v, "save", "保存正在输入的快捷键", key_hint(mac, "Enter"), t)
+        help_row(mut v, "cancel", "取消录制或返回工具", "Esc", t)
+    }
+}
+
+priv fn api_help(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let mac = s.macos
+    let history = history_keys_active(s, v.width())
+    help_row(mut v, "new", "新建 / 关闭当前标签", key_hint(mac, "Ctrl+N  /  Ctrl+W"), t)
+    help_row(mut v, "switch", "下一标签 / 上一标签", key_hint(mac, "Ctrl+Tab  /  Ctrl+Shift+Tab"), t)
+    help_row(mut v, "search", if history { "收藏或取消收藏选中的历史请求" } else { "搜索项目中的请求" }, key_hint(mac, "Ctrl+P"), t)
+    if history {
+        help_row(mut v, "move", "选择历史 / 加载到编辑器", key_hint(mac, "↑ ↓  /  Enter"), t)
+        help_row(mut v, "delete", "删除选中的历史记录", key_hint(mac, "Ctrl+Shift+D"), t)
+    }
+    help_row(mut v, "back", "返回或最小化窗口", "Esc", t)
+    if mac { help_row(mut v, "close", "关闭窗口，保留草稿", "⇧⌘W", t) }
+    help_group(mut v, "editor", "请求编辑器", t)
+    help_row(mut v, "send", "发送请求", key_hint(mac, "Ctrl+Enter"), t)
+    help_row(mut v, "save", "保存到项目库", key_hint(mac, "Ctrl+S"), t)
+    help_row(mut v, "find", "查找正文 / 复制响应", key_hint(mac, "Ctrl+F  /  Ctrl+Shift+C"), t)
+    help_row(mut v, "expand", "展开或收起请求", key_hint(mac, "Ctrl+Shift+E"), t)
+    help_row(mut v, "history", "历史 / 收藏夹", key_hint(mac, "Ctrl+Shift+H  /  Ctrl+Shift+F"), t)
+}
+
+priv fn help_group(mut v: ui.View<Msg>, key: str, title: str, t: ui.Theme) {
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 5.0), align: .Center }, { mut v =>
+        section_label(mut v, "title", title, t)
+        let line = v.style(ui.Style { bg: .Some(t.border) })
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+    })
+}
+
+priv fn help_row(mut v: ui.View<Msg>, key: str, label: str, keys: str, t: ui.Theme) {
+    v.row(key, ui.Box { w: .Fill, gap: 10.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }, { mut v =>
+        let ls = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
         v.text("label", label, ls)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
         keycap(mut v, "keys_box", keys, t)

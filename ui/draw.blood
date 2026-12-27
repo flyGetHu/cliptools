@@ -21,6 +21,9 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         let request_visible = editor && sidebar_width(s, v.width()) < v.width()
         if request_visible || (editor && s.workspace) { workspace_keys(mut v, s) }
         if s.feature == FEATURE_CLIPBOARD {
+            if can_open_clip_tool(s) {
+                v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .OpenClipTool)
+            }
             v.key(ui.KeyIn.Up, ui.Mods {}, .MoveSelection { delta: -1i64 })
             v.key(ui.KeyIn.Down, ui.Mods {}, .MoveSelection { delta: 1i64 })
             v.key(ui.KeyIn.Up, ui.Mods { shift: true }, .ClipMultiStep { delta: -1i64 })
@@ -41,6 +44,13 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
                 }
             } else {
                 v.key(ui.KeyIn.Delete, ui.Mods {}, .ClearQuery)
+            }
+        } else if s.feature == FEATURE_VAULT && s.vault.open {
+            if s.vault.page == .List {
+                v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .FocusPrimary)
+                v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, .Vault { action: .New })
+            } else if s.vault.page == .Detail && !s.vault.draft.archived {
+                v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .Vault { action: .Run { op: .Copy } })
             }
         } else if s.feature == FEATURE_JSON {
             v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods { cmd: true, shift: true }, .JsonDiffToggle)
@@ -120,7 +130,8 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     // together for longer custom labels, keeping their full names in F1.
     let hint_cells = display_cells(clip_hk) + display_cells(json_hk) + display_cells(http_hk)
     let show_hints = v.width() >= 780.0 && v.width() >= 576.0 + hint_cells.to_f32() * 6.5
-    let bar_style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(14.0, 7.0) })
+    let show_icons = v.width() >= COMPACT_WIDTH && (!show_hints || v.width() >= 624.0 + hint_cells.to_f32() * 6.5)
+    let bar_style = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(14.0, 7.0) })
     v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
         if s.brand_image is .Some(brand_id) {
             v.image("brand_icon", ui.Size { w: 22.0, h: 22.0 }, brand_id)
@@ -138,11 +149,14 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             })
         }
         v.spacer("brand_gap", .Fixed { pt: 3.0 }, .Fixed { pt: 1.0 })
-        nav_tab(mut v, "tab_clip", "剪贴板", if show_hints { clip_hk.clone() } else { "" }, s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD }, s.dark_mode)
-        nav_tab(mut v, "tab_json", "JSON", if show_hints { json_hk.clone() } else { "" }, s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON }, s.dark_mode)
-        action_divider(mut v, "tools_rule", t)
-        nav_tab(mut v, "tab_http", "API 调试", if show_hints { http_hk.clone() } else { "" }, false, .FeaturePicked { feature: FEATURE_HTTP }, s.dark_mode)
-        nav_tab(mut v, "tab_vault", "密钥", "", s.feature == FEATURE_VAULT, .FeaturePicked { feature: FEATURE_VAULT }, s.dark_mode)
+        nav_tab(mut v, "tab_clip", "剪贴板", if show_icons { .Some(.Clipboard) } else { .None },
+            if show_hints { clip_hk.clone() } else { "" }, s.feature == FEATURE_CLIPBOARD, .FeaturePicked { feature: FEATURE_CLIPBOARD }, s.dark_mode)
+        nav_tab(mut v, "tab_json", "JSON", if show_icons { .Some(.Code) } else { .None },
+            if show_hints { json_hk.clone() } else { "" }, s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON }, s.dark_mode)
+        nav_tab(mut v, "tab_http", "API 调试", .Some(.OpenWindow),
+            if show_hints { http_hk.clone() } else { "" }, false, .FeaturePicked { feature: FEATURE_HTTP }, s.dark_mode)
+        nav_tab(mut v, "tab_vault", "密钥", if show_icons { .Some(.Key) } else { .None },
+            "", s.feature == FEATURE_VAULT, .FeaturePicked { feature: FEATURE_VAULT }, s.dark_mode)
         v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
         if s.visible && !s.focus_pending && !s.had_foreground {
             let hint_st = v.style(ui.Style {
@@ -157,12 +171,12 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             })
             v.text("activate_hint", if v.width() < COMPACT_WIDTH { "点按激活" } else { "点击面板激活" }, hint_st)
         }
-        nav_tab(mut v, "tab_settings", "设置", "", s.feature == FEATURE_SETTINGS, .OpenSettings, s.dark_mode)
+        nav_tab(mut v, "tab_settings", "设置", .Some(.Settings), "", s.feature == FEATURE_SETTINGS, .OpenSettings, s.dark_mode)
         action_button(mut v, "help_btn", if v.width() >= COMPACT_WIDTH { "快捷键  F1" } else { "快捷键" }, .Ghost, false, .ToggleHelp, s.dark_mode)
         action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel, s.dark_mode)
     })
     let rule = v.style(ui.Style { bg: .Some(t.border) })
-    v.rect("divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
+    v.spacer("divider", .Fill, .Fixed { pt: 1.0 })
     if s.feature == FEATURE_CLIPBOARD {
         draw_clipboard(s, mut v)
     } else if s.feature == FEATURE_JSON {
@@ -178,14 +192,14 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
         shortcut_hint(mut v, "esc_action", "Esc", esc_action_label(s), t)
         if s.feature == FEATURE_CLIPBOARD {
             clip_footer(s, mut v, t)
+        } else if s.feature == FEATURE_VAULT {
+            vault_footer(mut v, s, t)
         } else {
             v.spacer("status_gap", .Fill, .Fixed { pt: 1.0 })
-            if s.feature == FEATURE_VAULT {
-                small_label(mut v, "vault_privacy", if s.vault.open { "已解锁  ·  仅在本机使用" } else { "KDBX 4.1" }, t)
-            } else if s.feature == FEATURE_JSON && s.json_diff_open {
+            if s.feature == FEATURE_JSON && s.json_diff_open {
                 if s.json_diff_mode == DIFF_TABLE {
                     shortcut_hint(mut v, "move", "↑ ↓", "选择差异", t)
-                    shortcut_hint(mut v, "edit", "Enter", "定位并编辑", t)
+                    shortcut_hint(mut v, "edit", key_hint(s.macos, "Enter"), "定位并编辑", t)
                 } else {
                     shortcut_hint(mut v, "leave", key_hint(s.macos, "Ctrl+Shift+M"), "退出对比", t)
                 }
@@ -199,7 +213,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
                     shortcut_hint(mut v, "save", key_hint(s.macos, "Ctrl+S"), "保存", t)
                 }
             } else {
-                shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+1 / 2 / 3 / 4"), "切换工具", t)
+                shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+1…4"), "切换工具", t)
             }
         }
     })
@@ -303,6 +317,10 @@ pub fn draw_text_viewer(s: State, mut v: ui.View<Msg>) {
             } else { "全文" }
             v.row("tv_head", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
                 v.text("tv_title", caption, title_st)
+                if s.clip_error.is_empty() && !s.clip_status.is_empty() {
+                    let st = ok_style(mut v, s.dark_mode)
+                    v.text("tv_copy_status", s.clip_status, st)
+                }
                 v.spacer("tv_gap", .Fill, .Fixed { pt: 1.0 })
                 if !s.text_find_open {
                     action_button(mut v, "tv_find", "查找", .Ghost, false, .TextFind, s.dark_mode)
@@ -314,58 +332,50 @@ pub fn draw_text_viewer(s: State, mut v: ui.View<Msg>) {
             })
             if s.text_find_open {
                 v.row("text_find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                    let spec = field_spec(mut v, t, .Fill)
+                    let spec = input_spec(mut v, t, s.text_find_text)
                     v.field("query", "查找全文", s.text_find_text, spec, |move value| .TextFindChanged { value })
                     v.on_key(ui.KeyIn.Enter, ui.Mods {}, .TextFindNext)
                     v.on_key(ui.KeyIn.Escape, ui.Mods {}, .TextFind)
-                    action_button(mut v, "next", "下一个", .Secondary, s.text_find_text.len == 0u64, .TextFindNext, s.dark_mode)
-                    action_button(mut v, "close", "收起查找", .Ghost, false, .TextFind, s.dark_mode)
+                    find_actions(mut v, s.text_find_text, s.text_find_miss, .TextFindNext, .TextFind, s.dark_mode)
                 })
-            }
-            if s.text_find_miss {
-                let st = error_style(mut v, s.dark_mode)
-                v.text("tv_miss", "未找到匹配项", st)
             }
             if !s.clip_error.is_empty() {
                 let st = error_style(mut v, s.dark_mode)
                 v.text("tv_copy_error", s.clip_error, st)
-            } else if !s.clip_status.is_empty() {
-                let st = ok_style(mut v, s.dark_mode)
-                v.text("tv_copy_status", s.clip_status, st)
             }
             v.spacer("text_body", .Fill, .Fill)
         })
     })
 }
 
-priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, shortcut: str, active: bool, msg: Msg, dark: bool) {
+priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, glyph: Option<Icon>, shortcut: str,
+    active: bool, msg: Msg, dark: bool) {
     let t = panel_theme(dark)
     let compact = v.width() < COMPACT_WIDTH
-    let wide = !shortcut.is_empty()
+    let selected = if dark { ui.Color.over_srgb(t.bg, t.text, 0.12) } else { t.surface }
     let st = v.style(ui.Style {
-        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if dark { 0.18 } else { 0.12 }) } else { ui.Color.clear() })
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, if dark { 0.10 } else { 0.06 }))
-        pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, if dark { 0.20 } else { 0.14 }))
-        color: .Some(if active { t.accent } else { t.muted })
-        hover_color: .Some(t.text)
-        radius: 8.0
-        squircle: true
-        pad: ui.Insets.xy(if compact { 7.0 } else { 11.0 }, 5.0)
+        bg: .Some(if active { selected } else { ui.Color.clear() })
+        hover_bg: .Some(if active { selected } else { ui.Color.over_srgb(t.bg, t.text, 0.065) })
+        pressed_bg: .Some(ui.Color.over_srgb(t.bg, t.text, 0.13))
+        corners: .Capsule
+        shadow_blur: if active { 3.0 } else { 0.0 }
+        shadow_dy: 1.0
+        shadow_alpha: if active { 0.12 } else { 0.0 }
+        pad: ui.Insets.xy(if compact { 7.0 } else { 9.0 }, 5.0)
         focus_for: v.scope_id().child(key)
     })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: st }, { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, style: st }, { mut v =>
         v.on_click(msg.clone())
         let ink = if active { accent_ink(dark) } else { t.text }
-        if key == "tab_settings" { icon(mut v, .Settings, ink) }
+        if glyph is .Some(shape) { icon(mut v, shape, if active { ink } else { t.muted }) }
         let title = text_style(mut v, ink, 13.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
         v.text("name", name, title)
-        if key == "tab_http" { icon(mut v, .OpenWindow, t.muted) }
-        if wide {
-            let hint = text_style(mut v, if active { accent_ink(dark) } else { t.muted }, 11.5, ui.FACE_MEDIUM)
+        if !shortcut.is_empty() {
+            let hint = text_style(mut v, t.muted, 11.5, ui.FACE_MEDIUM)
             v.text("shortcut", shortcut, hint)
         }
-        v.describe(ui.SELECTABLE | if active { ui.SELECTED } else { 0u8 }, if key == "tab_http" { "打开 API 调试窗口" } else { name.clone() })
     })
+    v.describe(ui.SELECTABLE | if active { ui.SELECTED } else { 0u8 }, if glyph is .Some(.OpenWindow) { "打开 API 调试窗口" } else { name.clone() })
 }
 
 pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
@@ -398,31 +408,34 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
             }
             mac_switch(mut v, "settings_autostart", if s.macos { "登录后自动启动并驻留菜单栏" } else { "登录 Windows 后自动启动并收起到托盘" }, s.launch_at_startup, .ToggleAutostart, s.dark_mode)
         })
-        v.row("hotkey_heading", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
-            section_label(mut v, "settings_hotkeys_label", "全局快捷键", t)
-            small_label(mut v, "settings_hotkeys_hint", "直接输入或录制组合键，按 Enter 保存", t)
-        })
-        for i in 0..cliptools.HOTKEY_TARGETS.len() {
-            let label = cliptools.HOTKEY_TARGETS[i].label()
-            let value = if i < s.hotkey_inputs.len() { s.hotkey_inputs[i].clone() } else { "" }
-            let status = if i < s.hotkey_status.len() { s.hotkey_status[i].clone() } else { "" }
-            let key_name = "hotkey_field_${i}"
-            let spec = field_spec(mut v, t, .Fill)
-            v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                let ls = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
-                v.col("hname", ui.Box { w: .Fixed { pt: 110.0 } }, { mut v =>
-                    v.text("name", label, ls)
-                })
-                v.field(key_name, "快捷键", value, spec, |move next| .HotkeyInputChanged { which: i, value: next })
-                v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveHotkey { which: i })
-                action_button(mut v, "record", if s.recording == i { "按键中 · Esc 取消" } else { "录制" }, .Ghost, false, .RecordShortcut { which: i }, s.dark_mode)
-                action_button(mut v, "hotkey_save", "保存", .Secondary, s.recording == i, .SaveHotkey { which: i }, s.dark_mode)
+        v.col("shortcuts", ui.Box { w: .Fill, gap, style: prefs }, { mut v =>
+            v.row("hotkey_heading", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
+                section_label(mut v, "settings_hotkeys_label", "全局快捷键", t)
+                v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+                small_label(mut v, "settings_hotkeys_hint", if s.macos { "Ctrl 是 ⌃，Cmd 是 ⌘ · 输入后按 Enter 保存" } else { "输入或录制组合键，按 Enter 保存" }, t)
             })
-            if status.len > 0u64 {
-                let err_st = error_style(mut v, s.dark_mode)
-                v.text("hotkey_error_${i}", status, err_st)
+            for i in 0..cliptools.HOTKEY_TARGETS.len() {
+                let label = cliptools.HOTKEY_TARGETS[i].label()
+                let value = if i < s.hotkey_inputs.len() { s.hotkey_inputs[i].clone() } else { "" }
+                let status = if i < s.hotkey_status.len() { s.hotkey_status[i].clone() } else { "" }
+                let key_name = "hotkey_field_${i}"
+                let spec = input_spec(mut v, t, value)
+                v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+                    let ls = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+                    v.col("hname", ui.Box { w: .Fixed { pt: 110.0 } }, { mut v =>
+                        v.text("name", label, ls)
+                    })
+                    v.field(key_name, "快捷键", value, spec, |move next| .HotkeyInputChanged { which: i, value: next })
+                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveHotkey { which: i })
+                    action_button(mut v, "record", if s.recording == i { "按键中 · Esc 取消" } else { "录制" }, .Ghost, false, .RecordShortcut { which: i }, s.dark_mode)
+                    action_button(mut v, "hotkey_save", "保存", .Secondary, s.recording == i, .SaveHotkey { which: i }, s.dark_mode)
+                })
+                if status.len > 0u64 {
+                    let err_st = error_style(mut v, s.dark_mode)
+                    v.text("hotkey_error_${i}", status, err_st)
+                }
             }
-        }
+        })
         if s.settings_load_error.len > 0u64 {
             let load_st = error_style(mut v, s.dark_mode)
             v.text("settings_load_error", s.settings_load_error, load_st)
@@ -450,9 +463,10 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
 
 priv fn draw_visit(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("visit", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-        small_label(mut v, "hint", "临时打开 JSON · 原草稿已保留", t)
+        icon_action(mut v, "back", .ChevronLeft, "返回剪贴板", accent_ink(s.dark_mode), .ReturnToClip, s.dark_mode)
+        action_divider(mut v, "rule", t)
+        small_label(mut v, "hint", "临时查看 · 已保留原草稿", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        action_button(mut v, "back", "返回剪贴板", .Ghost, false, .ReturnToClip, s.dark_mode)
         action_button(mut v, "keep", "设为草稿", .Secondary, !s.json_draft_blocked.is_empty(), .KeepClipDraft, s.dark_mode)
     })
 }

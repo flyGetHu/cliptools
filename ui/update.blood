@@ -4,7 +4,12 @@ namespace cliptools.ui
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Noop => ()
-        .Vault { action } => vault_update(mut s.vault, move action)
+        .Vault { action } => {
+            let page = s.vault.page
+            let focus = action is .ClearSearch || action is .Turn { .. } || action is .Run { op: .List }
+            vault_update(mut s.vault, move action)
+            if focus || page != s.vault.page { s.focus_field_ticks = 3u64 }
+        }
         .WorkTree { action } => work_tree_update(mut s, move action)
         .WorkTab { action } => work_tab_update(mut s, move action)
         .Work { action } => work_update(mut s, move action)
@@ -13,6 +18,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .FocusPrimary => s.focus_field_ticks = 3u64
         .QuitApp => s.quit = true
         .ToggleHelp => {
+            s.vault.shown = ""
             s.help_open = !s.help_open
             if !s.help_open { s.focus_field_ticks = 2u64 }
         }
@@ -85,7 +91,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.focus_field_ticks = if s.text_find_open { 2u64 } else { 0u64 }
         }
         .TextFindChanged { value } => { s.text_find_text = value; s.text_find_miss = false }
-        .TextFindNext => s.text_find_next = true
+        .TextFindNext => s.text_find_next = !s.text_find_text.is_empty()
         .CloseImageViewer => {
             s.image_view = .None
             s.focus_field_ticks = 3u64
@@ -112,7 +118,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             clip_page(mut s, delta)
             s.focus_field_ticks = 3u64
         }
-        .ClipToggleExpand => s.clip_expanded = !s.clip_expanded
+        .ClipToggleExpand => {
+            s.clip_expanded = !s.clip_expanded
+            s.focus_field_ticks = 3u64
+        }
         .CopySelected => {
             if s.clip_multi.len() > 1u64 {
                 let merged = merged_selection(s)
@@ -247,10 +256,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .KeepClipDraft => keep_clip_draft(mut s)
         .JsonFind => {
             s.finding = !s.finding
+            s.find_next = false
+            s.find_miss = false
             s.focus_field_ticks = 2u64
         }
-        .JsonFindChanged { value } => s.find_text = value
-        .JsonFindNext => s.find_next = true
+        .JsonFindChanged { value } => { s.find_text = value; s.find_miss = false }
+        .JsonFindNext => s.find_next = !s.find_text.is_empty()
         .JsonTextChanged { value } => {
             s.json_types = .None
             if json_filter_active(s) {
@@ -358,30 +369,32 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .BodyFind => {
             s.body_finding = !s.body_finding
             s.body_find_next = false
+            s.body_find_miss = false
             s.focus_resp_find = false
             s.focus_body = !s.body_finding
             s.focus_field_ticks = if s.body_finding { 2u64 } else { 0u64 }
         }
         .BodyFindChanged { value } => {
             s.focus_resp_find = false
+            s.body_find_miss = false
             s.body_find_text = value
         }
-        .BodyFindNext => s.body_find_next = true
+        .BodyFindNext => s.body_find_next = !s.body_find_text.is_empty()
         .BodyFormat => format_body(mut s)
         .RespFind => {
             s.resp_finding = !s.resp_finding
             s.focus_resp_find = s.resp_finding
             s.focus_body = false
             s.resp_find_next = false
-            s.http_message = ""
-            s.http_error = ""
+            s.resp_find_miss = false
             s.focus_field_ticks = if s.resp_finding { 2u64 } else { 0u64 }
         }
         .RespFindChanged { value } => {
             s.focus_resp_find = true
+            s.resp_find_miss = false
             s.resp_find_text = value
         }
-        .RespFindNext => s.resp_find_next = true
+        .RespFindNext => s.resp_find_next = !s.resp_find_text.is_empty()
         .HttpBodyTypePicked { index } => {
             if index <= BODY_MULTIPART && index != s.http_body_type {
                 s.body_finding = false
@@ -391,7 +404,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 mark_http_draft(mut s)
             }
         }
-        .HttpBodyChanged { value } => { s.http_body = value; s.http_error = ""; s.body_error = ""; mark_http_draft(mut s) }
+        .HttpBodyChanged { value } => {
+            s.http_body = value
+            s.http_error = ""
+            s.body_error = ""
+            s.body_find_miss = false
+            mark_http_draft(mut s)
+        }
         .HttpAuthPicked { index } => {
             if index <= AUTH_BEARER && index != s.http_auth_kind {
                 s.http_auth_kind = index
@@ -468,7 +487,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HttpImportCurlClipboard => s.pending_import_curl = true
     }
     if s.visible && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS {
-        let target = if s.work.focus_tree && s.api.page == .Editor {
+        let target = if s.feature == FEATURE_VAULT {
+            let id = vault_focus(s.vault)
+            if id.is_none() { s.focus_field_ticks = 0u64 }
+            id
+        } else if s.work.focus_tree && s.api.page == .Editor {
             if s.focus_field_ticks == 1u64 { s.work.focus_tree = false }
             tree_search_id()
         } else if s.feature == FEATURE_HTTP && s.api.page != .Editor {
@@ -510,6 +533,7 @@ priv fn schedule_http_draft(mut s: State) {
 }
 
 priv fn mark_json_draft(mut s: State) {
+    s.find_miss = false
     if s.json_visit is .Some(_) { return }
     s.json_draft_dirty = true
     s.json_draft_due = s.tick_count + DRAFT_IDLE_TICKS

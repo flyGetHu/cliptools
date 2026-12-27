@@ -5,9 +5,10 @@ namespace cliptools.ui
 priv fn key_hint(macos: bool, label: str) -> str {
     if !macos { return label.clone() }
     label.replace("Ctrl+Shift+Tab", "⌃⇧Tab").replace("Ctrl+Tab", "⌃Tab")
-        .replace("Ctrl + Shift + ", "⌘⇧").replace("Ctrl + ", "⌘")
-        .replace("Ctrl+Shift+", "⌘⇧").replace("Ctrl+", "⌘")
+        .replace("Ctrl + Shift + ", "⇧⌘").replace("Ctrl + ", "⌘")
+        .replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘")
         .replace("Alt+", "⌥").replace("Alt + ", "⌥")
+        .replace("Shift + ", "⇧").replace("Shift+", "⇧").replace("Enter", "↩")
 }
 
 // Global bindings distinguish Control from Command and stay editable as words.
@@ -42,6 +43,8 @@ priv fn clip_search_keys(mut v: ui.View<Msg>, s: State) {
     v.on_key(ui.KeyIn.End, ui.Mods {}, .MoveSelectionEdge { end: true })
     v.on_key(ui.KeyIn.Enter, ui.Mods { shift: true }, .PastePlain)
     v.on_key(ui.KeyIn.Enter, ui.Mods {}, .PasteSelected)
+    // Never let a missing tool turn a modified Return into a normal paste.
+    v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .OpenClipTool)
     v.on_key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
     v.on_key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
     v.on_key(ui.KeyIn.Right, ui.Mods {}, .OpenSelectedImage)
@@ -60,26 +63,24 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     let compact = v.width() < COMPACT_WIDTH
     let total_n = s.clip_entries.len()
-    let unpinned = 0u64
     let counts = s.clip_counts
+    // The confirmation always covers the entire store, even during search.
+    let unpinned = 0u64
     for entry in s.store.entries {
-        if !entry.pinned { unpinned += 1u64 }
+        if !entry.pinned {
+            unpinned += 1u64
+            if !s.confirm_clear { break }
+        }
     }
     let saved = s.settings.settings
     v.col("clip", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 8.0) }, { mut v =>
         v.row("clip_search_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             v.stack("input", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }, { mut v =>
-                let spec = field_spec_inset(mut v, t, .Fill, ui.Insets { left: 35.0, right: 10.0, top: 7.0, bottom: 7.0 }, 36.0)
+                let spec = search_spec(mut v, t, s.clip_query.is_empty(), 36.0)
                 v.field("clip_search", "搜索内容、文件或来源应用", s.clip_query, spec, |move value| .ClipQueryChanged { value })
                 clip_search_keys(mut v, s)
-                v.row("leading", ui.Box { w: .Hug, h: .Fill, pad: ui.Insets.xy(11.0, 0.0), align: .Center }, { mut v =>
-                    v.decorative()
-                    icon(mut v, .Search, t.muted)
-                })
+                search_controls(mut v, t, s.clip_query.is_empty(), .ClearQuery)
             })
-            if s.clip_query.len > 0u64 {
-                action_button(mut v, "clear_query", "清除搜索", .Ghost, false, .ClearQuery, s.dark_mode)
-            }
             action_button(mut v, "pause", if saved.paused { "已暂停 · 恢复" } else { "暂停记录" }, if saved.paused { .Secondary } else { .Ghost }, false, .ToggleCapture, s.dark_mode)
         })
         v.row("filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
@@ -92,11 +93,11 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             ]
             mac_segments(mut v, "clip_cats", labels, category_index(s.clip_category), if compact { 386.0 } else { 480.0 }, s.dark_mode, |i| .ClipCategoryPicked { index: i })
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            if !s.confirm_clear && unpinned > 0u64 {
+            if !s.confirm_clear && unpinned > 0u64 && total_n > 0u64 {
                 action_button(mut v, "clear_btn", if s.clip_query.len > 0u64 || s.clip_category != .All { "清空全部非收藏" } else { "清空非收藏" }, .Ghost, false, .AskClear, s.dark_mode)
             }
         })
-        if s.capture_blocked && !saved.paused {
+        if s.capture_blocked && !saved.paused && !s.store.entries.is_empty() {
             small_label(mut v, "capture_blocked", "后台记录已暂停，请在系统设置中允许 cliptools 读取剪贴板。", t)
         }
         if s.confirm_clear {
@@ -110,26 +111,47 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
                 action_button(mut v, "retry", "重新载入", .Primary, false, .ReloadHistory, s.dark_mode)
             })
         } else if total_n == 0u64 {
-            if s.clip_query.len > 0u64 {
-                empty_note(mut v, "没有匹配的记录", "换个关键词，或按 Esc 清除搜索", t)
-            } else if s.clip_category is .Star {
-                empty_note(mut v, "还没有收藏", key_hint(s.macos, "选中一条记录，按 Ctrl+P 收藏"), t)
-            } else if !(s.clip_category is .All) {
-                empty_note(mut v, "这个分类还没有记录", "切换到「全部」查看其他内容", t)
-            } else {
-                if saved.paused {
-                    empty_note(mut v, "记录已暂停", "恢复后只记录新复制的内容", t)
-                } else {
-                    let clip_hk = global_hint(s.macos, saved.clipboard_hotkey)
-                    empty_note(mut v, "复制后，内容会出现在这里", "试着复制文字、文件或截图，再按 ${clip_hk} 打开剪贴板", t)
-                }
-            }
+            empty_clipboard(mut v, s, t)
         } else {
             draw_clip_entries(s, mut v, t, compact)
         }
         if s.clip_error.len > 0u64 {
             let err_st = error_style(mut v, s.dark_mode)
             v.text("clip_error", s.clip_error, err_st)
+        }
+    })
+}
+
+priv fn empty_clipboard(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let query = !s.clip_query.is_empty()
+    let elsewhere = s.clip_category != .All && s.clip_counts[0] > 0u64
+    let paused = s.settings.settings.paused
+    let blocked = s.capture_blocked && !paused && s.store.entries.is_empty()
+    let glyph: Icon = if query { .Search } else if s.clip_category == .Star { .Star } else { .Clipboard }
+    let card = panel_style(mut v, t, 12.0)
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, align: .Center, style: card }, { mut v =>
+        icon_tile(mut v, "mark", glyph, accent_ink(s.dark_mode), ui.Color.over_srgb(t.surface, t.accent, 0.12))
+        let title = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
+        if blocked {
+            v.text("title", "后台记录已暂停", title)
+            small_label(mut v, "hint", "请在系统设置中允许 cliptools 读取剪贴板。", t)
+        } else if elsewhere {
+            v.text("title", if query { "当前分类没有匹配项" } else if s.clip_category == .Star { "还没有收藏" } else { "当前分类还没有记录" }, title)
+            if !query && s.clip_category == .Star {
+                small_label(mut v, "hint", key_hint(s.macos, "选中记录后按 Ctrl+P 收藏"), t)
+            }
+            let label = if query { "查看全部 ${s.clip_counts[0]} 条匹配记录" } else { "查看全部记录" }
+            action_button(mut v, "show_all", label, .Secondary, false, .ClipCategoryPicked { index: 0u64 }, s.dark_mode)
+        } else if query {
+            v.text("title", "没有匹配的记录", title)
+            small_label(mut v, "hint", "换个关键词，或按 Esc 清除搜索", t)
+        } else if paused {
+            v.text("title", "记录已暂停", title)
+            small_label(mut v, "hint", "恢复后只记录新复制的内容", t)
+        } else {
+            v.text("title", "复制的内容会出现在这里", title)
+            small_label(mut v, "hint", "先复制文字、文件或截图，再用快捷键打开剪贴板。", t)
+            shortcut_hint(mut v, "open", global_hint(s.macos, s.settings.settings.clipboard_hotkey), "打开剪贴板", t)
         }
     })
 }
@@ -152,15 +174,15 @@ pub fn clip_footer(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         small_label(mut v, "deleted", "已删除一条记录", t)
         action_button(mut v, "undo", if s.clip_query.len == 0u64 { key_hint(s.macos, "撤销  Ctrl+Z") } else { "撤销删除" }, .Secondary, false, .UndoDelete, s.dark_mode)
     } else if s.clip_status.len > 0u64 {
-        let st = ok_style(mut v, s.dark_mode)
+        let st = text_style(mut v, t.text, 12.0, ui.FACE_MEDIUM)
         v.text("clip_status", one_line(s.clip_status, if v.width() < COMPACT_WIDTH { 16u64 } else { 34u64 }), st)
     } else if n > 0u64 {
         if s.clip_multi.len() > 1u64 {
-            shortcut_hint(mut v, "clip_hint", "Shift + ↑ ↓", "调整选择", t)
+            shortcut_hint(mut v, "clip_hint", key_hint(s.macos, "Shift + ↑ ↓"), "调整选择", t)
         } else {
             shortcut_hint(mut v, "clip_hint", key_hint(s.macos, "Alt + 数字"), "粘贴", t)
             if v.width() >= COMPACT_WIDTH {
-                shortcut_hint(mut v, "plain", "Shift + Enter", "纯文本", t)
+                shortcut_hint(mut v, "plain", key_hint(s.macos, "Shift + Enter"), "纯文本", t)
             }
         }
     }
@@ -185,7 +207,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
         v.col("clip_list_col", ui.Box { w: .Fill, h: .Fill, style: sheet }, { mut v =>
             v.col("clip_list", ui.Box { w: .Fill, h: .Fill }, { mut v =>
                 for i in first..end {
-                    draw_entry_block(s, mut v, t, s.clip_entries[i], i)
+                    draw_entry_block(s, mut v, s.clip_entries[i], i)
                 }
             })
         })
@@ -195,7 +217,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                 action_button(mut v, "multi_cancel", "取消多选", .Ghost, false, .ClipClearMulti, s.dark_mode)
                 action_button(mut v, "multi_copy", "合并复制", .Secondary, false, .CopySelected, s.dark_mode)
-                action_button(mut v, "multi_paste", if compact { "合并粘贴" } else { "合并粘贴  Enter" }, .Primary, false, .PasteSelected, s.dark_mode)
+                action_button(mut v, "multi_paste", if compact { "合并粘贴" } else { key_hint(s.macos, "合并粘贴  Enter") }, .Primary, false, .PasteSelected, s.dark_mode)
             })
         } else if s.clip_detail is .Some(d) {
             let id = d.id
@@ -218,12 +240,13 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                         action_button(mut v, "view", "大图  →", .Ghost, false, .OpenSelectedImage, s.dark_mode)
                     }
                 }
-                if s.clip_tool is .Json {
-                    action_button(mut v, "open_json", "打开 JSON", .Secondary, false, .OpenClipTool, s.dark_mode)
-                } else if s.clip_tool is .Curl { .. } {
-                    action_button(mut v, "open_http", "导入 API", .Secondary, false, .OpenClipTool, s.dark_mode)
+                if can_open_clip_tool(s) {
+                    let json = s.clip_tool is .Json
+                    let label = if json { "打开 JSON" } else { "导入 API" }
+                    let title = if v.width() >= 780.0 { key_hint(s.macos, "${label}  Ctrl+Enter") } else { label }
+                    action_button(mut v, if json { "open_json" } else { "open_http" }, title, .Secondary, false, .OpenClipTool, s.dark_mode)
                 }
-                action_button(mut v, "paste_btn", if compact { "粘贴" } else { "粘贴  Enter" }, .Primary, false, .PasteEntry { id }, s.dark_mode)
+                action_button(mut v, "paste_btn", if compact { "粘贴" } else { key_hint(s.macos, "粘贴  Enter") }, .Primary, false, .PasteEntry { id }, s.dark_mode)
             })
         }
     })
@@ -251,43 +274,37 @@ priv fn draw_entry_icon(mut v: ui.View<Msg>, glyph: Icon, dark: bool, t: ui.Them
         .Text => t.muted
         _ => accent_ink(dark)
     }
-    let style = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, ink, 0.12)), radius: 8.0, squircle: true })
-    v.col("entry_icon", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style }, { mut v =>
-        icon(mut v, glyph, ink)
-    })
+    icon_tile(mut v, "entry_icon", glyph, ink, ui.Color.over_srgb(t.surface, ink, 0.12))
 }
 
-priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: cliptools.ClipboardEntry, index: u64) {
+priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, entry: cliptools.ClipboardEntry, index: u64) {
     let id = entry.id
     let selected = id == s.clip_selected
     let checked = has_id(s.clip_multi, id)
-    let active = selected || checked
+    let t = list_row_theme(s.dark_mode, selected)
     let expanded = selected && s.clip_expanded
-    let tint = ui.Color.over_srgb(t.surface, t.accent, if s.dark_mode { 0.17 } else { 0.10 })
-    let st = v.style(ui.Style {
-        bg: .Some(if active { tint } else { ui.Color.clear() })
-        hover_bg: .Some(if active { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.05) })
-        border_w: if selected { 1.0 } else { 0.0 }
-        border: .Some(ui.Color.over_srgb(t.border, t.accent, if checked { 0.90 } else { 0.30 }))
-        radius: 8.0
-        squircle: true
-        pad: ui.Insets.xy(9.0, 0.0)
-    })
+    let st = list_row_style(mut v, t, selected, checked)
     let h = if expanded { CLIP_ROW_HEIGHT + EXPANDED_EXTRA } else { CLIP_ROW_HEIGHT }
     v.row_ix(index, ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: 10.0, style: st, align: .Center }, { mut v =>
         v.on_click(.EntryClicked { id })
-        if checked {
-            v.col("selected_mark", ui.Box { w: .Hug, h: .Hug }, { mut v =>
-                icon(mut v, .Check, accent_ink(s.dark_mode))
-            })
-        }
         let thumb = thumb_path_for(entry)
         if thumb is .Some(path) && thumb_for(s, path) is .Some(info) && info.image is .Some(image) {
             let size = fit_image_box(info.width, info.height, 74u32, 40u32)
-            v.col("thumb_btn", ui.Box { w: .Hug, h: .Hug }, { mut v =>
+            v.stack("thumb_btn", ui.Box { w: .Fixed { pt: std.num.max(20.0f32, size.0) }, h: .Fixed { pt: std.num.max(20.0f32, size.1) } }, { mut v =>
                 v.on_click(.OpenImageViewer { path: path.clone() })
                 v.image("thumb", ui.Size { w: size.0, h: size.1 }, image)
+                if checked {
+                    let mark = v.style(ui.Style { bg: .Some(primary_fill(s.dark_mode)), radius: 5.0 })
+                    v.col("selected_mark", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: mark }, { mut v =>
+                        v.decorative()
+                        icon(mut v, .Check, ui.Color.from_rgb(0xFFFFFFu32, 1.0))
+                    })
+                }
             })
+        } else if selected {
+            icon_tile(mut v, "entry_icon", if checked { .Check } else { entry_icon(entry) }, t.text, t.text.with_alpha(0.17))
+        } else if checked {
+            icon_tile(mut v, "entry_icon", .Check, ui.Color.from_rgb(0xFFFFFFu32, 1.0), primary_fill(s.dark_mode))
         } else {
             draw_entry_icon(mut v, entry_icon(entry), s.dark_mode, t)
         }
@@ -296,41 +313,41 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, t: ui.Theme, entry: clip
             if expanded {
                 draw_text_lines(mut v, "expanded", text, t.text, 13.0, ui.FACE_REGULAR, 4u64, if v.width() < COMPACT_WIDTH { 30u64 } else { 48u64 })
             } else {
-                let width = v.width() - (if thumb is .Some(_) { 202.0 } else { 156.0 }) - (if checked { 26.0 } else { 0.0 })
+                let width = v.width() - (if thumb is .Some(_) { 202.0 } else { 156.0 })
                 let query = s.clip_query.trim()
                 let title = row_title(entry, text, query, (width / 7.5).to_u64())
                 draw_title(mut v, title, query, t, s.dark_mode, selected)
             }
             v.row("entry_meta", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
                 let source_hit = s.clip_query.trim().len > 0u64 && cliptools.match_position(entry.source, std.text.lower(s.clip_query.trim())) is .Some(_)
-                let meta = text_style(mut v, if source_hit { accent_ink(s.dark_mode) } else { t.muted }, 12.0, ui.FACE_REGULAR)
+                let meta = text_style(mut v, if source_hit && !selected { accent_ink(s.dark_mode) } else { t.muted }, 12.0, if source_hit { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
                 let parts: Vec<str> = []
                 if entry.source.len > 0u64 {
                     let source = if entry.source.ends_with(".exe") { entry.source[0u64..entry.source.len - 4u64].clone() } else { entry.source.clone() }
                     parts.push(one_line(source, 18u64))
                 }
-                let age = relative_time(s.clock_ms, entry.created_at)
-                if age.len > 0u64 { parts.push(age) }
                 let summary = entry_summary(entry)
                 if summary.len > 0u64 { parts.push(summary) }
                 v.text("summary", std.text.join(parts, "  ·  "), meta)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                let age = relative_time(s.clock_ms, entry.created_at)
+                if !age.is_empty() { small_label(mut v, "age", age, t) }
             })
         })
-        if entry.pinned { icon(mut v, .Star, favorite_ink(s.dark_mode)) }
+        if entry.pinned { icon(mut v, .Star, if selected { t.text } else { favorite_ink(s.dark_mode) }) }
+        else { v.spacer("star_space", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
         let slot = index - s.clip_window_start + 1u64
         if slot <= QUICK_PASTE_SLOTS {
             let cap = v.style(ui.Style {
-                bg: .Some(if active { primary_fill(s.dark_mode) } else { t.bg })
-                border_w: if active { 0.0 } else { 1.0 }
-                border: .Some(t.border)
+                bg: .Some(if selected { t.text.with_alpha(0.17) } else { ui.Color.over_srgb(t.surface, t.text, 0.06) })
                 radius: 6.0
                 squircle: true
             })
             v.col("slot", ui.Box { w: .Fixed { pt: 23.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: cap }, { mut v =>
-                let ink = text_style(mut v, if active { ui.Color.from_rgb(0xFFFFFFu32, 1.0) } else { t.muted }, 12.0, ui.FACE_SEMIBOLD)
+                let ink = text_style(mut v, if selected { t.text } else { t.muted }, 12.0, ui.FACE_MEDIUM)
                 v.text("index", "${slot}", ink)
             })
-        } else if entry.pinned {
+        } else {
             // Keep the star aligned with the numbered rows.
             v.spacer("slot", .Fixed { pt: 23.0 }, .Fixed { pt: 1.0 })
         }
@@ -350,15 +367,19 @@ priv fn draw_title(mut v: ui.View<Msg>, label: str, query: str, t: ui.Theme, dar
         for _ in std.text.chars(query) {
             end += std.text.decode_char(label, end).len
         }
+        // Text nodes paint glyphs only. Draw the match backing on its own
+        // container so the current blue row cannot swallow the highlight.
+        let amber = selected || !dark
         let hit = v.style(ui.Style {
-            color: .Some(ui.Color.from_rgb(if dark { 0xFFDC91u32 } else { 0x744600u32 }, 1.0))
-            bg: .Some(ui.Color.from_rgb(if dark { 0x50432Cu32 } else { 0xFFE9B1u32 }, 1.0))
+            bg: .Some(ui.Color.from_rgb(if amber { 0xFFE59Au32 } else { 0x594421u32 }, 1.0))
             radius: 3.0
-            font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
         })
+        let ink = text_style(mut v, ui.Color.from_rgb(if amber { 0x593400u32 } else { 0xFFE59Au32 }, 1.0), 14.0, ui.FACE_SEMIBOLD)
         v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 19.0 }, align: .Center }, { mut v =>
             if at > 0u64 { v.text("before", label[0u64..at], normal) }
-            v.text("match", label[at..end], hit)
+            v.row("match", ui.Box { w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, style: hit }, { mut v =>
+                v.text("text", label[at..end], ink)
+            })
             if end < label.len { v.text_box("after", label[end..label.len], .Fill, .Fixed { pt: 19.0 }, normal) }
         })
     } else { v.text_box("title", label, .Fill, .Fixed { pt: 19.0 }, normal) }

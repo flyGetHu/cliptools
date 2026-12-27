@@ -188,6 +188,24 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         } else {
             let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
         }
+        if s.feature == FEATURE_VAULT && s.vault.open && s.vault.page == .List &&
+            lw.session.scene.rect_of(vault_root().child("entries").child("rows")) is .Some(viewport) {
+            let rows = visible_rows(viewport.h, VAULT_ROW_HEIGHT)
+            if rows != s.vault.selection.visible {
+                s.vault.selection.visible = rows
+                s.vault.selection.fit(s.vault.rows.len())
+                changed = true
+            }
+        }
+        if s.feature == FEATURE_HTTP && !s.tree.search.is_empty() &&
+            lw.session.scene.rect_of(tree_root().child("matches")) is .Some(viewport) {
+            let rows = visible_rows(viewport.h, MATCH_ROW_HEIGHT)
+            if rows != s.tree.selection.visible {
+                s.tree.selection.visible = rows
+                s.tree.selection.fit(tree_matches(s.api.library, s.tree.search).len())
+                changed = true
+            }
+        }
         let http = http_view_id()
         if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
             let list = http.child("http_history_card").child("http_hist_list")
@@ -225,7 +243,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 if s.body_find_next {
                     s.body_find_next = false
                     let found = cliptools.Platform.editor_find(cliptools.BODY_EDITOR, std.bytes.of_str(s.body_find_text)) != 0u32
-                    s.http_message = if found { "" } else { "未找到匹配项" }
+                    s.body_find_miss = !found
                     changed = true
                 }
             }
@@ -280,7 +298,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 if s.find_next {
                     s.find_next = false
                     let found = cliptools.Platform.editor_find(panes.source.slot, std.bytes.of_str(s.find_text)) != 0u32
-                    s.json_message = if found { "" } else { "未找到匹配项" }
+                    s.find_miss = !found
                     changed = true
                 }
             }
@@ -310,7 +328,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             if s.http_response is .Some(_) && s.feature == FEATURE_HTTP && s.resp_find_next {
                 s.resp_find_next = false
                 let found = cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32
-                s.http_error = if found { "" } else { "响应中未找到匹配项" }
+                s.resp_find_miss = !found
                 changed = true
             }
         }

@@ -167,7 +167,7 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platf
         let outcome = try { Option.Some(s.store.record(entry, now_ms)?) } catch { cliptools.StoreError { .. } => .None }
         s.clip_error = if outcome is .Some(_) { "" } else { "剪贴板历史保存失败，请检查数据目录是否可写" }
         s.clip_status = ""
-        if follow_newest && s.clip_multi.is_empty() && !s.text_view && s.image_view is .None && s.json_visit is .None {
+        if follow_newest && !s.clip_expanded && s.clip_multi.is_empty() && !s.text_view && s.image_view is .None && s.json_visit is .None {
             refresh_clipboard_select_first(mut s)
         } else { refresh_clipboard(mut s) }
         changed = true
