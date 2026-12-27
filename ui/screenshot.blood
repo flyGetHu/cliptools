@@ -1,0 +1,41 @@
+namespace cliptools.ui
+
+// An empty path is an explicit desktop request. Missing or unreadable history
+// must never fall through to screen capture or prompt for recording access.
+priv fn request_shot(mut s: State, path: str) {
+    if s.workspace || s.linux || s.shot_running || s.pending_shot.is_some() ||
+        s.recording != NO_HOTKEY_SAVE || s.exit_state is .Unsaved { return }
+    s.vault.shown = ""
+    s.pending_shot = .Some(path.clone())
+}
+
+priv fn shot_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
+    if s.shot_running {
+        if cliptools.Platform.shot_active() != 0u32 { return false }
+        s.shot_running = false
+        // The normal clipboard poll records only the published result, once,
+        // with the same pause, privacy and deduplication rules as any copy.
+        return true
+    }
+    let path = std.mem.take(mut s.pending_shot) ?? return false
+    if path.is_empty() {
+        s.visible = false
+        s.focus_pending = false
+        let _ = cliptools.restore_foreground()
+        if handle != 0u64 { let _ = ui.WindowHost.set_visible(handle, 0u64) }
+        let empty: Vec<u8> = []
+        s.shot_running = cliptools.Platform.shot_begin(empty) != 0u32
+    } else {
+        let bytes = try { Option.Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
+        if bytes is .Some(image) && !image.is_empty() {
+            s.shot_running = cliptools.Platform.shot_begin(image) != 0u32
+        }
+    }
+    if !s.shot_running {
+        s.image_view = .None
+        s.clip_status = ""
+        s.clip_error = if path.is_empty() { "无法启动截图，请检查屏幕权限和显示器" } else { "无法读取图片，请检查原图是否仍可用" }
+        if !s.visible { show_feature(mut s, FEATURE_CLIPBOARD) }
+    }
+    true
+}

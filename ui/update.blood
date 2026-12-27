@@ -277,6 +277,11 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .OpenClipTool => open_clip_tool(mut s)
+        .AnnotateImage => {
+            if s.image_view is .Some(view) && !view.path.is_empty() && !s.help_open {
+                request_shot(mut s, view.path.clone())
+            }
+        }
         .ReturnToClip => return_to_clip(mut s)
         .KeepClipDraft => keep_clip_draft(mut s)
         .JsonFind => {

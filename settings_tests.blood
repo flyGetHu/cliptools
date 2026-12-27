@@ -145,3 +145,15 @@ test "privacy settings recovery keeps a damaged backup and never silently reacti
         assert std.sys.Fs.read_text(file)? == repaired
     }
 }
+
+test "legacy settings gain a distinct, configurable screenshot shortcut" {
+    let win = cliptools.parse_settings("{}", false)?
+    let mac = cliptools.parse_settings("{}", true)?
+    assert win.shot_hotkey == "ctrl+alt+x" && mac.shot_hotkey == "ctrl+shift+x"
+    let conflict = try { cliptools.check_conflict(win, .Json, win.shot_hotkey, false)?; false }
+        catch { cliptools.ShortcutError { .. } => true }
+    assert conflict
+    win.shot_hotkey = "alt+f9"
+    let parsed = cliptools.parse_settings(cliptools.serialize_settings(win), false)?
+    assert parsed.shot_hotkey == "alt+f9"
+}

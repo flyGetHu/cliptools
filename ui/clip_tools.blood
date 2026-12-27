@@ -3,12 +3,18 @@ namespace cliptools.ui
 // Resolve the complete selection once, outside the draw loop.
 pub enum ClipTool {
     None
+    Annotate { path: str }
     Json
     Curl { command: str }
 }
 
 pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
-    if entry.kind is .Files || entry.kind is .Image { return .None }
+    if entry.kind is .Image {
+        let path = entry.blob_path ?? return .None
+        if path.is_empty() { return .None }
+        return .Annotate { path: path.clone() }
+    }
+    if entry.kind is .Files { return .None }
     let raw = entry.text ?? return .None
     let text = raw.trim()
     if (text.starts_with("{") && text.ends_with("}")) || (text.starts_with("[") && text.ends_with("]")) {
@@ -137,6 +143,7 @@ priv fn open_clip_tool(mut s: State) {
     if !can_open_clip_tool(s) { return }
     match s.clip_tool.clone() {
         .None => return
+        .Annotate { path } => request_shot(mut s, path)
         .Json => {
             let entry = s.clip_detail ?? return
             let raw = entry.text ?? return

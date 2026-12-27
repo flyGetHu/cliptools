@@ -18,6 +18,7 @@ static const char ct_subsystem_directive[] = "-subsystem:windows -entry:mainCRTS
 #include <stdio.h>
 #include "cliptools_icon.h"
 #include "win_panel.h"
+#include "win_shot.h"
 
 static void *ct_alloc(size_t n) { return malloc(n ? n : 1); }
 
@@ -405,7 +406,9 @@ static int encode_png_from_bgra(const uint8_t *bgra, UINT w, UINT h, UINT stride
         SUCCEEDED(IWICBitmapEncoder_Commit(enc))) {
         HGLOBAL hg = NULL;
         if (SUCCEEDED(GetHGlobalFromStream(stm, &hg)) && hg) {
-            SIZE_T sz = GlobalSize(hg);
+            STATSTG info = {0};
+            SIZE_T sz = SUCCEEDED(IStream_Stat(stm, &info, STATFLAG_NONAME)) &&
+                info.cbSize.QuadPart <= GlobalSize(hg) ? (SIZE_T)info.cbSize.QuadPart : 0;
             void *p = GlobalLock(hg);
             if (p) { ok = buf_append(out, p, (size_t)sz); GlobalUnlock(hg); }
         }
@@ -491,6 +494,31 @@ static int decode_png_to_bgra(const uint8_t *png, size_t len, UINT *out_w, UINT 
     }
     close_wic_image(&image);
     return ok;
+}
+
+uint8_t *win_shot_encode(const uint8_t *pixels, int w, int h, size_t *length) {
+    CtBuf png = {0};
+    if (!encode_png_from_bgra(pixels, w, h, w * 4, &png) || !png.len) {
+        buf_free(&png);
+        return NULL;
+    }
+    *length = png.len;
+    return png.data;
+}
+
+uint8_t *win_shot_decode(const uint8_t *data, uint64_t length, int *w, int *h) {
+    WicImage image = {0};
+    if (!open_wic_image(&image, data, length)) return NULL;
+    uint64_t count = (uint64_t)image.width * image.height;
+    uint8_t *pixels = count <= 64u * 1024 * 1024 ? malloc(count * 4) : NULL;
+    if (pixels && !copy_wic_pixels(&image, image.width, image.height, pixels)) {
+        free(pixels);
+        pixels = NULL;
+    }
+    *w = image.width;
+    *h = image.height;
+    close_wic_image(&image);
+    return pixels;
 }
 
 uint64_t ct_image_dimensions(const uint8_t *data, uint64_t len) {
@@ -1116,7 +1144,7 @@ void ct_clear_foreground(void) {
 }
 
 // ---------- tray icon ----------
-enum { TrayClipboard = 1, TrayJSON, TrayAPI, TrayQuit, TrayVault };
+enum { TrayClipboard = 1, TrayJSON, TrayAPI, TrayQuit, TrayVault, TrayShot };
 static HANDLE g_tray_thread = NULL;
 static HWND g_tray_hwnd = NULL;
 static volatile LONG g_tray_cmd = 0;
@@ -1174,6 +1202,7 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(menu, MF_STRING, TrayJSON, L"JSON 格式化");
             AppendMenuW(menu, MF_STRING, TrayAPI, L"API 调试");
             AppendMenuW(menu, MF_STRING, TrayVault, L"密钥");
+            AppendMenuW(menu, MF_STRING, TrayShot, L"截图");
             AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(menu, MF_STRING, TrayQuit, L"退出 cliptools");
             POINT pt; GetCursorPos(&pt);

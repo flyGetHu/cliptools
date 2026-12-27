@@ -253,6 +253,7 @@ priv const TRAY_JSON: i32 = 2i32
 priv const TRAY_HTTP: i32 = 3i32
 priv const TRAY_QUIT: i32 = 4i32
 priv const TRAY_VAULT: i32 = 5i32
+priv const TRAY_SHOT: i32 = 6i32
 
 priv fn tray_feature(command: i32) -> Option<u64> {
     if command == TRAY_CLIPBOARD { return .Some(FEATURE_CLIPBOARD) }
@@ -481,6 +482,8 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         log_event(.Tray)
         show_feature(mut s, feature)
         changed = true
+    } else if tray_cmd == TRAY_SHOT {
+        request_shot(mut s, "")
     } else if tray_cmd == TRAY_QUIT {
         log_event(.TrayQuit)
         s.exit_state = .Requested
@@ -498,6 +501,8 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         }
         changed = true
     }
+
+    if shot_effects(mut s, handle) { changed = true }
 
     // Show/focus/hide reconciliation.
     let refocus = (activated || tray_show) && !cliptools.foreground_is_ours()
@@ -525,7 +530,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
             log_event(.Focused)
             changed = true
         }
-        if !s.workspace && !(s.exit_state is .Unsaved) && panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
+        if !s.workspace && !s.shot_running && !(s.exit_state is .Unsaved) && panel_lost_focus(mut s, focused, cliptools.tick_ms()) {
             s.visible = false
             s.confirm_clear = false
             s.http_clear_confirm = false

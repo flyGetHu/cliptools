@@ -125,6 +125,9 @@ uint32_t ct_quick_slot(void) { return 0; }
 int32_t ct_panel_wheel(float, float, float, float) { return 0; }
 uint64_t ct_record_key(uint32_t, uint8_t *, uint64_t) { return 0; }
 uint64_t ct_app_icon_rgba(uint32_t, uint8_t *, uint64_t) { return 0; }
+// Linux only hosts the API workspace. No capture or clipboard side effects.
+uint32_t ct_shot_begin(const uint8_t *, uint64_t) { return 0; }
+uint32_t ct_shot_active(void) { return 0; }
 uint32_t ct_clip_begin_capture(void) { return 0; }
 void ct_clip_end_capture(void) { }
 uint32_t ct_clip_sequence(void) { return 0; }

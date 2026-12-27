@@ -116,6 +116,7 @@ pub enum Msg {
     HotkeyInputChanged { which: u64, value: str }
     SaveHotkey { which: u64 }
     OpenClipTool
+    AnnotateImage
     ReturnToClip
     KeepClipDraft
     JsonFind
@@ -238,6 +239,8 @@ pub struct State {
     pub clip_counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
     pub clip_total: i64 = 0i64,
     pub clip_selected: i64 = 0i64,
+    pub pending_shot: Option<str> = .None,
+    pub shot_running: bool = false,
     pub clip_tool: ClipTool = .None,
     pub json_visit: Option<JsonVisit> = .None,
     pub clip_detail: Option<cliptools.ClipboardEntry> = .None,

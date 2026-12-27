@@ -246,9 +246,10 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                 }
                 if can_open_clip_tool(s) {
                     let json = s.clip_tool is .Json
-                    let label = if json { "打开 JSON" } else { "导入 API" }
+                    let image = s.clip_tool is .Annotate { .. }
+                    let label = if json { "打开 JSON" } else if image { "标注" } else { "导入 API" }
                     let title = if v.width() >= 780.0 { key_hint(s.macos, "${label}  Ctrl+Enter") } else { label }
-                    action_button(mut v, if json { "open_json" } else { "open_http" }, title, .Secondary, false, .OpenClipTool, s.dark_mode)
+                    action_button(mut v, if json { "open_json" } else if image { "annotate" } else { "open_http" }, title, .Secondary, false, .OpenClipTool, s.dark_mode)
                 }
                 action_button(mut v, "paste_btn", if compact { "粘贴" } else { key_hint(s.macos, "粘贴  Enter") }, .Primary, false, .PasteEntry { id }, s.dark_mode)
             })
