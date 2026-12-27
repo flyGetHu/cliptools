@@ -102,22 +102,8 @@ static inline void sh_pill(ShCanvas *c, ShotRect r, const char *label, float u) 
     sh_fill(c,r,7*u,0xf2202734);
     sh_label(c,r,label,13*u);
 }
-static inline void sh_overlay(ShCanvas *c, const Shot *s) {
-    ShotRect r=sh_display(s);
-    float u=sh_unit(s);
-    const unsigned brand=0xff47bcff, shade=0x8208101f;
-    if (s->source==SH_DESKTOP) {
-        sh_fill(c,(ShotRect){0,0,s->width,r.y},0,shade);
-        sh_fill(c,(ShotRect){0,r.y+r.h,s->width,s->height-r.y-r.h},0,shade);
-        sh_fill(c,(ShotRect){0,r.y,r.x,r.h},0,shade);
-        sh_fill(c,(ShotRect){r.x+r.w,r.y,s->width-r.x-r.w,r.h},0,shade);
-    }
-    if (s->count) {
-        sh_push_clip(c,r);
-        sh_marks(c,s,s->ox,s->oy,s->zoom);
-        sh_pop_clip(c);
-    }
-    if (s->hidden) return;
+static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) {
+    const unsigned brand=0xff47bcff;
     if (s->source==SH_DESKTOP) {
         sh_box(c,r,1.5f*u,brand);
         if (s->selected && !s->tool && s->drag==SH_IDLE) {
@@ -162,6 +148,24 @@ static inline void sh_overlay(ShCanvas *c, const Shot *s) {
             sh_pill(c,(ShotRect){x,y,104*u,27*u},tip,u);
         }
     }
+}
+static inline void sh_overlay(ShCanvas *c, const Shot *s) {
+    ShotRect r=sh_display(s);
+    float u=sh_unit(s);
+    const unsigned shade=0x8208101f;
+    if (s->source==SH_DESKTOP) {
+        sh_fill(c,(ShotRect){0,0,s->width,r.y},0,shade);
+        sh_fill(c,(ShotRect){0,r.y+r.h,s->width,s->height-r.y-r.h},0,shade);
+        sh_fill(c,(ShotRect){0,r.y,r.x,r.h},0,shade);
+        sh_fill(c,(ShotRect){r.x+r.w,r.y,s->width-r.x-r.w,r.h},0,shade);
+    }
+    if (s->count) {
+        sh_push_clip(c,r);
+        sh_marks(c,s,s->ox,s->oy,s->zoom);
+        sh_pop_clip(c);
+    }
+    // Tab hides the tools, never a failure or a pending discard.
+    if (!s->hidden) sh_controls(c,s,r,u);
     if (s->notice || s->editing || (!s->selected && s->drag==SH_IDLE)) {
         const char *text=s->notice?s->notice:s->editing?"Enter 确认　·　Shift+Enter 换行　·　Esc 取消":
             "单击窗口　·　拖动框选　·　F 全屏　·　Esc 取消";

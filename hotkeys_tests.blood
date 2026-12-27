@@ -72,3 +72,16 @@ test "macOS defaults only fill missing settings" {
     assert settings.json_hotkey == "ctrl+shift+j"
     assert settings.http_hotkey == "ctrl+shift+h"
 }
+
+test "screenshot bindings cannot take over basic text editing shortcuts" {
+    for macos in [true, false] {
+        let settings = cliptools.parse_settings("{}", macos)?
+        for key in ["a", "v", "x"] {
+            let chord = if macos { "cmd+${key}" } else { "ctrl+${key}" }
+            let ok = try { cliptools.check_conflict(settings, .Screenshot, chord, macos)?; true }
+                catch { cliptools.ShortcutError { .. } => false }
+            assert !ok
+        }
+        cliptools.check_conflict(settings, .Screenshot, settings.shot_hotkey, macos)?
+    }
+}

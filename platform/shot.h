@@ -40,7 +40,7 @@ typedef struct {
     ShotButton tool, pressed;
     ShotDrag drag;
     int selected, edges, hidden, color, weight;
-    int editing, font;
+    int editing, font, discard_pending;
     const char *notice;
     unsigned count, used, chars;
     ShotMark marks[512];
@@ -94,6 +94,7 @@ static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
     s->oy = (s->height-h*s->zoom)*.5f;
     s->candidate = 0; s->count = s->used = s->chars = 0; s->editing=0;
     s->drag = SH_IDLE; s->tool = SH_NONE; s->hidden = 0; s->notice = NULL;
+    s->discard_pending=0;
 }
 static inline void shot_init(Shot *s, int w, int h, float dpi) {
     s->width = w; s->height = h;
@@ -231,28 +232,41 @@ static inline ShotAction sh_action(Shot *s, ShotButton b) {
     if (b==SH_DONE) return SH_COPY;
     return SH_STAY;
 }
+// Escape and right click unwind the current gesture before leaving the image.
+// A second consecutive cancel confirms losing completed marks. Hover is safe.
+static inline ShotAction sh_cancel(Shot *s) {
+    if (s->drag!=SH_IDLE) {
+        if (s->drag==SH_INK) sh_undo(s);
+        if (s->drag==SH_SELECT || s->drag==SH_MOVE || s->drag==SH_RESIZE) s->crop=s->initial;
+        s->drag=SH_IDLE;
+        return SH_STAY;
+    }
+    if (s->editing) return SH_DISCARD;
+    if (!s->discard_pending && (s->tool || s->count)) {
+        s->tool=SH_NONE;
+        s->discard_pending=s->count!=0;
+        s->notice=s->discard_pending ? "再按 Esc 或右键放弃标注" : NULL;
+        return SH_STAY;
+    }
+    if (s->source==SH_HISTORY || !s->selected) return SH_CANCEL;
+    shot_source(s,SH_DESKTOP,s->width,s->height);
+    sh_hover(s);
+    return SH_BACK;
+}
 static inline ShotAction shot_key(Shot *s, int key, int primary) {
+    if (key==27) return sh_cancel(s);
+    if (s->discard_pending) {
+        s->discard_pending=0;
+        s->notice=NULL;
+    }
     if (s->editing && s->drag==SH_IDLE) {
-        if (key==27) return SH_DISCARD;
         if (key==13) return SH_CONFIRM;
         if (primary && key=='S') return SH_SAVE;
         return SH_STAY;
     }
-    if (key==27) {
-        if (s->drag != SH_IDLE) {
-            if (s->drag==SH_INK) sh_undo(s);
-            if (s->drag==SH_SELECT || s->drag==SH_MOVE || s->drag==SH_RESIZE) s->crop=s->initial;
-            s->drag=SH_IDLE;
-        } else if (s->source==SH_HISTORY || !s->selected) return SH_CANCEL;
-        else {
-            shot_source(s,SH_DESKTOP,s->width,s->height);
-            sh_hover(s);
-            return SH_BACK;
-        }
-        return SH_STAY;
-    }
     if (s->drag != SH_IDLE) return SH_STAY;
-    if (!primary && key=='F' && s->source==SH_DESKTOP) {
+    // An established crop is a privacy boundary, including before the first mark.
+    if (!primary && key=='F' && s->source==SH_DESKTOP && !s->selected) {
         s->crop=(ShotRect){0,0,s->width,s->height};
         s->selected=1; s->hidden=0; s->candidate=0; s->notice=NULL;
     }
@@ -269,6 +283,7 @@ static inline ShotAction shot_key(Shot *s, int key, int primary) {
 }
 static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
     if (s->drag!=SH_IDLE) return SH_STAY;
+    s->discard_pending=0;
     s->notice=NULL;
     s->mouse=p;
     s->pressed=sh_button(s,p);
@@ -291,7 +306,6 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
             }
             if (s->tool==SH_TEXT) {
                 s->editing=1;
-                s->hidden=0;
                 return SH_EDIT;
             }
             ShotMark *m=&s->marks[s->count++];

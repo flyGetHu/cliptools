@@ -1213,9 +1213,13 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(menu, MF_STRING, TrayQuit, L"退出 cliptools");
             POINT pt; GetCursorPos(&pt);
+            HWND previous = GetForegroundWindow();
             SetForegroundWindow(h);
             int cmd = (int)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, NULL);
             DestroyMenu(menu);
+            // Let the overlay remember the original application, not this hidden menu owner.
+            if (cmd == TrayShot && GetForegroundWindow() == h && IsWindowVisible(previous))
+                SetForegroundWindow(previous);
             if (cmd) InterlockedExchange(&g_tray_cmd, cmd);
         }
         return 0;

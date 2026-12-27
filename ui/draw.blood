@@ -158,10 +158,9 @@ priv fn draw_unsaved_exit(mut v: ui.View<Msg>, s: State) {
 priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     if s.workspace { draw_workspace(mut v, s, t); return }
-    let saved = s.settings.settings
-    let clip_hk = global_hint(s.macos, saved.clipboard_hotkey)
-    let json_hk = global_hint(s.macos, saved.json_hotkey)
-    let http_hk = global_hint(s.macos, saved.http_hotkey)
+    let clip_hk = registered_hint(s, .Clipboard)
+    let json_hk = registered_hint(s, .Json)
+    let http_hk = registered_hint(s, .Http)
     // The default shortcuts fit at 780 pt. Collapse all three hints
     // together for longer custom labels, keeping their full names in F1.
     let hint_cells = display_cells(clip_hk) + display_cells(json_hk) + display_cells(http_hk)

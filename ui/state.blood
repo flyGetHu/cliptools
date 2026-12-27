@@ -116,6 +116,7 @@ pub enum Msg {
     HotkeyInputChanged { which: u64, value: str }
     SaveHotkey { which: u64 }
     OpenClipTool
+    CaptureScreen
     AnnotateImage
     ReturnToClip
     KeepClipDraft
@@ -239,7 +240,7 @@ pub struct State {
     pub clip_counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
     pub clip_total: i64 = 0i64,
     pub clip_selected: i64 = 0i64,
-    pub pending_shot: Option<str> = .None,
+    pub pending_shot: Option<ShotRequest> = .None,
     pub shot_running: bool = false,
     pub clip_tool: ClipTool = .None,
     pub json_visit: Option<JsonVisit> = .None,
@@ -284,6 +285,7 @@ pub struct State {
     pub settings: cliptools.SettingsStore = cliptools.SettingsStore {},
     pub hotkey_inputs: Vec<str> = [],
     pub hotkey_status: Vec<str> = [],
+    pub unavailable_hotkeys: Vec<cliptools.HotkeyTarget> = [],
     pub pending_hotkey_save: u64 = NO_HOTKEY_SAVE,
     pub pending_hotkey_value: str = "",
     pub pending_gesture: i64 = -1i64,

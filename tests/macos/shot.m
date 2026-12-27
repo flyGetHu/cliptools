@@ -40,6 +40,37 @@ static void testShotTextInput(CTShotView *view) {
     assert(!view->editor && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
     assert(shotPanel.firstResponder==view);
 }
+static void rightClick(CTShotView *view) {
+    NSEvent *event=[NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:NSZeroPoint
+                                 modifierFlags:0 timestamp:0 windowNumber:shotPanel.windowNumber
+                                       context:nil eventNumber:1 clickCount:1 pressure:1];
+    [view rightMouseDown:event];
+}
+// Show the overlay only on an isolated hosted desktop. Use the
+// history entry point so this never requests recording access or captures a screen.
+static void repeatOverlay(NSData *input) {
+    const char *runner=getenv("RUNNER_ENVIRONMENT");
+    if (!runner || strcmp(runner,"github-hosted")!=0) return;
+    for (int i=0;i<20;i++) {
+        @autoreleasepool {
+            uint32_t before=ct_clip_sequence();
+            assert(ct_shot_begin(input.bytes,input.length) && ct_shot_active());
+            CTShotView *view=activeShot;
+            Shot *s=view->state;
+            assert(s->source==SH_HISTORY && shotPanel.isVisible);
+            [view act:shot_key(s,'R',0)];
+            ShotRect r=sh_display(s);
+            [view act:shot_down(s,(ShotPoint){r.x+15,r.y+15},0)];
+            [view act:shot_up(s,(ShotPoint){r.x+80,r.y+50})];
+            rightClick(view);
+            assert(ct_shot_active() && s->count==1 && !s->tool && s->notice);
+            [view act:shot_key(s,i%2 ? 13:27,0)];
+            assert(!ct_shot_active() && !shotPanel);
+            assert((ct_clip_sequence()!=before)==(i%2));
+        }
+    }
+    puts("OK: 20 macOS overlay sessions with a private pasteboard");
+}
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -60,6 +91,9 @@ int main(void) {
         [view act:shot_down(s,(ShotPoint){110,40},0)];
         [view act:shot_up(s,(ShotPoint){280,130})];
         testShotTextInput(view);
+        [view act:shot_key(s,'F',0)];
+        rightClick(view);
+        assert(ct_shot_active() && s->selected && !s->tool && s->count==2);
         assert(ct_clip_sequence()==before);
         [view act:shot_key(s,13,0)];
         assert(!ct_shot_active() && ct_clip_sequence()!=before);
@@ -83,6 +117,7 @@ int main(void) {
         [view act:shot_key(s,27,0)];
         assert(!ct_shot_active() && ct_clip_sequence()==before);
         assert(!ct_shot_begin((const uint8_t *)"bad",3));
+        repeatOverlay(png);
         [board() releaseGlobally];
     }
 }

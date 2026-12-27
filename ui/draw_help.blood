@@ -12,9 +12,14 @@ priv fn help_topic(s: State) -> str {
     "剪贴板"
 }
 
+priv fn help_hotkey(s: State, target: cliptools.HotkeyTarget) -> str {
+    let hint = registered_hint(s, target)
+    if hint.is_empty() { return "未生效，请检查设置" }
+    hint
+}
+
 pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
-    let saved = s.settings.settings
     let topic = help_topic(s)
     let max_h = v.height() - 126.0
     let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)) })
@@ -59,11 +64,11 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                     if !s.linux {
-                        help_group(mut v, "global", "全局唤起", t)
-                        help_row(mut v, "clip", "剪贴板", global_hint(s.macos, saved.clipboard_hotkey), t)
-                        help_row(mut v, "json", "JSON", global_hint(s.macos, saved.json_hotkey), t)
-                        help_row(mut v, "http", "API 调试", global_hint(s.macos, saved.http_hotkey), t)
-                        help_row(mut v, "shot", "截图与标注", global_hint(s.macos, saved.shot_hotkey), t)
+                        help_group(mut v, "global", if s.workspace { "全局唤起（主程序设置）" } else { "全局唤起" }, t)
+                        help_row(mut v, "clip", "剪贴板", help_hotkey(s, .Clipboard), t)
+                        help_row(mut v, "json", "JSON", help_hotkey(s, .Json), t)
+                        help_row(mut v, "http", "API 调试", help_hotkey(s, .Http), t)
+                        help_row(mut v, "shot", "截图与标注", help_hotkey(s, .Screenshot), t)
                     }
                 })
             })

@@ -483,7 +483,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         show_feature(mut s, feature)
         changed = true
     } else if tray_cmd == TRAY_SHOT {
-        request_shot(mut s, "")
+        request_shot(mut s, .Desktop)
     } else if tray_cmd == TRAY_QUIT {
         log_event(.TrayQuit)
         s.exit_state = .Requested

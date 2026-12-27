@@ -8,6 +8,7 @@ typedef struct {
     float size;
     unsigned color, length;
     const uint16_t *text;
+    const char *label;
 } ShCanvas;
 static void sh_fill(ShCanvas *c, ShotRect r, float radius, unsigned color) {
     assert(isfinite(r.x+r.w+r.y+r.h+radius) && color); c->fills++;
@@ -17,7 +18,7 @@ static void sh_path(ShCanvas *c, const ShotPoint *p, unsigned count, float w, un
     c->a=p[0]; c->b=p[count-1]; c->paths++;
 }
 static void sh_label(ShCanvas *c, ShotRect r, const char *text, float size) {
-    assert(*text && r.w>0 && size>0); c->labels++;
+    assert(*text && r.w>0 && size>0); c->labels++; c->label=text;
 }
 static void sh_text(ShCanvas *c, ShotPoint p, const uint16_t *text, unsigned n, float size, unsigned color) {
     assert(n && n<=SH_TEXT_LIMIT && size>0 && (color>>24)==255);
@@ -102,6 +103,7 @@ static void annotate(Shot *s) {
     assert(press(s,SH_DISK)==SH_SAVE && shot_key(s,'S',1)==SH_SAVE);
     assert(press(s,SH_DONE)==SH_COPY && shot_key(s,13,0)==SH_COPY);
     assert(press(s,SH_EXIT)==SH_CANCEL);
+    assert(shot_key(s,27,0)==SH_STAY && s->count==1 && !s->tool && s->notice);
     assert(shot_key(s,27,0)==SH_BACK && !s->count && !s->selected);
     shot_key(s,'F',0);
     assert(s->crop.w==1920 && s->crop.h==1080 && s->selected);
@@ -116,6 +118,7 @@ static void history(Shot *s) {
     shot_down(s,(ShotPoint){900,600},0);
     shot_key(s,27,0);
     assert(s->count==1 && s->drag==SH_IDLE);
+    assert(shot_key(s,27,0)==SH_STAY && s->count==1 && !s->tool && s->notice);
     assert(shot_key(s,27,0)==SH_CANCEL);
     shot_key(s,'F',0);
     assert(s->source==SH_HISTORY && s->crop.w==5120);
@@ -188,11 +191,57 @@ static void text_marks(Shot *s) {
     shot_source(s,SH_DESKTOP,1600,1000);
     assert(!s->editing && !s->chars && !s->count);
 }
+static void protect_annotations(Shot *s, ShotSource source) {
+    shot_init(s,1920,1080,1);
+    if (source==SH_DESKTOP) drag(s,100,100,700,500);
+    else shot_source(s,source,600,400);
+    ShotRect r=sh_display(s);
+    shot_key(s,'R',0);
+    drag(s,r.x+40,r.y+40,r.x+250,r.y+210);
+    shot_key(s,'T',0);
+    assert(shot_down(s,(ShotPoint){r.x+50,r.y+50},0)==SH_EDIT);
+    assert(sh_commit_text(s,(uint16_t[]){'A'},1,24,28));
+    assert(shot_key(s,'F',0)==SH_STAY && s->source==source);
+    assert(shot_key(s,13,0)==SH_COPY && s->crop.w==600 && s->crop.h==400);
+    assert(s->crop.x==(source==SH_DESKTOP ? 100:0));
+    assert(shot_key(s,27,0)==SH_STAY && !s->tool && s->selected);
+    assert(s->count==2 && s->chars==1 && s->notice);
+    // An intervening action disarms the discard warning without losing undo.
+    assert(shot_key(s,'Z',1)==SH_STAY && s->count==1 && !s->chars && !s->notice);
+    assert(shot_key(s,27,0)==SH_STAY && s->count==1 && s->notice);
+    drag(s,r.x+100,r.y+100,r.x+100,r.y+100);
+    assert(!s->notice && shot_key(s,27,0)==SH_STAY && s->count==1);
+    assert(shot_key(s,27,0)==(source==SH_HISTORY ? SH_CANCEL:SH_BACK));
+}
+static void hidden_feedback(Shot *s) {
+    shot_init(s,1920,1080,1);
+    shot_key(s,'F',0);
+    shot_key(s,9,0);
+    shot_key(s,'T',0);
+    assert(shot_down(s,(ShotPoint){1850,1030},0)==SH_EDIT);
+    assert(sh_commit_text(s,(uint16_t[]){'A'},1,20,24));
+    assert(s->hidden && !sh_show_bar(s));
+    for (int save=0;save<2;save++) {
+        assert(shot_key(s,save?'S':'C',1)==(save?SH_SAVE:SH_COPY));
+        s->notice=save?"save failed":"copy failed";
+        ShCanvas c={0};
+        sh_overlay(&c,s);
+        assert(c.labels==1 && c.label==s->notice && c.blocks==1 && s->count==1);
+    }
+    assert(shot_key(s,27,0)==SH_STAY && s->notice);
+    ShCanvas warning={0};
+    sh_overlay(&warning,s);
+    assert(warning.label==s->notice && s->count==1);
+}
 int main(void) {
     Shot *s=calloc(1,sizeof(*s));
     assert(s);
     window_and_region(s,1); window_and_region(s,1.25f); window_and_region(s,2);
     annotate(s); history(s); text_marks(s);
+    protect_annotations(s,SH_DESKTOP);
+    protect_annotations(s,SH_HISTORY);
+    protect_annotations(s,SH_WINDOW);
+    hidden_feedback(s);
     free(s);
     return 0;
 }

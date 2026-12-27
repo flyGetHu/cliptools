@@ -157,7 +157,7 @@ priv fn handle_hotkey(mut s: State, id: u32) {
         .Clipboard => FEATURE_CLIPBOARD
         .Json => FEATURE_JSON
         .Http => FEATURE_HTTP
-        .Screenshot => { request_shot(mut s, ""); return }
+        .Screenshot => { request_shot(mut s, .Desktop); return }
     }
     if s.visible && s.feature == target {
         s.visible = false

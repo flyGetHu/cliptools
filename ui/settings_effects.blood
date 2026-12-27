@@ -43,10 +43,13 @@ pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, u
                     let _ = apply_hotkeys(mut s, handle)
                     let apply_err = if s.hotkey_status[which].len > 0u64 { s.hotkey_status[which].clone() } else { "" }
                     if apply_err.len > 0u64 {
-                        let _ = try { Option.Some(s.settings.set_hotkey(target, old_value)?) } catch { cliptools.SettingsError { .. } => .None }
-                        let _ = apply_hotkeys(mut s, handle)
-                        s.hotkey_inputs[which] = shortcut_label(old_value)
-                        s.hotkey_status[which] = "${apply_err}（已恢复原快捷键）"
+                        let restored = try { s.settings.set_hotkey(target, old_value)?; true } catch { cliptools.SettingsError { .. } => false }
+                        if restored { let _ = apply_hotkeys(mut s, handle) }
+                        s.hotkey_inputs[which] = shortcut_label(s.settings.settings.hotkey_for(target))
+                        let status = if !restored { "无法恢复原设置" }
+                            else if !s.hotkey_status[which].is_empty() { "原快捷键也未生效" }
+                            else { "已恢复原快捷键" }
+                        s.hotkey_status[which] = "${apply_err}（${status}）"
                         s.hotkeys_dirty = false
                         s.settings_error = ""
                         s.settings_message = ""
@@ -126,6 +129,8 @@ priv fn save_gesture(mut s: State, gesture: cliptools.PasteGesture) -> str needs
 }
 
 priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost, cliptools.Platform } {
+    // Editing the settings row clears its validation text, not the registration result.
+    s.unavailable_hotkeys = []
     for i in 0..cliptools.HOTKEY_TARGETS.len() {
         let shortcut = s.settings.settings.hotkey_for(cliptools.HOTKEY_TARGETS[i])
         let parsed = try { Option.Some(cliptools.parse_shortcut(shortcut)?) } catch { cliptools.ShortcutError { .. } => .None }
@@ -136,10 +141,12 @@ priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost, 
             if ok {
                 if i < s.hotkey_status.len() { s.hotkey_status[i] = "" }
             } else {
+                s.unavailable_hotkeys.push(cliptools.HOTKEY_TARGETS[i])
                 let err = "快捷键 ${shortcut} 注册失败，可能被其他应用占用"
                 if i < s.hotkey_status.len() { s.hotkey_status[i] = err.clone() }
             }
         } else {
+            s.unavailable_hotkeys.push(cliptools.HOTKEY_TARGETS[i])
             let _ = ui.WindowHost.unregister_hotkey(handle, i + 1u64)
             let err = "快捷键无效：${shortcut}"
             if i < s.hotkey_status.len() { s.hotkey_status[i] = err.clone() }

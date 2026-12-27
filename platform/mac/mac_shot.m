@@ -198,6 +198,7 @@ static CTShotWindow *shotPanel;
         [self finish:NO]; return;
     }
     waiting=YES;
+    if (single) state->notice="正在获取窗口…";
     [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *error) {
         CGImageRef frame=image ? CGImageRetain(image) : NULL;
         dispatch_async(dispatch_get_main_queue(), ^{
