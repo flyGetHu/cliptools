@@ -87,6 +87,30 @@ def submit(name):
     input_event("key", "Return")
 
 
+def release_recorder(env):
+    # Register a temporary HTTPS handler only for this isolated desktop.
+    root = Path(env["HOME"])
+    recorder = root / "record-url"
+    recorder.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/opened-urls"\n')
+    recorder.chmod(0o700)
+    apps = Path(env["XDG_DATA_HOME"]) / "applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    handler = "cliptools-record-url.desktop"
+    (apps / handler).write_text(
+        "[Desktop Entry]\nType=Application\nName=Release recorder\n"
+        f'Exec="{recorder}" %u\nMimeType=x-scheme-handler/https;\n'
+    )
+    config = Path(env["XDG_CONFIG_HOME"])
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "mimeapps.list").write_text(f"[Default Applications]\nx-scheme-handler/https={handler}\n")
+    # Do not click through to a real browser if the private handler was not selected.
+    default = subprocess.check_output(["gio", "mime", "x-scheme-handler/https"],
+                                      env=dict(env, LC_ALL="C"), text=True, timeout=5).splitlines()[0]
+    if not default.endswith(": " + handler):
+        raise RuntimeError("Private release recorder unavailable")
+    return root / "opened-urls"
+
+
 def round_trip(env, wayland):
     contacted = Event()
 
@@ -97,7 +121,7 @@ def round_trip(env, wayland):
     with server(UnexpectedConnection) as base:
         edit_tree(env, wayland, base)
     assert not contacted.is_set(), "preparing or reopening a request contacted the server"
-    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 updates, F2 rename, location search, inline folder and no send")
+    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 manual release link, F2 rename, location search, inline folder and no send")
 
 
 def edit_tree(env, wayland, base):
@@ -114,20 +138,22 @@ def edit_tree(env, wayland, base):
     tool(BINARY, env, "save_request", {"path": original, "request": {
         "method": "GET", "url": base + "/initial"}})
     updates = Path(env["CLIPTOOLS_DATA_DIR"]) / "updates.txt"
+    opened = release_recorder(env)
+    expected_url = "https://github.com/flyGetHu/cliptools/releases/latest\n"
+    legacy = "1 daily 0 v65535.65535.65535\n"
     for restart in (False, True):
         if restart:
-            # A fresh cached result must not trigger another network check on launch.
-            cached = f"1 daily {time.time_ns() // 1_000_000} v65535.65535.65535\n"
-            updates.write_text(cached)
+            # An overdue pre-release setting must not trigger a check or be rewritten.
+            updates.write_text(legacy)
         with running([BINARY, "--http-window"], env) as app:
             target = wait_for(window, app, "visible desktop")
             input_event("windowfocus", target)
             wait_for_tree(app)
             if restart:
                 input_event("key", "F1")
-                assert updates.read_text() == cached
-                input_event("mousemove", 830, 293, "sleep", ".15", "click", 1)
-                wait_for(lambda: updates.read_text() == "1 manual\n", app, "turn off daily release checks")
+                assert not opened.exists() and updates.read_text() == legacy
+                input_event("mousemove", 813, 273, "sleep", ".15", "click", 1)
+                wait_for(lambda: opened.exists() and opened.read_text() == expected_url, app, "open the release page")
                 input_event("key", "Escape")
             else:
                 assert not updates.exists()
@@ -173,6 +199,10 @@ def edit_tree(env, wayland, base):
                 expected = sorted(expected + [("shop/orders/claims/lookup", "GET")])
                 wait_for(lambda: tree() == expected, app, "inline folder on save")
         assert tree() == expected
+        if restart:
+            assert updates.read_text() == legacy and opened.read_text() == expected_url
+        else:
+            assert not updates.exists() and not opened.exists()
 
 
 def exercise():

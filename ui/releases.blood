@@ -1,216 +1,43 @@
-/// Stable releases are advisory. The app never downloads, installs or restarts itself.
+/// Only a user action opens the fixed release page in the system browser.
 namespace cliptools.ui
 
-@derive(Copy, Eq)
-pub enum ReleaseAction {
-    Check
-    CancelCheck
-    ToggleDaily
-    Open
-}
-
 pub struct ReleaseState {
-    pub current: str = ""
-    pub latest: str = ""
-    pub daily: bool = false
-    pub last_ms: i64 = 0i64
-    pub blocked: bool = false
-    pub checking: bool = false
-    pub retry: bool = false
-    pub start_tick: u64 = 0u64
-    pub pending: Option<ReleaseAction> = .None
-    pub status: str = ""
+    pub version: str = "开发版"
+    pub pending: bool = false
+    pub failed: bool = false
 }
 
-// Same canonical three-component format and bounds as scripts/artifacts.py.
-priv fn release_number(tag: str) -> i64 {
-    if tag.len < 6u64 || tag.len > 18u64 || !tag.starts_with("v") { return -1i64 }
-    let version = tag[1u64..tag.len].clone()
+priv fn version_label(version: str) -> str {
+    if version.len < 5u64 || version.len > 17u64 { return "开发版" }
     let parts = version.split(".")
-    if parts.len() != 3u64 { return -1i64 }
-    let number = 0i64
+    if parts.len() != 3u64 { return "开发版" }
     for part in parts {
-        let n = std.text.parse_i64(part) ?? return -1i64
-        if n < 0i64 || n > 65535i64 || "${n}" != part { return -1i64 }
-        number = number * 65536i64 + n
+        let n = std.text.parse_i64(part) ?? return "开发版"
+        if n < 0i64 || n > 65535i64 || "${n}" != part { return "开发版" }
     }
-    number
+    "v${version}"
 }
 
-priv fn has_release(a: ReleaseState) -> bool {
-    !a.latest.is_empty() && release_number(a.current) >= 0i64 && release_number(a.latest) > release_number(a.current)
-}
-
-// One writer per data directory. The secondary API window can still check manually.
-priv fn release_owner(s: State) -> bool {
-    !s.workspace || s.linux
-}
-
-priv fn release_due(s: State) -> bool {
-    let a = s.releases
-    release_owner(s) && a.daily && !a.blocked && !a.checking && !a.current.is_empty() &&
-        s.clock_ms > 0i64 && (a.last_ms == 0i64 || s.clock_ms - a.last_ms >= 86400000i64)
-}
-
-priv fn restore_policy(mut a: ReleaseState, text: str) -> bool {
-    if text == "1 manual\n" { return true }
-    let parts = text.trim().split(" ")
-    if parts.len() != 4u64 || parts[0] != "1" || parts[1] != "daily" { return false }
-    let time = std.text.parse_i64(parts[2]) ?? return false
-    if time < 0i64 || "${time}" != parts[2] { return false }
-    if parts[3] != "-" {
-        if release_number(parts[3]) < 0i64 { return false }
-        a.latest = parts[3].clone()
-    }
-    a.last_ms = time
-    a.daily = true
-    true
-}
-
-priv fn load_release_policy(mut s: State) needs { std.sys.Fs, cliptools.Platform } {
+priv fn app_version() -> str needs { cliptools.Platform } {
     let buf = std.bytes.Bytes.zeroed(32u64)
     let dst: [u8] = buf.slice_mut(0u64, buf.len())
     let n = cliptools.Platform.update_version(mut dst)
     buf.truncate(n)
-    let version = buf.into_str_lossy()
-    let tag = "v${version}"
-    if release_number(tag) >= 0i64 { s.releases.current = tag }
-    if !release_owner(s) { return }
-    let path = std.path.join(s.data_dir, "updates.txt")
-    let text = try {
-        if !std.sys.Fs.exists(path)? { return }
-        std.sys.Fs.read_text(path)?
-    } catch {
-        std.sys.IoError { .. } => { s.releases.blocked = true; return }
-        std.Malformed { .. } => { s.releases.blocked = true; return }
-    }
-    if !restore_policy(mut s.releases, text) { s.releases.blocked = true }
-}
-
-priv fn save_policy(mut s: State, daily: bool, time: i64) -> bool needs { std.sys.Fs } {
-    if !release_owner(s) || s.data_dir.is_empty() || s.releases.blocked { return false }
-    let tag = if s.releases.latest.is_empty() { "-" } else { s.releases.latest.clone() }
-    let text = if daily { "1 daily ${time} ${tag}\n" } else { "1 manual\n" }
-    try { std.sys.Fs.write_atomic(std.path.join(s.data_dir, "updates.txt"), std.bytes.of_str(text))? }
-        catch { std.sys.IoError { .. } => {
-            s.releases.status = "无法保存更新设置，请检查数据目录权限"
-            return false
-        } }
-    s.releases.daily = daily
-    s.releases.last_ms = time
-    true
-}
-
-priv fn finish_release(mut a: ReleaseState, tag: str) -> bool {
-    a.checking = false
-    let latest = release_number(tag)
-    a.retry = latest < 0i64
-    if a.retry {
-        a.status = "检查失败，请确认网络、GitHub CLI 登录和仓库读取权限"
-        return false
-    }
-    a.latest = tag.clone()
-    let current = release_number(a.current)
-    a.status = if latest > current { "发现新版 ${tag}，请在发布页核对校验文件后安装" }
-        else if latest < current { "当前版本高于最新正式版 ${tag}" }
-        else { "已是最新正式版 ${tag}" }
-    true
-}
-
-priv fn release_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
-    let action = s.releases.pending
-    s.releases.pending = .None
-    if action is .Some(.CancelCheck) {
-        if !s.releases.checking { return false }
-        cliptools.Platform.update_stop()
-        s.releases.checking = false
-        s.releases.retry = true
-        s.releases.status = "已取消本次检查"
-        return true
-    }
-    if action is .Some(.Open) {
-        if cliptools.Platform.update_open() == 0u32 { s.releases.status = "无法打开浏览器，请访问 GitHub 的 cliptools 发布页" }
-        return true
-    }
-    if action is .Some(.ToggleDaily) {
-        let enable = !s.releases.daily
-        let time = if enable && s.releases.checking { s.clock_ms } else { 0i64 }
-        if save_policy(mut s, enable, time) {
-            if !enable && s.releases.checking {
-                cliptools.Platform.update_stop()
-                s.releases.checking = false
-            }
-            s.releases.status = if enable { "已开启每日检查" } else { "已关闭每日检查" }
-        }
-        return true
-    }
-    if s.releases.checking {
-        if s.tick_count >= s.releases.start_tick + (15000u64 + POLL_MS - 1u64) / POLL_MS {
-            cliptools.Platform.update_stop()
-            s.releases.checking = false
-            s.releases.retry = true
-            s.releases.status = "检查超时，可稍后重试"
-            return true
-        }
-        let buf = std.bytes.Bytes.zeroed(32u64)
-        let dst: [u8] = buf.slice_mut(0u64, buf.len())
-        let n = cliptools.Platform.update_poll(mut dst)
-        if n == 0i32 { return false }
-        if n > 0i32 { buf.truncate(n.to_u64()) } else { buf.truncate(0u64) }
-        if finish_release(mut s.releases, buf.into_str_lossy().trim()) && s.releases.daily {
-            let _ = save_policy(mut s, true, s.releases.last_ms)
-        }
-        return true
-    }
-    let manual = action is .Some(.Check)
-    if !manual && !release_due(s) { return false }
-    if s.releases.current.is_empty() {
-        s.releases.status = "开发构建无法比较版本，请查看发布页"
-        return true
-    }
-    // Reserve the interval before starting, including failed or interrupted checks.
-    if s.releases.daily && s.clock_ms > 0i64 && !save_policy(mut s, true, s.clock_ms) {
-        s.releases.last_ms = s.clock_ms
-        if !manual { return true }
-    }
-    let result = cliptools.Platform.update_start()
-    s.releases.checking = result == 1i32
-    s.releases.retry = !s.releases.checking
-    s.releases.start_tick = s.tick_count
-    s.releases.status = if result == -2i32 { "请安装并登录 GitHub CLI，或直接访问发布页" }
-        else if result != 1i32 { "无法启动 GitHub CLI，请访问发布页" }
-        else { "正在检查 GitHub 正式版…" }
-    true
-}
-
-priv fn release_help_label(s: State, wide: bool) -> str {
-    let label = if has_release(s.releases) { "有新版" } else { "快捷键" }
-    if wide { "${label}  F1" } else { label }
+    version_label(buf.into_str_lossy())
 }
 
 priv fn release_controls(mut v: ui.View<Msg>, s: State) {
     let t = panel_theme(s.dark_mode)
-    let a = s.releases
-    let version = if a.current.is_empty() { "开发版" } else { a.current.clone() }
     v.row("version", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-        section_label(mut v, "name", "cliptools ${version}", t)
-        let elapsed = relative_time(s.clock_ms, a.last_ms)
-        let detail = if has_release(a) { "新版 ${a.latest}" }
-            else if a.daily && !a.checking && !elapsed.is_empty() { "上次检查  ${elapsed}" } else { "" }
-        let st = text_style(mut v, if has_release(a) { accent_ink(s.dark_mode) } else { t.muted }, 12.0, ui.FACE_MEDIUM)
-        v.text_box("detail", detail, .Fill, .Fixed { pt: 18.0 }, st)
-        if a.checking {
-            action_button(mut v, "cancel_check", "取消检查", .Secondary, false, .Release { action: .CancelCheck }, s.dark_mode)
-        } else {
-            action_button(mut v, "check", if a.retry { "重新检查" } else { "检查更新" }, .Secondary, a.current.is_empty(), .Release { action: .Check }, s.dark_mode)
-        }
-        action_button(mut v, "open", if has_release(a) { "查看新版" } else { "发布页" }, .Secondary, false, .Release { action: .Open }, s.dark_mode)
+        section_label(mut v, "name", "cliptools ${s.releases.version}", t)
+        v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        action_button(mut v, "open", "打开发布页", .Secondary, s.releases.pending, .OpenRelease, s.dark_mode)
     })
-    if release_owner(s) && !a.blocked && !a.current.is_empty() {
-        mac_switch(mut v, "daily", "每天通过 GitHub CLI 检查更新，仅提醒", a.daily, .Release { action: .ToggleDaily }, s.dark_mode)
+    if s.releases.failed {
+        let error = error_style(mut v, s.dark_mode)
+        v.text("release_error", "无法打开浏览器，请手动访问以下地址", error)
+        small_label(mut v, "release_url", "https://github.com/flyGetHu/cliptools/releases/latest", t)
+    } else {
+        small_label(mut v, "release_hint", "在浏览器登录有仓库权限的 GitHub 账号，手动下载更新。", t)
     }
-    if a.blocked { small_label(mut v, "blocked", "无法读取 updates.txt，已保留文件并暂停自动检查", t) }
-    if !a.status.is_empty() { small_label(mut v, "release_status", a.status, t) }
-    else if a.current.is_empty() { small_label(mut v, "release_status", "开发构建没有版本信息，可直接查看发布页", t) }
-    else if has_release(a) { small_label(mut v, "release_status", "上次检查发现新版，请在发布页核对校验文件后安装", t) }
 }

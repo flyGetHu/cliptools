@@ -39,13 +39,13 @@ python3 scripts/sync_skills.py --check
 
 [GitHub Actions](.github/workflows/ci.yml) 在发往 `main` 的 PR、手动运行和推送 `vX.Y.Z` 标签时执行三端验收。通过后可在运行页的 Artifacts 下载 Windows x64 便携包和安装器、macOS arm64 DMG、Linux x86_64 压缩包及校验清单。版本标签的三端任务全部通过后，还会自动[发布 GitHub Release](.github/workflows/release.yml)，在[发布页](https://github.com/flyGetHu/cliptools/releases)保留四个分发包、同名构建清单和 `SHA256SUMS.txt`。详见[标签发布流程](docs/playbook/build.md#标签发布流程)。
 
-### 检查更新
+### 手动更新
 
-从 0.2.31 开始，在任一桌面窗口按 `F1`，点「检查更新」或「发布页」。macOS 和 Windows 也可以从主面板设置进入。默认仅手动检查。打开「每天通过 GitHub CLI 检查更新」时会检查一次，之后在应用运行期间每隔 24 小时检查一次。点「取消检查」可单独停止本次检查，保留每日设置。失败或取消后可点「重新检查」。macOS 和 Windows 由主面板负责定时检查，Linux 从 API 窗口的 `F1` 开启。
+从 0.2.31 开始，在任一桌面窗口按 `F1`，核对当前版本，点「打开发布页」。macOS 和 Windows 也可从主面板设置进入。系统默认浏览器会打开[最新正式版](https://github.com/flyGetHu/cliptools/releases/latest)。使用 `v0.2.30` 的用户可直接访问这个链接。
 
-这是私有仓库。检查更新需要安装 [GitHub CLI](https://cli.github.com/) 并通过 `gh auth login --hostname github.com` 登录有仓库读取权限的账户。支持标准安装位置，包括 Apple Silicon 的 Homebrew。程序只查询最新正式版的标签，不接收或保存 GitHub 令牌。没有 CLI 时可直接打开[发布页](https://github.com/flyGetHu/cliptools/releases/latest)，在浏览器登录有权限的账号。
+这是私有仓库。请在浏览器登录有仓库读取权限的 GitHub 账号。如果看到 404，先核对当前账号和仓库权限。应用无需 GitHub CLI，不会定时检查、下载或安装更新。
 
-发现更高版本后，帮助入口显示「有新版」。点「查看新版」进入发布页，选择对应平台的包，核对 `SHA256SUMS.txt` 后保存工作、退出旧版并安装。程序不会后台下载、自动替换或重启。`v0.2.30` 是补发的原始构建，第一次升级需要手动下载。
+在发布页的 **Assets** 中选择适合自己的文件。macOS（Apple Silicon）下载 `.dmg`，Windows x64 按原安装方式选择 `-setup.exe` 或 `-windows-x64.zip`，Linux x86_64 下载 `-linux-x86_64.tar.gz`。核对 `SHA256SUMS.txt` 后，保存工作并退出旧版，再手动安装或替换程序。
 
 ### macOS
 
@@ -331,7 +331,7 @@ ui/
   draw_clipboard.blood    剪贴板视图
   draw_json.blood         JSON 视图
   draw_http.blood         HTTP 视图
-  releases.blood          正式版检查、每日提醒与更新设置
+  releases.blood          本机版本与手动下载入口
   run.blood               Runner 主循环、服务副作用、定时器、托盘、快捷键注册
   widgets.blood           文本/输入框/按钮辅助
 scripts/verify.py         当前系统的共享检查、原生构建与自动化验收
