@@ -1,6 +1,7 @@
 """Exercise the release guards without a network, signing identities or a compiler."""
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts import artifacts, ci
+from scripts import artifacts, ci, release
 
 
 class ReleaseTest(unittest.TestCase):
@@ -89,6 +90,76 @@ class ReleaseTest(unittest.TestCase):
                 ci.collect(self.root, target, self.dest)
             self.assertFalse(self.dest.exists())
             self.packages(target)
+
+    def prepare_release(self):
+        downloads = self.root / "downloads"
+        for target, system in release.TARGETS.items():
+            self.packages(system)
+            folder = downloads / f"cliptools-1.2.3-{target}"
+            folder.parent.mkdir(exist_ok=True)
+            ci.collect(self.root, system, folder)
+        self.dest.mkdir()
+        return downloads
+
+    def test_release_requires_all_three_platforms_and_one_checksum_file(self):
+        downloads = self.prepare_release()
+        assets = release.stage(self.root, downloads, self.dest, "v1.2.3")
+        self.assertEqual(len(assets), 9)
+        sums = (self.dest / release.SUMS).read_text().splitlines()
+        self.assertEqual(sums, [f"{assets[name]}  {name}" for name in sorted(assets) if name != release.SUMS])
+        windows = downloads / "cliptools-1.2.3-windows-x64"
+        with self.assertRaisesRegex(ValueError, "Tag"):
+            release.stage(self.root, downloads, self.dest, "v1.2.4")
+        (windows / release.SUMS).write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            release.stage(self.root, downloads, self.dest, "v1.2.3")
+        (windows / release.SUMS).write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError, "Checksum"):
+            release.stage(self.root, downloads, self.dest, "v1.2.3")
+        windows.rename(downloads / "unrelated")
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            release.stage(self.root, downloads, self.dest, "v1.2.3")
+
+    @patch.object(release, "api")
+    def test_backfill_rejects_pr_branch_failure_and_retargeting(self, api):
+        repo, sha = "owner/repo", "a" * 40
+        run = dict(head_repository={"full_name": repo}, path=".github/workflows/ci.yml",
+                   head_branch="v1.2.3", head_sha=sha, event="push", conclusion="success")
+        api.side_effect = lambda path: run if "runs/" in path else {"sha": sha}
+        args = (repo, "17", "workflow_dispatch", "refs/heads/main", "b" * 40)
+        self.assertEqual(release.resolve_run(*args), ("v1.2.3", sha))
+        self.assertEqual(release.resolve_run(repo, "17", "push", "refs/tags/v1.2.3", sha), ("v1.2.3", sha))
+        for key, value in (("event", "pull_request"), ("head_branch", "main"), ("conclusion", "failure"),
+                           ("path", "other.yml"), ("head_sha", "c" * 40)):
+            with self.subTest(key), patch.dict(run, {key: value}), self.assertRaises(ValueError):
+                release.resolve_run(*args)
+        with self.assertRaises(ValueError):
+            release.resolve_run(repo, "17", "push", "refs/tags/v1.2.4", sha)
+
+    def test_only_publish_after_verifying_uploaded_digests(self):
+        sha, digest = "b" * 40, "d" * 64
+        draft = dict(id=1, draft=True, prerelease=False, target_commitish=sha, tag_name="v1.2.3",
+                     body=f"<!-- cliptools v1.2.3 {sha} -->", assets=[])
+        asset = dict(name="file", state="uploaded", digest="sha256:" + digest)
+        complete = dict(draft, assets=[asset])
+        published = dict(complete, draft=False, html_url="url")
+        args = ("o/r", "v1.2.3", sha, self.dest, {"file": digest}, "release")
+        with patch.object(release, "api", side_effect=[{"sha": sha}, [], draft, complete, {"sha": sha}, published]) as api, \
+                patch.object(subprocess, "run") as upload:
+            self.assertEqual(release.publish(*args), "url")
+            upload.assert_called_once()
+            self.assertEqual(api.call_args.args[1], "PATCH")
+        with patch.object(release, "api", side_effect=[{"sha": sha}, [published]]), patch.object(subprocess, "run") as upload:
+            self.assertEqual(release.publish(*args), "url")
+            upload.assert_not_called()
+        with patch.object(release, "api", side_effect=[{"sha": sha}, [draft], draft]), patch.object(subprocess, "run"):
+            with self.assertRaisesRegex(ValueError, "missing"):
+                release.publish(*args)
+        with patch.object(release, "api", side_effect=[{"sha": sha}, [dict(complete, body="someone else's")]]):
+            with self.assertRaisesRegex(ValueError, "unrelated"):
+                release.publish(*args)
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            release.check_assets(complete, {"file": "other"})
 
     def test_reject_stale_packages_and_wrong_arch_before_staging(self):
         target = ("Darwin", "arm64")

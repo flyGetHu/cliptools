@@ -1,0 +1,65 @@
+name: Publish Release
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Desktop CI tag push run ID to publish
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: publish-${{ inputs.run_id || github.run_id }}
+      cancel-in-progress: false
+    env:
+      BUILD_RUN: ${{ inputs.run_id || github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the original repository, run, tag and commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from scripts.release import resolve_run
+          env = os.environ
+          tag, sha = resolve_run(env["GITHUB_REPOSITORY"], env["BUILD_RUN"], env["GITHUB_EVENT_NAME"],
+                                 env["GITHUB_REF"], env["GITHUB_SHA"])
+          with open(env["GITHUB_OUTPUT"], "a") as out:
+              print(f"tag={tag}", file=out)
+              print(f"sha={sha}", file=out)
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: .release-source
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          pattern: cliptools-*
+          path: ${{ runner.temp }}/packages
+          merge-multiple: false
+      - name: Verify four distributions and publish the complete release
+        working-directory: .release-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.source.outputs.sha }}
+          RELEASE_TAG: ${{ steps.source.outputs.tag }}
+        run: python3 ../scripts/release.py "$RUNNER_TEMP/packages" --tag "$RELEASE_TAG" --publish

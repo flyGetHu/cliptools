@@ -37,7 +37,7 @@ python3 scripts/sync_skills.py --check
 
 只构建当前平台的桌面程序可运行 `python3 scripts/build.py`，Windows 用 `py -3 scripts/build.py`。日常构建和打包都读取 `package.blood` 中的版本。成功后运行 `python3 scripts/build.py check` 核对本地程序、助手和源码。见[构建、版本与分发核对](docs/playbook/build.md)。
 
-[GitHub Actions](.github/workflows/ci.yml) 在发往 `main` 的 PR、手动运行和推送 `vX.Y.Z` 标签时执行三端验收。通过后可在运行页的 Artifacts 下载 Windows x64 便携包和安装器、macOS arm64 DMG、Linux x86_64 压缩包及校验清单。详见[标签发布流程](docs/playbook/build.md#标签发布流程)。
+[GitHub Actions](.github/workflows/ci.yml) 在发往 `main` 的 PR、手动运行和推送 `vX.Y.Z` 标签时执行三端验收。通过后可在运行页的 Artifacts 下载 Windows x64 便携包和安装器、macOS arm64 DMG、Linux x86_64 压缩包及校验清单。版本标签的三端任务全部通过后，还会自动[发布 GitHub Release](.github/workflows/release.yml)，在[发布页](https://github.com/flyGetHu/cliptools/releases)保留四个分发包、同名构建清单和 `SHA256SUMS.txt`。详见[标签发布流程](docs/playbook/build.md#标签发布流程)。
 
 ### macOS
 
@@ -279,6 +279,7 @@ platform/linux/          API 窗口、GTK 编辑器、文件选择、HTTP / WebS
 scripts/build.py         三端统一构建、显式版本变更、打包和清单核对
 scripts/dependencies.py  核对 Blood 版本和锁定依赖
 scripts/ci.py            安装固定工具链、核对标签和收集分发包
+scripts/release.py       核验三端产物并从草稿发布 GitHub Release
 scripts/artifacts.py     源码摘要、构建目录锁、成套切换和失败回滚
 scripts/native_workspace.py  核对官方依赖来源和版本，组装临时桌面工作区
 scripts/windows.py       Windows 原生链接检查、全量测试和带符号构建

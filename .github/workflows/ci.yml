@@ -71,3 +71,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ github.ref_type == 'tag' && 90 || 7 }}
+
+  release:
+    needs: desktop
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.desktop.result == 'success'
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/release.yml

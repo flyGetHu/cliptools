@@ -35,13 +35,17 @@
    git push origin refs/tags/vX.Y.Z
    ```
 
-4. 在 GitHub Actions 的 Desktop CI 中核对 `push` 事件、标签和提交。仅接受与源码版本完全一致的 `vX.Y.Z`。从运行页的 Artifacts 下载各平台产物。PR 与手动分支构建保留 7 天，标签构建保留 90 天，受仓库保留期限限制。工作流权限为 `contents: read`，不会创建 GitHub Release 或安装到用户机器。
+4. 在 GitHub Actions 的 Desktop CI 中核对 `push` 事件、标签和提交。仅接受与源码版本完全一致的 `vX.Y.Z`。从运行页的 Artifacts 下载各平台产物。PR 与手动分支构建保留 7 天，标签构建保留 90 天，受仓库保留期限限制。构建任务仅有 `contents: read`。只有版本标签推送且三端均通过，才会调用 [Publish Release](../../.github/workflows/release.yml)。普通 PR 和手动运行 Desktop CI 不发布。
 
 | 运行环境 | 分发文件 |
 | --- | --- |
 | Windows x64 | `cliptools-X.Y.Z-windows-x64.zip` 和 `cliptools-X.Y.Z-setup.exe` |
 | macOS arm64 | `cliptools-X.Y.Z-macos.dmg` |
 | Linux x86_64 | `cliptools-X.Y.Z-linux-x86_64.tar.gz` |
+
+[发布脚本](../../scripts/release.py)使用原标签提交检查所有构建清单、平台和文件摘要，确认 Windows 两个包的构建标识和 EXE 摘要一致。只有发布任务使用 `actions: read`、`contents: write`。它先建立草稿，上传上表四个文件、对应四份 JSON 和一份汇总的 `SHA256SUMS.txt`。GitHub 返回的九个资产摘要和远端标签都核验通过后才公开给仓库读者。不发布符号、执行文件以外的中间产物或测试数据。
+
+如上传中断，在原标签任务中重跑失败的发布作业。补发旧版本时，在 `main` 运行 Publish Release，输入该仓库 Desktop CI 已成功的标签推送运行编号 `run_id`。原始产物必须仍在保留期内。脚本只续传自己创建的同版本草稿，遇到同名不同内容或其他草稿时停止。已发布且摘要相同的版本可重复核验，不覆盖已有文件。
 
 解开每个 Actions 外层压缩包后，先在解压目录运行 `sha256sum -c SHA256SUMS.txt`，Mac 可用 `shasum -a 256 -c SHA256SUMS.txt`，Windows 用 `Get-FileHash -Algorithm SHA256` 对照清单。再按下节核对每个分发文件与同名 JSON。三端的 `source.sha256` 应一致。工作流只收集表中的分发文件、同名清单和校验值，符号文件留在构建目录。
 
