@@ -112,7 +112,7 @@ def mac_stage(stage, version, mode):
 
 def compile_runtime(stage, host, source):
     system, binary = host["system"], host["binary"]
-    run("blood", "pkg", "fetch", "--frozen")
+    run(sys.executable, "scripts/dependencies.py")
     build_helper(system, stage)
     if system == "Linux":
         from scripts import linux

@@ -123,11 +123,12 @@ static void record(NSEvent *event, NSEventModifierFlags flags) {
         NSView *hit = [panel.contentView hitTest:[panel.contentView.superview convertPoint:event.locationInWindow fromView:nil]];
         if (hit == canvas) {
             ct_mac_focus_ui();
-            if (workspaceHost && (event.type == NSEventTypeRightMouseDown ||
-                                  (event.modifierFlags & NSEventModifierFlagControl))) {
+            // Physical secondary clicks are handled by the Blood host itself.
+            if (workspaceHost && event.type == NSEventTypeLeftMouseDown &&
+                (event.modifierFlags & NSEventModifierFlagControl)) {
                 NSPoint p = [canvas convertPoint:event.locationInWindow fromView:nil];
                 if (!canvas.isFlipped) p.y = NSHeight(canvas.bounds) - p.y;
-                secondaryUp = event.type == NSEventTypeRightMouseDown ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp;
+                secondaryUp = NSEventTypeLeftMouseUp;
                 ct_right_button(workspaceHost, 1, p.x, p.y);
                 return nil;
             }

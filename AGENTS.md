@@ -7,7 +7,7 @@
 ## 一份源码，三端验收
 
 - 公共改动、原生适配与测试放在同一任务分支。macOS、Windows 提供完整工具箱，Linux 提供 API 工作区与用例 MCP。跨机使用同一提交或同一份源码快照，在原分支修复各端问题。版本号相同不足以认定源码相同。以[能力与验收表](docs/playbook/desktop.md#三端验收)确定适用范围。
-- 共用 Blood 0.0.21、`package.lock` 锁定的 `ui` / `ui.app` / `ui.desktop`、业务逻辑、界面、存储契约和用例。gRPC 助手共用 `platform/grpc`。保持原生应用形态，不引入 Node、WebView 或运行时插件依赖。
+- 共用 Blood 0.0.24、`package.lock` 锁定的 `ui` / `ui.app` / `ui.desktop`、业务逻辑、界面、存储契约和用例。gRPC 助手共用 `platform/grpc`。保持原生应用形态，不引入 Node、WebView 或运行时插件依赖。
 - [main.blood](main.blood) 提供 `cliptools.Platform`。[platform.blood](platform.blood) 是共享 `ct_*` 接口及缓冲区包装。[package.blood](package.blood) 按目标链接 `platform/mac/*.m`、`platform/win/*.c` 或 `platform/linux/*.c`。系统句柄、输入法、系统剪贴板、原生编辑器、窗口、网络和密钥服务留在适配层。改接口同时核对三端定义、链接清单、返回值和失败语义。未支持的服务应明确拒绝调用。
 - 共享能力在三端应有相同结果。键名、系统默认热键、权限、数据路径和凭据保护按当地系统处理。主修饰键为 Mac ⌘、Windows 和 Linux Ctrl。Mac 全局录制区分 Control 与 Command，API 切换标签保留 Control+Tab。不要在业务层逐页复制平台分支。
 

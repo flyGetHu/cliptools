@@ -1,6 +1,6 @@
 # cliptools
 
-cliptools 是一个原生桌面工具箱，内置剪贴板历史、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 提供完整工具箱，Linux 提供 API 工作区。三端 API 工作区共用 Blood 0.0.21、`pkg/ui` 与业务逻辑。
+cliptools 是一个原生桌面工具箱，内置剪贴板历史、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 提供完整工具箱，Linux 提供 API 工作区。三端 API 工作区共用 Blood 0.0.24、`pkg/ui` 与业务逻辑。
 
 ## 个人密钥库
 
@@ -33,13 +33,13 @@ python3 scripts/sync_skills.py --check
 
 ## 快速开始
 
-以下示例使用 Python 3 的[统一验收入口](scripts/verify.py)，请先安装完整 Blood 0.0.21、Go 1.26 和 Git。共享测试会编译 C 协议样本，请确保 `clang` 在 PATH 内，或将 `BLOOD_CC` 设为兼容的编译器路径。验收脚本按当前系统构建并测试，不会安装应用或更改版本号。首次构建需要获取锁定的依赖。
+以下示例使用 Python 3 的[统一验收入口](scripts/verify.py)，请先安装完整 Blood 0.0.24、Go 1.26 和 Git。共享测试会编译 C 协议样本，请确保 `clang` 在 PATH 内，或将 `BLOOD_CC` 设为兼容的编译器路径。验收脚本按当前系统构建并测试，不会安装应用或更改版本号。首次构建需要获取锁定的依赖。
 
 只构建当前平台的桌面程序可运行 `python3 scripts/build.py`，Windows 用 `py -3 scripts/build.py`。日常构建和打包都读取 `package.blood` 中的版本。成功后运行 `python3 scripts/build.py check` 核对本地程序、助手和源码。见[构建、版本与分发核对](docs/playbook/build.md)。
 
 ### macOS
 
-目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.21、Xcode Command Line Tools 和 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
+目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.24、Xcode Command Line Tools 和 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
 
 ```sh
 python3 scripts/verify.py
@@ -62,7 +62,7 @@ py -3 scripts/verify.py
 ./build/cliptools.exe
 ```
 
-- 需要 Blood 0.0.21（含 Clang / Windows SDK 链接环境，已在 Windows 11 实测）。
+- 需要 Blood 0.0.24（含 Clang / Windows SDK 链接环境）。
 - 构建 gRPC 组件需要 Go 1.26。`.\package.cmd -BuildOnly` 构建主程序并嵌入客户端和第三方许可。单独执行 `blood build` 后可以调试其余功能。`package.cmd` 已包含这一步，用户无需安装 Go 或 protoc。
 - 构建产物是 Windows GUI 子系统程序，启动时不会弹出终端/控制台窗口（`win_clipboard.c` 的 `.drectve` 指定 `/subsystem:windows` + `mainCRTStartup`）。
 - 依赖固定在 `package.lock`；首次构建如本机没有缓存会按 `.Blood` 源拉取官方包。
@@ -71,14 +71,14 @@ py -3 scripts/verify.py
 
 ### Linux API 工作区
 
-需要 Blood 0.0.21、支持 C23 的 Clang、Python 3、Go 1.26、glibc 2.34+、OpenSSL、启用 `ws` 和 `wss` 的 libcurl（实测 8.14.1）、Vulkan 驱动和 [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.0.0)。构建前确保编译器能找到 `webgpu/webgpu.h`、`webgpu/wgpu.h` 和 `libwgpu_native.so`，默认可用 `/usr/local/include` 和 `/usr/local/lib`。Debian 系列的其余依赖包括 `pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev libcurl4-openssl-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev fonts-noto-cjk`。
+需要 Blood 0.0.24、支持 C23 的 Clang、Python 3、Go 1.26、glibc 2.34+、OpenSSL、启用 `ws` 和 `wss` 的 libcurl（实测 8.14.1）、Vulkan 驱动和 [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.0.0)。构建前确保编译器能找到 `webgpu/webgpu.h`、`webgpu/wgpu.h` 和 `libwgpu_native.so`，默认可用 `/usr/local/include` 和 `/usr/local/lib`。Debian 系列的其余依赖包括 `pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev libcurl4-openssl-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev fonts-noto-cjk`。
 
 ```sh
 python3 scripts/verify.py
 ./build/cliptools --http-window
 ```
 
-只构建桌面版时用 `python3 scripts/linux.py`。脚本在临时工作区补齐 Blood 0.0.21 的桌面链接、中文字体回退、右键事件和 GTK 控件宿主，保持锁定的依赖缓存不变。`build/cliptools` 启动已通过校验的套件内的原生程序，助手与它同目录。跨机复制时用 `python3 scripts/build.py --archive` 制作带许可的压缩包，解压后保持主程序与助手同目录。构建前可用 `curl-config --protocols` 确认 libcurl 支持 WS 和 WSS。回环测试需要 OpenSSL 命令行，原生编辑器测试另需 `xvfb xauth`。完整窗口回归还需 `xdotool`、带 X11 后端和 kiosk-shell 的 Weston（实测 14）以及 Xvfb 可用的 Vulkan 驱动，例如 Mesa lavapipe。
+只构建桌面版时用 `python3 scripts/linux.py`。脚本在临时工作区接入中文字体回退、焦点切换和 GTK 控件，三端右键由 Blood 0.0.24 原生分发，保持锁定的依赖缓存不变。`build/cliptools` 启动已通过校验的套件内的原生程序，助手与它同目录。跨机复制时用 `python3 scripts/build.py --archive` 制作带许可的压缩包，解压后保持主程序与助手同目录。构建前可用 `curl-config --protocols` 确认 libcurl 支持 WS 和 WSS。回环测试需要 OpenSSL 命令行，原生编辑器测试另需 `xvfb xauth`。完整窗口回归还需 `xdotool`、带 X11 后端和 kiosk-shell 的 Weston（实测 14）以及 Xvfb 可用的 Vulkan 驱动，例如 Mesa lavapipe。
 
 请求正文和只读响应使用 GtkSourceView 4，认证字段使用遮挡的 GTK 密码框。X11 和装有 XWayland 的桌面默认内嵌编辑器。纯 Wayland 或指定 `GDK_BACKEND=wayland` 时，「编辑正文」「打开预览」和认证页的「编辑」会打开独立原生窗口，按 Esc 返回，正文跟随当前标签。可用 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。
 
@@ -329,7 +329,7 @@ installer/
   package-portable.ps1    归档 EXE、快速上手和第三方许可
   ChineseSimplified.isl   Inno Setup 官方简体中文翻译
 *_tests.blood             各模块单元测试（`blood test` 全部执行）
-package.lock              依赖锁定（Blood 0.0.21 官方包）
+package.lock              依赖锁定（Blood 0.0.24 官方包）
 ```
 
 ## 验证

@@ -11,9 +11,7 @@
 #include <stdio.h>
 #include <wctype.h>
 #include "win_panel.h"
-#include "../context_button.h"
 
-static uint64_t workspace_host;
 float ct_panel_scale(void);
 
 enum { SOURCE, PREVIEW, SECRET, BODY, DIFF, VISIT, SLOT_COUNT };
@@ -209,13 +207,8 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             }
         }
     }
-    if (workspace_host && (m==WM_RBUTTONDOWN || m==WM_RBUTTONUP)) {
-        if (m==WM_RBUTTONDOWN && GetFocus()!=h) SetFocus(h);
-        double k=ct_panel_scale();
-        ct_right_button(workspace_host, m==WM_RBUTTONDOWN, GET_X_LPARAM(lp)/k, GET_Y_LPARAM(lp)/k);
-        return 0;
-    }
-    if (m==WM_LBUTTONDOWN && GetFocus()!=h) SetFocus(h);
+    // Blood dispatches all mouse buttons. Only return focus from the native editor.
+    if ((m==WM_LBUTTONDOWN || m==WM_RBUTTONDOWN) && GetFocus()!=h) SetFocus(h);
     if (recording) {
         if (m==WM_KEYDOWN || m==WM_SYSKEYDOWN || m==WM_HOTKEY) {
             record_key(m==WM_HOTKEY ? HIWORD(lp) : (UINT)wp);
@@ -239,7 +232,7 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 extern HWND ct_panel_window(void);
 void ct_panel_attach(uint64_t host) {
-    workspace_host=ct_is_workspace() ? host : 0;
+    (void)host;
     panel=ct_panel_window();
     if (!panel) return;
     host_proc=(WNDPROC)SetWindowLongPtrW(panel,GWLP_WNDPROC,(LONG_PTR)panel_proc);

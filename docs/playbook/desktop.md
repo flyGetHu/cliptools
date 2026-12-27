@@ -54,7 +54,7 @@ review_interval: 1q
 
 **认准源码。** 已提交时核对同一提交及额外改动。未提交时使用经核对的同一源码 ZIP 和 SHA-256，解压到新目录。单用 `git archive HEAD` 会漏掉本地改动，单用 `git diff` 会漏掉未跟踪文件。覆盖旧目录可能残留已删除的声明。不要复制 `.git`、`.blood`、`build`、应用数据或本机凭据。交接的是源码，各平台各自构建。
 
-先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.21、Go 1.26、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
+先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.24、Go 1.26、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
 
 | 范围 | macOS 和 Linux | Windows PowerShell |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ review_interval: 1q
 | 当前系统完整自动化 | `python3 scripts/verify.py` | `py -3 scripts/verify.py` |
 | 支持竞态检测的机器 | 在上述命令后加 `--race` | 在上述命令后加 `--race` |
 
-- 脚本冻结校验依赖，检查三端 FFI、Skill 同步、验收脚本和构建失败回滚，运行 Blood 检查、lint、全量测试和 Go 模块校验、vet、单元测试。首个失败的步骤返回非零状态。记录新增 lint 提示的处理情况，区分依赖提示。纯文档改动检查事实、命令与相对链接即可。
+- 脚本核对编译器版本，按锁文件获取依赖，再离线校验，检查三端 FFI、Skill 同步、验收脚本和构建失败回滚，运行 Blood 检查、lint、全量测试和 Go 模块校验、vet、单元测试。首个失败的步骤返回非零状态。记录新增 lint 提示的处理情况，区分依赖提示。纯文档改动检查事实、命令与相对链接即可。
 - 完整自动化还按[构建与分发流程](build.md)生成并校验当前系统的整套产物，执行表中的平台测试，并用[共用 MCP 用例](../../tests/api_workspace.py)从真实二进制检查保存不发送、受保护存储和旧 revision 拒写。自动化不会安装和发布。它不能代替实际窗口、签名、安装或升级验收。
 - 自动化隔离应用数据、Codex 测试目录和 Linux 配置。Mac 使用 [run.sh](../../tests/macos/run.sh) 隔离测试钥匙串账户并清理，使用私有剪贴板和模拟回贴。手动单跑 Linux 的 `blood test` 也必须先隔离账户配置，普通路径没有 GTK 编辑器，桌面验证通过 [linux.py](../../scripts/linux.py) 构建和测试。同一组共享用例只计一次。
 - 改原生接口时各端核对条件编译、参数顺序、长度单位、失败语义、取消与资源释放。静态检查器不会展开预处理条件。涉及分发时再核对版本、实际资源、二进制与助手同源、许可和符号。Mac 包相关改动另验 `bash installer/macos/build-app.sh --dmg`。Linux 完整验收会在临时目录触发一次预期的主构建失败，验证程序与助手均未被替换。临时签名可能再次触发钥匙串授权，不覆盖日常安装。

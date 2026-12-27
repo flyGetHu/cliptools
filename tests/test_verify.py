@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts import verify
+from scripts import dependencies, verify
 
 
 class VerificationTest(unittest.TestCase):
@@ -38,7 +38,7 @@ class VerificationTest(unittest.TestCase):
             self.assertNotIn("tests/windows/portable.py", sum(shared, []))
             if system != "Darwin":
                 self.assertIn([sys.executable, "scripts/build.py", "check"], desktop)
-            self.assertEqual(shared[0], ["blood", "pkg", "fetch", "--frozen"])
+            self.assertEqual(shared[0], [sys.executable, "scripts/dependencies.py"])
             self.assertNotIn("package.cmd", sum(shared, []))
             self.assertNotIn("scripts/linux.py", sum(shared, []))
             if system == "Darwin":
@@ -56,6 +56,25 @@ class VerificationTest(unittest.TestCase):
                 self.assertGreater(desktop.index([sys.executable, "scripts/linux.py"]), desktop.index(["blood", "check"]))
                 self.assertEqual(desktop.count(["blood", "check"]), 2)
                 self.assertIn(["blood", "test"], shared)
+
+    def test_fetch_requires_the_pinned_compiler_and_an_unchanged_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "check_output") as version, \
+             patch.object(subprocess, "run") as run:
+            root = Path(tmp)
+            (root / "package.blood").write_text('    toolchain: "0.0.24"\n')
+            lock = root / "package.lock"
+            lock.write_bytes(b"locked")
+            version.return_value = "blood 0.0.21"
+            with self.assertRaises(ValueError):
+                dependencies.fetch(root)
+            run.assert_not_called()
+            version.return_value = "blood 0.0.24 (store vintage #123)"
+            dependencies.fetch(root)
+            self.assertEqual([c.args[0] for c in run.call_args_list],
+                             [["blood", "pkg", "fetch"], ["blood", "pkg", "fetch", "--frozen"]])
+            run.side_effect = lambda *a, **kw: lock.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed package.lock"):
+                dependencies.fetch(root)
 
     def test_failure_stops_later_checks_and_cleans_up(self):
         with patch.object(sys, "argv", ["verify.py"]), patch.object(verify.platform, "system", return_value="Linux"), \

@@ -1,6 +1,4 @@
-// Blood 0.0.21 decodes Button.Right in mods (bits 16..17), but its
-// desktop shells only forward the primary button. Preserve the native
-// point and use the normal hit testing, clipping and modal input routes.
+// Map macOS Control-click to the same Button.Right events as a physical secondary click.
 #pragma once
 #include <stdint.h>
 

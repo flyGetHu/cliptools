@@ -27,7 +27,7 @@ def isolated_env(base, system):
 
 
 def commands(system, shared):
-    yield ["blood", "pkg", "fetch", "--frozen"]
+    yield [PYTHON, "scripts/dependencies.py"]
     yield [PYTHON, ".agents/skills/cliptools-cross-platform/scripts/check_ffi.py"]
     yield [PYTHON, "tests/skills/test_sync.py"]
     yield [PYTHON, "tests/test_verify.py"]

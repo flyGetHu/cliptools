@@ -45,6 +45,7 @@ test "ui key conversion records modifier shortcuts only" {
     assert recorded == .Some("ctrl+alt+j")
     let plain = shortcut_from_ui(ui.KeyIn.Char { ch: 106u32 }, ui.Mods {})
     assert plain is .None
+    assert shortcut_from_ui(.Insert, mods) is .None
 }
 
 test "macOS distinguishes the control modifier from app command shortcuts" {

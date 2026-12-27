@@ -16,7 +16,7 @@ LOCK = (ROOT / "package.lock").read_text()
 class AdapterTest(unittest.TestCase):
     def test_dependency_drift(self):
         paths = linux.locked_paths(LOCK)
-        self.assertEqual(len(paths), 9)
+        self.assertEqual(len(paths), 12)
         block = re.search(r"LockedDep\s*\{[^{}]*\}", LOCK)[0]
         for label, text in [
             ("missing", LOCK.replace(block, "")),
@@ -55,7 +55,7 @@ class AdapterTest(unittest.TestCase):
                 list(linux.app_sources(root))
 
     def test_real_host_leaves_locked_packages_unchanged(self):
-        pkgs = ROOT / ".blood/pkgs"
+        pkgs = linux.package_cache()
         locked = [pkgs / digest for digest, _ in linux.locked_paths(LOCK)]
 
         def snapshot():
@@ -64,16 +64,18 @@ class AdapterTest(unittest.TestCase):
 
         before = snapshot()
         self.assertTrue(before)
-        with tempfile.TemporaryDirectory(dir=ROOT / ".blood") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             linux.prepare(work)
             native = work / "pkg/ui/linux"
-            for file, marker in (("x11_linux.c", "bp->detail == 3"),
-                                 ("wayland_linux.c", "button == 0x111u"),
+            for file, marker in (("x11_linux.c", "case 3u: *out = UI_BUTTON_RIGHT"),
+                                 ("wayland_linux.c", "case 0x111u: *out = UI_BUTTON_RIGHT"),
                                  ("shell_linux.c", "cliptools_xid(")):
                 self.assertIn(marker, (native / file).read_text())
             self.assertNotIn("source: .Blood", (work / "cliptools/package.blood").read_text())
             self.assertIn("-DCT_GTK", (work / "cliptools/package.blood").read_text())
+            self.assertNotIn("toolchain:", (work / "cliptools/package.blood").read_text())
+            self.assertIn('toolchain: "0.0.24"', (work / "workspace.blood").read_text())
             for rel in linux.app_sources(ROOT):
                 if rel != Path("package.blood"):
                     self.assertEqual((ROOT / rel).read_bytes(), (work / "cliptools" / rel).read_bytes())

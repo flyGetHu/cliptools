@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build the API desktop with the locked Blood 0.0.21 Linux host.
+"""Build the API desktop with the locked Blood Linux host.
 
-The host uses ELF .deplibs (disabled for external packages in 0.0.21)
-and ignores secondary clicks. Use a disposable local Blood workspace
-with explicit links, secondary clicks and a native editor host. Never edit the package cache.
+Use a disposable local workspace for the native GTK editor, clipboard and font
+integration. Blood dispatches secondary buttons on X11 and Wayland.
 """
+import json
 import os
 import shlex
 from pathlib import Path
@@ -17,7 +17,16 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-LOCKED = {"abi", "ui", "ui.app", "ui.authority", "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
+LOCKED = {"abi", "color", "gpu", "motion", "ui", "ui.app", "ui.authority",
+          "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
+BATCHED = {"pkg/abi", "pkg/ui", "pkg/ui/desktop"}
+
+
+def package_cache():
+    info = json.loads(subprocess.check_output(["blood", "pkg", "info", "ui", "--json"], cwd=ROOT))
+    if not info.get("cached") or not info.get("cache_path"):
+        raise SystemExit("Run blood pkg fetch before preparing the Linux workspace")
+    return Path(info["cache_path"]).parent
 
 
 def replace(path, old, new, count=1):
@@ -61,10 +70,7 @@ def app_sources(root):
 
 
 def desktop(ui):
-    # Keep modifiers, focus, scaling, and the Wayland clipboard serial. Bit 16
-    # of EV_DOWN / EV_UP is ui.engine.BUTTON_SHIFT in the locked version.
     x11 = ui / "linux/x11_linux.c"
-    wl = ui / "linux/wayland_linux.c"
     shell = ui / "linux/shell_linux.c"
     # GTK and Blood have separate connections. Use an X11 child when possible
     # (including XWayland), and separate native windows on pure Wayland.
@@ -85,15 +91,12 @@ float cliptools_scale(uint64_t host) {
 }
 
 """ + poll)
-    replace(x11, "if (bp->detail == 1) {", """if (type == XCB_BUTTON_PRESS && (bp->detail == 1 || bp->detail == 3)) {
-                    xcb_set_input_focus(s->xcb, XCB_INPUT_FOCUS_PARENT, s->xwin, bp->time);
-                    xcb_flush(s->xcb);
-                }
-                if (bp->detail == 3) {
-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP,
-                               x11_pointer_mods(s, bp->state) | (1u << 16),
-                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
-                } else if (bp->detail == 1) {""")
+    # Return keyboard focus from the GTK child before the shell handles a click.
+    replace(x11, "if (x11_button_code(bp->detail, &btn)) {", """if (x11_button_code(bp->detail, &btn)) {
+                    if (type == XCB_BUTTON_PRESS) {
+                        xcb_set_input_focus(s->xcb, XCB_INPUT_FOCUS_PARENT, s->xwin, bp->time);
+                        xcb_flush(s->xcb);
+                    }""")
     # While waiting for CLIPBOARD, XCB and a GTK editor can be opposite
     # sides of the same selection transfer on this one UI thread.
     replace(x11, "int pr = poll(&pfd, 1, rem);", """extern int linux_editor_fd(void);
@@ -110,19 +113,6 @@ float cliptools_scale(uint64_t host) {
         if (linux_editor_copy(text, (size_t)len)) return 1;
         return x11_clipboard_write(s, text, (size_t)len);
     }""")
-    replace(wl, "if (button == 0x110u) {", """if (button == 0x111u) {
-        push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP,
-                   xkb_mods(s->xkb_st) | (1u << 16), s->ptr_x, s->ptr_y);
-    } else if (button == 0x110u) {""")
-    header = ui / "linux/ui_linux.h"
-    contents = header.read_text()
-    start = contents.index("// On ELF (Clang or GCC)")
-    end = contents.index("#endif", start) + len("#endif")
-    replace(header, contents[start:end], """// Linked explicitly via the local workspace manifest.
-#define UI_LINUX_DEP_LIB(lib) extern int ui_linux_deplib_unused(void)
-#if !UI_LINUX_HAS_SHELL || !UI_LINUX_HAS_WGPU || !UI_LINUX_HAS_TEXT
-#error "Incomplete Linux UI headers. See README.md for the Linux desktop dependencies."
-#endif""")
     # Use the same CJK fallback for glyph advances and rasterization.
     for source, lookup, face in (("text", "fc_find", "t->fallback"),
                                  ("wgpu", "ui_measure_fc_find", "g_measure.fallback")):
@@ -132,20 +122,23 @@ float cliptools_scale(uint64_t host) {
                 fallback("Noto Sans CJK SC") + " &&\n        " + fallback("DejaVu Sans"))
     manifest = ui / "package.blood"
     replace(manifest, '    test_deps: [Dep { name: "verify" }]', '')
-    for lib in ('wayland-client', 'xkbcommon', 'xcb', 'xcb-randr', 'wgpu_native', 'harfbuzz', 'fontconfig', 'freetype'):
-        replace(manifest, f'"optional={lib}"', f'"{lib}"')
 
 
 def prepare(work):
     # Retain dependency paths but omit upstream test batches and test-only dependencies.
     paths = locked_paths((ROOT / "package.lock").read_text())
+    cache = package_cache()
     members = ["cliptools"]
     for digest, path in paths:
         members.append(path)
-        shutil.copytree(ROOT / '.blood/pkgs' / digest, work / path, dirs_exist_ok=True, copy_function=shutil.copyfile,
+        shutil.copytree(cache / digest, work / path, dirs_exist_ok=True, copy_function=shutil.copyfile,
                         ignore=shutil.ignore_patterns('*_tests.blood'))
         manifest = work / path / "package.blood"
         source = manifest.read_text()
+        if path not in BATCHED:
+            if "batches:" in source:
+                raise SystemExit(f"Unexpected test batches in {path}/package.blood")
+            continue
         if source.count("    batches:") != 1 or not re.search(r"\n    batches: \[.*\n    \]\s*\}\s*$", source, re.S):
             raise SystemExit(f"Review test batches in {path}/package.blood")
         manifest.write_text(source.split("    batches:", 1)[0] + "}\n")
@@ -156,17 +149,21 @@ def prepare(work):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, dest)
     package = app / 'package.blood'
+    # The temporary workspace owns the pin. Member manifests must not repeat it.
+    from scripts.dependencies import toolchain_pin
+    pin = f'    toolchain: "{toolchain_pin(ROOT)}"'
+    replace(package, pin + "\n", "")
     replace(package, ', source: .Blood', '', count=3)
     replace(package, ', allow_callbacks: ["blood_ui_live_relayout_cb"]', '')
     replace(package, 'c_flags: ["-std=c23", "-Wall", "-Wextra"]',
             'c_flags: ["-std=c23", "-Wall", "-Wextra", "-DCT_GTK"]')
     replace(package, 'libs: ["crypto", "curl", "pthread"]',
             'libs: ["crypto", "curl", "pthread", "gtksourceview-4", "gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "X11"]')
-    (work / 'workspace.blood').write_text('Workspace { members: [' + ', '.join(f'"{m}"' for m in members) + '] }')
+    (work / 'workspace.blood').write_text('Workspace {\n' + pin + '\n    members: [' + ', '.join(f'"{m}"' for m in members) + '] }')
 
 
 def run_desktop(command):
-    with tempfile.TemporaryDirectory(dir=ROOT / '.blood', prefix='linux-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='cliptools-linux-') as tmp:
         work = Path(tmp)
         prepare(work)
         env = os.environ.copy()
@@ -199,7 +196,8 @@ def main():
     if not command or command[0] in ("--archive", "--skip-build"):
         return build.main(command)
     if command[0] != "build":
-        subprocess.run(["blood", "pkg", "fetch", "--frozen"], cwd=ROOT, check=True)
+        from scripts.dependencies import fetch
+        fetch()
         return run_desktop(command)
     args = command[1:]
     binary = ROOT / "build/cliptools"
