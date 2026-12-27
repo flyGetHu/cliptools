@@ -27,6 +27,7 @@ pub fn context_to_json(context: HttpContext) -> str {
 
 pub fn context_from_json(value: cliptools.json.Value) -> Option<HttpContext> {
     let item = value.object_get("context") ?? return .Some(HttpContext {})
+    if !item.only_keys(["project", "path", "expectStatus", "expectText", "expectJson"]) { return .None }
     let context = HttpContext {
         project: str_of(item.object_get("project") ?? return .None) ?? return .None
         path: str_of(item.object_get("path") ?? return .None) ?? return .None

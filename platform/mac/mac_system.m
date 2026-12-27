@@ -4,6 +4,7 @@
 #import "../win/cliptools_icon.h"
 #include <time.h>
 
+uint32_t ct_is_linux(void) { return 0; }
 uint32_t ct_is_macos(void) { return 1; }
 
 uint32_t ct_tick_ms(void) {

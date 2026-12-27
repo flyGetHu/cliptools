@@ -32,7 +32,7 @@ pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { clip
     if cliptools.editor_input(cliptools.BODY_EDITOR) is .Some(text) {
         // A load or return can race the last native change in the same event batch.
         if s.reset_body { return true }
-        // RichEdit returns LF. Retain CRLF when editing a Windows-style request.
+        // Native buffers return LF. Retain CRLF when editing a Windows-style request.
         let windows = s.http_body.contains("\r\n") && !s.http_body.replace("\r\n", "").contains("\n")
         let value = if windows { text.replace("\n", "\r\n") } else { text.clone() }
         panes.body = .Some(value.clone())
@@ -129,7 +129,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         let diff = s.feature == FEATURE_JSON && s.json_diff_open
         let paired = diff && s.json_diff_mode == DIFF_EDIT
         // Keep the source's native selection and undo history while comparing.
-        if !paired || !s.visible || s.help_open { cliptools.Platform.editor_hide(cliptools.DIFF_EDITOR) }
+        if !paired || !s.visible || s.exit_state is .Unsaved || s.help_open { cliptools.Platform.editor_hide(cliptools.DIFF_EDITOR) }
         if !diff && panes.diff is .Some(_) {
             panes.diff = .None
             panes.diff_error = ""
@@ -140,12 +140,12 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             panes.preview = .None
             cliptools.Platform.editor_reading(if panes.reading { 1u32 } else { 0u32 })
         }
-        if !s.visible || s.help_open || tab_dialog_open(s) || s.image_view is .Some(_) || s.text_view {
+        if !s.visible || s.exit_state is .Unsaved || s.help_open || project_popup_open(s) || tab_dialog_open(s) || s.image_view is .Some(_) || s.text_view {
             let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
             cliptools.Platform.editor_hide(panes.source.slot)
             cliptools.Platform.editor_hide(cliptools.BODY_EDITOR)
             cliptools.Platform.editor_hide(cliptools.SECRET_EDITOR)
-            if !s.visible || s.help_open || !s.text_view {
+            if !s.visible || s.exit_state is .Unsaved || s.help_open || !s.text_view {
                 cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR)
                 return false
             }
@@ -198,7 +198,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             }
         }
         // Keep the rendered slice when moving back from a distant tab.
-        if s.workspace && lw.session.scene.rect_of(ui.key("root").child("work_tabs")) is .Some(bar) {
+        if s.workspace && lw.session.scene.rect_of(workspace_root().child("work_tabs")) is .Some(bar) {
             s.tabs.strip = tab_strip(s.tabs, bar.w)
         }
         if s.feature == FEATURE_HTTP && !s.tree.search.is_empty() &&
@@ -210,6 +210,10 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 changed = true
             }
         }
+        let open = std.mem.take(mut s.open_editor)
+        let show_preview = open is .Some(slot) && slot == cliptools.PREVIEW_EDITOR
+        let show_secret = open is .Some(slot) && slot == cliptools.SECRET_EDITOR
+        if open is .Some(slot) && slot == cliptools.BODY_EDITOR { s.focus_body = true }
         let http = http_view_id()
         if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
             let list = http.child("http_history_card").child("http_hist_list")
@@ -227,7 +231,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             let slot = http.child("http_request_card").child("auth").child("credential").child("secret")
             panes.basic = s.http_auth_kind == AUTH_BASIC
             let value = if panes.basic { s.http_auth_pass.clone() } else { s.http_auth_token.clone() }
-            let _ = show_editor(cliptools.SECRET_EDITOR, lw.session.scene.rect_of(slot), value, mut panes.secret, false)
+            let _ = show_editor(cliptools.SECRET_EDITOR, lw.session.scene.rect_of(slot), value, mut panes.secret, show_secret)
         } else {
             cliptools.Platform.editor_hide(cliptools.SECRET_EDITOR)
         }
@@ -315,18 +319,18 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         } else {
             cliptools.Platform.editor_hide(panes.source.slot)
             if s.feature == FEATURE_HTTP && s.api.page == .Tests && s.suite.inspect is .Some(index) {
-                let slot = ui.key("root").child("api_page").child("snapshot").child("response")
+                let slot = workspace_root().child("api_page").child("snapshot").child("response")
                 let box = lw.session.scene.rect_of(slot)
-                let _ = show_editor(cliptools.PREVIEW_EDITOR, box, s.suite.rows[index].preview, mut panes.preview, false)
+                let _ = show_editor(cliptools.PREVIEW_EDITOR, box, s.suite.rows[index].preview, mut panes.preview, show_preview)
             } else if s.feature == FEATURE_HTTP && s.http_response is .Some(response) {
                 let slot = http.child("http_response_card").child("http_resp_body")
                 let box = lw.session.scene.rect_of(slot)
                 if s.http_show_headers {
-                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response_headers(response), mut panes.preview, false)
+                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response_headers(response), mut panes.preview, show_preview)
                 } else if !s.http_raw && s.http_pretty is .Some(pretty) {
-                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, pretty, mut panes.preview, false)
+                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, pretty, mut panes.preview, show_preview)
                 } else {
-                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response.body, mut panes.preview, false)
+                    let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response.body, mut panes.preview, show_preview)
                 }
             } else { cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR) }
             if s.http_response is .Some(_) && s.feature == FEATURE_HTTP && s.resp_find_next {

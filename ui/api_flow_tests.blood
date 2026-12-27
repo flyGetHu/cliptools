@@ -52,7 +52,7 @@ test "API flow failed clipboard imports stay with their tab and retrying never s
 }
 
 test "API flow only advertises project search where history will not take the key" {
-    let search = ui.key("root").child("work_status").child("search")
+    let search = workspace_root().child("work_status").child("search")
     for macos in [true, false] {
         let s = State { workspace: true, macos, feature: FEATURE_HTTP }
         let scene = ui.Scene.new<Msg>(740.0, 676.0)
@@ -126,7 +126,7 @@ test "wide GET keeps headers reachable and transient feedback out of the respons
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
         let after = w.rect_of(response) ?? ui.Rect.zero()
         assert (before.y - after.y).abs() < 0.01 && (before.h - after.h).abs() < 0.01
-        assert w.rect_of(ui.key("root").child("work_status").child("message")) is .Some(_)
+        assert w.rect_of(workspace_root().child("work_status").child("message")) is .Some(_)
         s.http_error = "请求失败"
         dispatch(mut s, .RespFind)
         dispatch(mut s, .RespFindNext)
@@ -138,5 +138,34 @@ test "wide GET keeps headers reachable and transient feedback out of the respons
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
         assert w.rect_of(card.child("http_error")) is .Some(_)
         assert w.rect_of(card.child("empty_headers")) is .None
+    }
+}
+
+test "API flow native WebSocket and gRPC drafts share editor slots and require an explicit send on every desktop" {
+    for host in 0u64..4u64 {
+        for method in ["WS", "GRPC"] {
+            let s = State {
+                workspace: true, feature: FEATURE_HTTP, visible: true
+                macos: host == 0u64, linux: host >= 2u64, detached_editors: host == 3u64
+            }
+            let commands = ui.Cmds.new<Msg>()
+            update(mut s, .HttpChooseMethod { value: method.clone() }, mut commands)
+            let address = if method == "WS" { "ws://127.0.0.1:8000" } else { "grpc://127.0.0.1:8000" }
+            update(mut s, .HttpUrlChanged { value: address }, mut commands)
+            update(mut s, .HttpBodyChanged { value: "{\n  \"id\": 7\n}" }, mut commands)
+            assert body_visible(s) && !s.http_pending_send && s.api.ws_state == WS_IDLE
+            let scene = ui.Scene.new<Msg>(740.0, 500.0)
+            let shell = ui.FakeShell {}
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            let slot = http_view_id().child("http_request_card").child("body_editor").child("body_text")
+            let box = scene.rect_of(slot) ?? ui.Rect.zero()
+            assert box.w > 200.0 && box.h > 50.0 && box.y + box.h <= 500.0
+            assert (scene.rect_of(slot.child("open")) is .Some(_)) == s.detached_editors
+            scene.input_with(mut s, .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+            assert s.body_finding && !s.http_pending_send
+            update(mut s, .BodyFind, mut commands)
+            update(mut s, .HttpSend, mut commands)
+            assert s.http_pending_send && s.http_method == method
+        }
     }
 }

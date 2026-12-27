@@ -19,6 +19,14 @@ pub const AUTH_BASIC: u64 = 1u64
 pub const AUTH_BEARER: u64 = 2u64
 pub const DRAFT_IDLE_TICKS: u64 = 6u64
 
+@derive(Copy, Eq)
+pub enum AppExit {
+    Running
+    Requested
+    Unsaved
+    Approved
+}
+
 pub enum Msg {
     Noop
     FeaturePicked { feature: u64 }
@@ -27,6 +35,7 @@ pub enum Msg {
     HidePanel
     Escape
     QuitApp
+    DiscardAndQuit
     ToggleHelp
     ConfirmQuit
     CancelQuit
@@ -56,6 +65,7 @@ pub enum Msg {
     WorkTab { action: TabMsg }
     TabBrowse { action: TabBrowseMsg }
     WorkTree { action: TreeMsg }
+    Project { action: ProjectMsg }
     Work { action: WorkMsg }
     HttpListMode { mode: u64 }
     HttpHistoryMove { delta: i64 }
@@ -81,6 +91,10 @@ pub enum Msg {
     QuickPaste { index: u64 }
     UndoDelete
     ToggleCapture
+    ReloadSettings
+    AskSettingsReset
+    CancelSettingsReset
+    ResetSettings
     RetentionPicked { index: u64 }
     ApplyRetention
     CancelRetention
@@ -144,6 +158,7 @@ pub enum Msg {
     RespFindNext
     HttpBodyTypePicked { index: u64 }
     HttpBodyChanged { value: str }
+    OpenEditor { slot: u32 }
     HttpAuthPicked { index: u64 }
     HttpAuthUserChanged { value: str }
     HttpAuthPassChanged { value: str }
@@ -210,7 +225,7 @@ pub struct State {
     pub focus_field_ticks: u64 = 3u64,
     pub had_foreground: bool = false,
     pub shown_ms: u32 = 0u32,
-    pub quit: bool = false,
+    pub exit_state: AppExit = .Running,
     // clipboard view
     pub store: cliptools.Store = cliptools.Store {},
     pub clip_query: str = "",
@@ -224,6 +239,7 @@ pub struct State {
     pub clip_tool: ClipTool = .None,
     pub json_visit: Option<JsonVisit> = .None,
     pub clip_detail: Option<cliptools.ClipboardEntry> = .None,
+    pub linux: bool = false
     pub macos: bool = false,
     pub capture_blocked: bool = false,
     pub clip_status: str = "",
@@ -270,7 +286,8 @@ pub struct State {
     pub launch_at_startup: bool = false,
     pub settings_message: str = "",
     pub settings_error: str = "",
-    pub settings_load_error: str = "",
+    pub settings_recovery: Option<cliptools.SettingsRecovery> = .None,
+    pub confirm_settings_reset: bool = false,
     pub hotkeys_dirty: bool = true,
     // JSON editor
     pub finding: bool = false,
@@ -320,6 +337,8 @@ pub struct State {
     pub http_form: Vec<cliptools.http.Pair> = [],
     pub http_auth_kind: u64 = AUTH_NONE,
     pub http_auth_user: str = "",
+    pub detached_editors: bool = false,
+    pub open_editor: Option<u32> = .None,
     pub http_auth_pass: str = "",
     pub http_auth_token: str = "",
     pub http_timeout: str = "30",
@@ -363,15 +382,18 @@ pub struct State {
 
 pub fn new_state(move store: cliptools.Store, move settings: cliptools.SettingsStore) -> State {
     let state = State { store, settings }
-    if state.settings.load_error.len > 0u64 {
-        state.settings_load_error = state.settings.load_error.clone()
-    }
+    fill_hotkeys(mut state)
+    refresh_clipboard(mut state)
+    state
+}
+
+priv fn fill_hotkeys(mut state: State) {
+    state.hotkey_inputs = []
+    state.hotkey_status = []
     for target in cliptools.HOTKEY_TARGETS {
         state.hotkey_inputs.push(shortcut_label(state.settings.settings.hotkey_for(target)))
         state.hotkey_status.push("")
     }
-    refresh_clipboard(mut state)
-    state
 }
 
 pub fn refresh_clipboard(mut s: State) {

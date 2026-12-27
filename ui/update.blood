@@ -2,6 +2,20 @@
 namespace cliptools.ui
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if s.exit_state is .Approved { return }
+    if s.exit_state is .Unsaved {
+        match msg {
+            .QuitApp => s.exit_state = .Requested
+            .DiscardAndQuit => s.exit_state = .Approved
+            .Escape => {
+                s.exit_state = .Running
+                if body_visible(s) { s.focus_body = true }
+                else { s.focus_field_ticks = 3u64 }
+            }
+            _ => ()
+        }
+        return
+    }
     match move msg {
         .Noop => ()
         .Vault { action } => {
@@ -10,6 +24,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             vault_update(mut s.vault, move action)
             if focus || page != s.vault.page { s.focus_field_ticks = 3u64 }
         }
+        .Project { action } => project_update(mut s, move action)
         .WorkTree { action } => work_tree_update(mut s, move action)
         .TabBrowse { action } => browse_tabs(mut s, move action)
         .WorkTab { action } => work_tab_update(mut s, move action)
@@ -17,7 +32,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Api { action } => api_update(mut s, move action)
         .FeaturePicked { feature } => show_feature(mut s, feature)
         .FocusPrimary => s.focus_field_ticks = 3u64
-        .QuitApp => s.quit = true
+        .QuitApp => s.exit_state = .Requested
+        .DiscardAndQuit => ()
         .ToggleHelp => {
             s.vault.shown = ""
             s.help_open = !s.help_open
@@ -155,7 +171,14 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .UndoDelete => s.undo_requested = true
-        .ToggleCapture => s.capture_toggle = true
+        .ToggleCapture => s.capture_toggle = s.settings.load_error.is_empty()
+        .ReloadSettings => s.settings_recovery = .Some(.Reload)
+        .AskSettingsReset => s.confirm_settings_reset = !s.settings.load_error.is_empty()
+        .CancelSettingsReset => s.confirm_settings_reset = false
+        .ResetSettings => {
+            if s.confirm_settings_reset { s.settings_recovery = .Some(.Reset) }
+            s.confirm_settings_reset = false
+        }
         .RetentionPicked { index } => {
             let days = [0i64, 7i64, 30i64, 90i64]
             if index < days.len() {
@@ -405,6 +428,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 mark_http_draft(mut s)
             }
         }
+        .OpenEditor { slot } => s.open_editor = .Some(slot)
         .HttpBodyChanged { value } => {
             s.http_body = value
             s.http_error = ""
@@ -492,14 +516,17 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let id = vault_focus(s.vault)
             if id.is_none() { s.focus_field_ticks = 0u64 }
             id
+        } else if project_popup_open(s) {
+            ui.key("viewer_root").child("project_popup").child("place").child("card").child("name")
         } else if s.tabs.menu.open {
             tab_search_id()
         } else if s.work.focus_tree && s.api.page == .Editor {
             if s.focus_field_ticks == 1u64 { s.work.focus_tree = false }
             tree_search_id()
         } else if s.feature == FEATURE_HTTP && s.api.page != .Editor {
-            let page = ui.key("root").child("api_page")
+            let page = workspace_root().child("api_page")
             if s.api.page == .Library { page.child("search") }
+            else if s.api.page == .Save && s.api.save_to.is_empty() && s.api.save_project.is_empty() && !s.api.save_full { page.child("project") }
             else if s.api.page == .Save || s.api.page == .Folder { page.child("path") }
             else if s.api.page == .EditEnv && s.work.reveal is .Some(i) { page.child("variables").index(i).child("value") }
             else { s.focus_field_ticks = 0u64; ui.Id.none() }

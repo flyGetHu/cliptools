@@ -2,11 +2,15 @@
 namespace cliptools.ui
 
 pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
+    if s.exit_state is .Unsaved {
+        draw_unsaved_exit(mut v, s)
+        return
+    }
     for i in 0..cliptools.HOTKEY_TARGETS.len() {
         let id = i.to_u32() + 1u32
         v.key(ui.KeyIn.Hotkey { id }, ui.Mods {}, .HotkeyActivated { id })
     }
-    let tab_dialog = tab_dialog_open(s)
+    let tab_dialog = tab_dialog_open(s) || project_popup_open(s)
     if !tab_dialog && s.image_view is .None && !s.text_view && !s.help_open {
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
         v.key(ui.KeyIn.F { n: 1u8 }, ui.Mods {}, .ToggleHelp)
@@ -100,7 +104,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
     }
     let t = panel_theme(s.dark_mode)
     let root_style = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
-    if tab_dialog || s.image_view is .Some(_) || s.text_view || s.help_open {
+    if s.workspace || tab_dialog || s.image_view is .Some(_) || s.text_view || s.help_open {
         v.stack("viewer_root", ui.Box { w: .Fill, h: .Fill, style: root_style }, { mut v =>
             // The macOS Metal overlay sits above the native text view after a redraw.
             // A full-window reader needs no underlying list or overlay.
@@ -109,7 +113,8 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
                     draw_app(s, mut v)
                 })
             }
-            if tab_dialog { draw_tab_dialog(mut v, s, t) }
+            if project_popup_open(s) { draw_project_popup(mut v, s, t) }
+            else if tab_dialog { draw_tab_dialog(mut v, s, t) }
             else if s.help_open { draw_help_overlay(s, mut v) }
             else if s.image_view is .Some(_) { draw_image_viewer(s, mut v) }
             else if s.text_view { draw_text_viewer(s, mut v) }
@@ -119,6 +124,35 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             draw_app(s, mut v)
         })
     }
+}
+
+// Render only the decision so no underlying tab, editor or shortcut can
+// receive a destructive action while the user is trying to keep their work.
+priv fn draw_unsaved_exit(mut v: ui.View<Msg>, s: State) {
+    let t = panel_theme(s.dark_mode)
+    let bg = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
+    v.col("exit", ui.Box { w: .Fill, h: .Fill, style: bg, align: .Center, justify: .Center }, { mut v =>
+        let panel = panel_style(mut v, t, 16.0)
+        v.col("card", ui.Box { w: .Fixed { pt: 494.0 }, gap: 12.0, style: panel }, { mut v =>
+            let title = text_style(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
+            v.text("title", if s.workspace { "API 草稿有未保存的修改" } else { "JSON 草稿有未保存的修改" }, title)
+            if draft_blocked(s) {
+                small_label(mut v, "reason", "草稿文件无法安全读取，原件已保留。请返回编辑并另存所需内容。", t)
+            } else {
+                small_label(mut v, "reason", "最新内容未能写入主草稿或恢复副本。请检查磁盘空间和目录权限。", t)
+            }
+            small_label(mut v, "warning", "现在放弃并退出会丢失未保存的修改。", t)
+            v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+                action_button(mut v, "back", "返回编辑  Esc", .Secondary, false, .Escape, s.dark_mode)
+                v.spacer("space", .Fill, .Hug)
+                if !draft_blocked(s) {
+                    action_button(mut v, "retry", "重试并退出", .Primary, false, .QuitApp, s.dark_mode)
+                }
+                action_button(mut v, "discard", "放弃修改并退出", .Danger, false, .DiscardAndQuit, s.dark_mode)
+            })
+        })
+    })
 }
 
 priv fn draw_app(s: State, mut v: ui.View<Msg>) {
@@ -386,6 +420,22 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
     let gap = if short { 6.0 } else { 12.0 }
     v.scroll("settings_view", ui.Box { h: .Fill, w: .Fill, gap, pad: ui.Insets.xy(14.0, gap) }, { mut v =>
         let prefs = panel_style(mut v, t, 12.0)
+        if !s.settings.load_error.is_empty() {
+            v.col("recovery", ui.Box { w: .Fill, gap: 6.0, style: prefs }, { mut v =>
+                let load_st = error_style(mut v, s.dark_mode)
+                v.text("reason", s.settings.load_error, load_st)
+                if !s.settings_error.is_empty() { v.text("error", s.settings_error, load_st) }
+                if s.confirm_settings_reset {
+                    danger_confirm(mut v, "confirm", "备份原文件并恢复默认值，记录仍暂停", "确认重置", s.dark_mode, .ResetSettings, .CancelSettingsReset)
+                } else {
+                    v.row("actions", ui.Box { w: .Fill, gap: 8.0 }, { mut v =>
+                        action_button(mut v, "reload", "重新读取", .Primary, false, .ReloadSettings, s.dark_mode)
+                        action_button(mut v, "reset", "备份并重置…", .Secondary, false, .AskSettingsReset, s.dark_mode)
+                    })
+                }
+            })
+            return
+        }
         v.col("preferences", ui.Box { w: .Fill, gap, style: prefs }, { mut v =>
             v.row("paste", ui.Box { w: .Fill, align: .Center }, { mut v =>
                 section_label(mut v, "gesture_label", "剪贴板粘贴方式", t)
@@ -438,10 +488,6 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 }
             }
         })
-        if s.settings_load_error.len > 0u64 {
-            let load_st = error_style(mut v, s.dark_mode)
-            v.text("settings_load_error", s.settings_load_error, load_st)
-        }
         if s.settings_error.len > 0u64 {
             let err_st = error_style(mut v, s.dark_mode)
             v.text("settings_error", s.settings_error, err_st)

@@ -71,6 +71,7 @@ priv fn edit_address(mut s: State, move value: str) {
 }
 
 priv fn queue_request(mut s: State) {
+    if project_popup_open(s) { return }
     if s.http_sending || s.api.page != .Editor || s.suite.active || s.pending_import_curl || s.http_pending_load != 0i64 { return }
     if s.api.ws_state == WS_CONNECTING || s.api.ws_state == WS_CLOSING { return }
     if !s.work.curl_error.is_empty() {

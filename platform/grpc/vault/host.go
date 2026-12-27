@@ -3,6 +3,7 @@ package vault
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -323,10 +324,11 @@ func serveConnection(conn net.Conn, s *server) {
 	if conn.SetDeadline(time.Now().Add(12*time.Second)) != nil {
 		return
 	}
+	// call writes one newline-delimited envelope. Never dispatch a valid
+	// prefix of a longer, malformed message or wait for a second line.
+	line, err := bufio.NewReader(io.LimitReader(conn, maxMessage+1)).ReadBytes('\n')
 	var q envelope
-	d := json.NewDecoder(io.LimitReader(conn, maxMessage))
-	d.DisallowUnknownFields()
-	if d.Decode(&q) != nil {
+	if err != nil || len(line) > maxMessage || !readStrict(line, &q) {
 		return
 	}
 	if _, err := conn.Write(toReply(s.remote(q))); err != nil {
@@ -364,7 +366,13 @@ func Host(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	ctx, cancel := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		cleanup()
+		workers.Wait()
+	}()
 	endpoint := filepath.Join(home, "endpoint")
 	if err = writeFile(endpoint, []byte(listener.Addr().String()), false); err != nil {
 		return err
@@ -375,16 +383,23 @@ func Host(in io.Reader, out io.Writer) error {
 			os.Remove(endpoint)
 		}
 	}()
-	go func() {
+	workers.Go(func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			go serveConnection(conn, s)
+			workers.Go(func() {
+				stop := context.AfterFunc(ctx, func() { conn.Close() })
+				defer stop()
+				serveConnection(conn, s)
+			})
 		}
-	}()
-	return control(in, out, s)
+	})
+	err = control(in, out, s)
+	// Revoke in-memory access before waiting on previously accepted clients.
+	_, _ = s.local(Request{Op: "lock"})
+	return err
 }
 func call(q envelope) (Reply, error) {
 	fail := errors.New("请在同一用户的 cliptools 中打开并解锁密钥库")

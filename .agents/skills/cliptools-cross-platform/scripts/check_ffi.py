@@ -42,7 +42,9 @@ def expected_signatures():
 
 
 def native_type(param):
-    # Both supported C targets use a 32-bit int.
+    # Linux also uses unnamed parameters for unsupported services.
+    if param.strip() in SCALARS.values():
+        return param.strip()
     kind = re.sub(r"\b\w+\s*$", "", param).strip()
     kind = re.sub(r"\s*\*\s*", "*", " ".join(kind.split()))
     return "int32_t" if kind == "int" else kind
@@ -67,7 +69,7 @@ def main():
     expected = expected_signatures()
     package = read_source("package.blood")
     errors = []
-    for platform in ("macos", "windows"):
+    for platform in ("macos", "windows", "linux"):
         found = linked_definitions(package, platform, expected)
         for symbol, signature in expected.items():
             matches = found[symbol]
@@ -79,7 +81,7 @@ def main():
                 errors.append(f"{path} {symbol}: expected {signature}, found {actual}")
     if errors:
         sys.exit("\n".join(errors))
-    print(f"OK: {len(expected)} Platform signatures match macos and windows sources (static only)")
+    print(f"OK: {len(expected)} Platform signatures match macos, windows and linux sources (static only)")
 
 
 if __name__ == "__main__":

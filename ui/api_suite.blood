@@ -230,7 +230,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         small_label(mut v, "target", "${item.request.method}    ${row.target}", t)
         let panel = panel_style(mut v, t, 10.0)
         v.col("snapshot", ui.Box { w: .Fill, h: .Fill, style: panel }, { mut v =>
-            v.spacer("response", .Fill, .Fill)
+            editor_area(mut v, s, t, "response", cliptools.PREVIEW_EDITOR, row.preview)
         })
         return
     }

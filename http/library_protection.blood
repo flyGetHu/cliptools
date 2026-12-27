@@ -45,12 +45,10 @@ pub fn protect_http_document(text: str) -> str needs { cliptools.Platform } fail
 /// Only pre-existing history and drafts may be plaintext. If a protected
 /// document cannot be opened, never interpret any fields as plaintext.
 pub fn read_http_document(text: str, allow_plain: bool) -> cliptools.json.Value needs { cliptools.Platform } fails { HttpStoreError } {
-    let outer = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
+    let outer = try { cliptools.json.parse_storage(text)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
     let .Object { fields } = outer else { fail invalid_document() }
     if allow_plain && outer.object_get("protected") is .None {
-        if outer.object_get("version") is .Some(version) && u64_of(version) != .Some(1u64) {
-            fail invalid_document()
-        }
+        if !outer.v1_or_legacy() { fail unsupported_version() }
         return outer
     }
     if fields.len() != 2u64 || u64_of(outer.object_get("version") ?? fail invalid_document()) != .Some(1u64) {
@@ -58,5 +56,13 @@ pub fn read_http_document(text: str, allow_plain: bool) -> cliptools.json.Value 
     }
     let sealed = str_of(outer.object_get("protected") ?? fail invalid_document()) ?? fail invalid_document()
     let plain = unprotect_text(sealed)?
-    try { cliptools.json.parse(plain)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
+    // The protection envelope and the data it contains evolve independently.
+    // Only old plaintext files may predate versioning.
+    let document = try { cliptools.json.parse_storage(plain)? } catch { cliptools.json.Error { .. } => fail invalid_document() }
+    if document.object_get("version").is_none() || !document.v1_or_legacy() { fail unsupported_version() }
+    document
+}
+
+priv fn unsupported_version() -> HttpStoreError {
+    HttpStoreError { message: "不支持此文件版本，已保留原件，请使用兼容版本打开" }
 }

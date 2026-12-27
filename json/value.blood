@@ -42,6 +42,28 @@ pub fn Value.object_get(value: Value, key: str) -> Option<Value> {
     }
 }
 
+// Storage readers may accept missing legacy fields, but must not write
+// back a partial view of a document containing fields they cannot preserve.
+pub fn Value.only_keys(value: Value, allowed: [str]) -> bool {
+    let .Object { fields } = value else { return false }
+    for field in fields {
+        let known = for key in allowed { if key == field.key { break true } } else { false }
+        if !known { return false }
+    }
+    true
+}
+
+pub fn Value.v1_or_legacy(value: Value) -> bool {
+    let .Object { fields } = value else { return false }
+    for field in fields {
+        if field.key == "version" {
+            let .Number { value: raw } = field.value else { return false }
+            return raw == "1"
+        }
+    }
+    true
+}
+
 /// Formats a value with four spaces per level.
 pub fn format_pretty(value: Value) -> str {
     let out = ""

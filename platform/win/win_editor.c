@@ -11,6 +11,10 @@
 #include <stdio.h>
 #include <wctype.h>
 #include "win_panel.h"
+#include "../context_button.h"
+
+static uint64_t workspace_host;
+float ct_panel_scale(void);
 
 enum { SOURCE, PREVIEW, SECRET, BODY, DIFF, VISIT, SLOT_COUNT };
 typedef struct {
@@ -205,6 +209,12 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             }
         }
     }
+    if (workspace_host && (m==WM_RBUTTONDOWN || m==WM_RBUTTONUP)) {
+        if (m==WM_RBUTTONDOWN && GetFocus()!=h) SetFocus(h);
+        double k=ct_panel_scale();
+        ct_right_button(workspace_host, m==WM_RBUTTONDOWN, GET_X_LPARAM(lp)/k, GET_Y_LPARAM(lp)/k);
+        return 0;
+    }
     if (m==WM_LBUTTONDOWN && GetFocus()!=h) SetFocus(h);
     if (recording) {
         if (m==WM_KEYDOWN || m==WM_SYSKEYDOWN || m==WM_HOTKEY) {
@@ -229,7 +239,7 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 }
 extern HWND ct_panel_window(void);
 void ct_panel_attach(uint64_t host) {
-    (void)host;
+    workspace_host=ct_is_workspace() ? host : 0;
     panel=ct_panel_window();
     if (!panel) return;
     host_proc=(WNDPROC)SetWindowLongPtrW(panel,GWLP_WNDPROC,(LONG_PTR)panel_proc);
@@ -316,6 +326,9 @@ void ct_editor_hide(uint32_t index) {
 // SendMessageW forwards Ctrl+W without transferring focus away from RichEdit.
 uint32_t ct_editor_take_body_close(void) { return 0; }
 
+// The window host already dispatches these editors on its own event loop.
+void ct_editor_pump(void) {}
+
 uint32_t ct_editor_dirty(uint32_t index) {
     return index<SLOT_COUNT && panes[index].dirty && !panes[index].composing;
 }
@@ -340,6 +353,8 @@ void ct_editor_reading(uint32_t enabled) {
     p->dpi=0;
     SetRectEmpty(&p->bounds);
 }
+uint32_t ct_editor_detached(void) { return 0; }
+
 uint32_t ct_editor_show(uint32_t index,float x,float y,float w,float h,uint32_t focus) {
     if (index>=SLOT_COUNT) return 0;
     Pane *p=&panes[index];

@@ -5,11 +5,19 @@ pub struct Cursor {
     pub text: str = ""
     pub pos: u64 = 0u64
     pub depth: u64 = 0u64
+    pub reject_duplicates: bool = false
     pub offset: Option<u64> = .None
 }
 
 pub fn parse(text: str) -> Value fails { Error } {
     let p = Cursor { text: text.clone() }
+    parse_document(mut p, "")?
+}
+
+// Persistent documents must not silently lose a duplicate preference or
+// schema version. Interactive JSON tools retain their last-value semantics.
+pub fn parse_storage(text: str) -> Value fails { Error } {
+    let p = Cursor { text: text.clone(), reject_duplicates: true }
     parse_document(mut p, "")?
 }
 
@@ -335,6 +343,7 @@ priv fn parse_object(mut p: Cursor, path: str) -> Value fails { Error } {
         let value = parse_value(mut p, child)?
         // Duplicate keys replace the earlier value without changing field order.
         if positions.lookup(key) is .Some(index) {
+            if p.reject_duplicates { fail Error { message: error_at(p, "存储文件含重复字段") } }
             fields[index].value = value
         } else {
             positions.insert(key.clone(), fields.len())

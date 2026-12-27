@@ -10,7 +10,7 @@ test "browsing the strip does not activate requests, clicking a visible close us
     let s = open_test_tabs(24u64, 0u64)
     let scene = ui.Scene.new<Msg>(740.0, 500.0)
     let shell = ui.FakeShell {}
-    let bar = ui.key("root").child("work_tabs")
+    let bar = workspace_root().child("work_tabs")
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
     let tab = tab_button_rect(scene, bar.child("tab_1"))
     let x = tab.x + 30.0
@@ -53,7 +53,7 @@ test "the picker accepts keyboard search and scroll with a thousand tabs at mini
     let scene = ui.Scene.new<Msg>(740.0, 500.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-    let root = ui.key("root").child("work_tabs")
+    let root = workspace_root().child("work_tabs")
     let button = tab_button_rect(scene, root.child("menu"))
     click_test_button(mut scene, mut s, button)
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
@@ -91,7 +91,7 @@ test "the picker accepts keyboard search and scroll with a thousand tabs at mini
 }
 
 test "the tab strip holds its height, labels, dirty markers and close targets across both platforms" {
-    let root = ui.key("root")
+    let root = workspace_root()
     let bar = root.child("work_tabs")
     let request = http_view_id().child("http_request_card")
     let shell = ui.FakeShell {}

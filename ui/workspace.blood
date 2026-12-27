@@ -11,7 +11,7 @@ priv fn workspace_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Pl
         s.work.import_curl = cliptools.take_workspace_curl()
         if !s.work.import_curl.is_empty() { changed = true }
     }
-    if !s.work.import_curl.is_empty() && !tab_dialog_open(s) && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
+    if !s.work.import_curl.is_empty() && !project_popup_open(s) && !tab_dialog_open(s) && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
         !s.api.commit && !s.work.run_pending && !s.suite.active && (s.api.page == .Editor || s.api.page == .Tests || s.api.page == .Library) {
         if s.api.page == .Tests && !s.suite.started { restore_result(mut s) }
         let command = std.mem.take(mut s.work.import_curl)
@@ -25,8 +25,14 @@ priv fn workspace_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Pl
     changed
 }
 
+// Keep the tree, tab bar and editors mounted at the same IDs while a
+// menu is on screen. The scroll offset belongs to the node, not the item.
+priv fn workspace_root() -> ui.Id {
+    ui.key("viewer_root").child("root")
+}
+
 priv fn http_view_id() -> ui.Id {
-    ui.key("root").child("workspace").child("http_view")
+    workspace_root().child("workspace").child("http_view")
 }
 
 priv fn history_keys_active(s: State, width: f32) -> bool {

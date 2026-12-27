@@ -530,6 +530,8 @@ void ct_editor_reading(uint32_t enabled) {
     }
 }
 
+uint32_t ct_editor_detached(void) { return 0; }
+
 uint32_t ct_editor_show(uint32_t index, float x, float y, float w, float h, uint32_t focus) {
     @autoreleasepool {
         if (index >= CTSlotCount || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0) return 0;
@@ -583,6 +585,9 @@ void ct_editor_hide(uint32_t index) {
         view.hidden = YES;
     }
 }
+
+// The window host already dispatches these editors on its own event loop.
+void ct_editor_pump(void) {}
 
 uint32_t ct_editor_dirty(uint32_t index) {
     if (index == CTSecret) return secret.dirty && ![(NSTextView *)secret.currentEditor hasMarkedText];

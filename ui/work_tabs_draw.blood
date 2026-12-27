@@ -182,7 +182,7 @@ priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 }
 
 priv fn tab_hover_hint(mut v: ui.View<Msg>, s: State) {
-    let bar = ui.key("root").child("work_tabs")
+    let bar = workspace_root().child("work_tabs")
     if !v.hover_within(bar) { return }
     let strip = tab_strip(s.tabs, v.width())
     let count = s.tabs.others.len() + 1u64

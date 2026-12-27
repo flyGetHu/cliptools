@@ -98,6 +98,9 @@ pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs
         let text = cliptools.http.read_http_file(file)? ?? return .None
         cliptools.http.read_http_document(text, true)?
     } catch { cliptools.http.HttpStoreError { message } => fail DraftError { message } }
+    if !draft.only_keys(["version", "request", "context", "dirty", "baseline", "timeoutText", "selected", "folder", "active", "others"]) {
+        fail DraftError { message: "草稿含不支持的字段，已保留原文件" }
+    }
     let result = HttpWorkDraft { current: parse_draft(draft)? }
     let invalid = DraftError { message: "标签列表格式异常，已保留原文件" }
     if draft.object_get("active") is .Some(index) {
@@ -105,7 +108,10 @@ pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs
         result.active = std.text.parse_u64(value) ?? fail invalid
         let .Array { items } = draft.object_get("others") ?? fail invalid else { fail invalid }
         if result.active > items.len() { fail invalid }
-        for item in items { result.others.push(parse_draft(item)?) }
+        for item in items {
+            if !item.only_keys(["request", "context", "dirty", "baseline", "timeoutText", "selected", "folder"]) { fail invalid }
+            result.others.push(parse_draft(item)?)
+        }
     } else if draft.object_get("others") is .Some(_) { fail invalid }
     .Some(result)
 }
@@ -152,7 +158,7 @@ pub fn load_json_draft(data_dir: str) -> Option<JsonDraft> needs { std.sys.Fs } 
     let invalid = DraftError { message: "格式异常" }
     let value = try {
         if !std.sys.Fs.exists(file)? { return .None }
-        cliptools.json.parse(std.sys.Fs.read_text(file)?)?
+        cliptools.json.parse_storage(std.sys.Fs.read_text(file)?)?
     } catch {
         std.sys.IoError { .. } => fail DraftError { message: "读取失败" }
         std.Malformed { .. } => fail invalid

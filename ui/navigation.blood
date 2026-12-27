@@ -36,6 +36,10 @@ priv fn handle_escape(mut s: State) {
         s.focus_field_ticks = 2u64
         return
     }
+    if s.confirm_settings_reset {
+        s.confirm_settings_reset = false
+        return
+    }
     if s.confirm_quit {
         s.confirm_quit = false
         return
@@ -103,6 +107,8 @@ priv fn handle_escape(mut s: State) {
         }
         s.feature = s.settings_back_feature
         s.focus_field_ticks = 3u64
+    } else if project_popup_open(s) {
+        close_project_popup(mut s)
     } else if tab_dialog_open(s) {
         work_tab_update(mut s, .Cancel)
     } else if s.api.page != .Editor {
@@ -198,6 +204,7 @@ pub fn esc_action_label(s: State) -> str {
         return "收起"
     }
     if s.help_open { return "关闭快捷键速查" }
+    if s.confirm_settings_reset { return "取消重置设置" }
     if s.confirm_quit { return "取消退出确认" }
     if s.text_view { return if s.text_find_open { "关闭查找" } else { "关闭全文" } }
     if s.image_view is .Some(_) { return "关闭大图" }

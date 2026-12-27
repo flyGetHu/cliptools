@@ -57,7 +57,7 @@ priv fn defaults_for(macos: bool) -> Settings {
 }
 
 pub fn parse_settings(text: str, macos: bool) -> Settings fails { SettingsError } {
-    let value = try { cliptools.json.parse(text)? } catch { cliptools.json.Error { message } =>
+    let value = try { cliptools.json.parse_storage(text)? } catch { cliptools.json.Error { message } =>
         fail SettingsError { message: "设置文件不是有效 JSON：${message}" }
     }
     let settings = defaults_for(macos)
@@ -75,7 +75,8 @@ pub fn parse_settings(text: str, macos: bool) -> Settings fails { SettingsError 
                         }
                     }
                 } else if field.key == "clipboardPaused" {
-                    if field.value is .Bool { value: paused } { settings.paused = paused }
+                    let .Bool { value: paused } = field.value else { fail SettingsError { message: "暂停记录设置无效" } }
+                    settings.paused = paused
                 } else if field.key == "retentionDays" {
                     if field.value is .Number { value: raw } {
                         let days = std.text.parse_i64(raw) ?? 0i64
@@ -131,19 +132,62 @@ pub struct SettingsStore {
     pub load_error: str = ""
 }
 
-pub fn SettingsStore.open(data_dir: str, macos: bool) -> SettingsStore needs { std.sys.Fs } {
-    let path = std.path.join(data_dir, "settings.json")
-    let store = SettingsStore { path, settings: defaults_for(macos), load_error: "" }
-    let loaded = std.sys.Fs.read_text(store.path) ?? ""
-    if loaded.len > 0u64 {
-        let parsed = try { Option.Some(parse_settings(loaded, macos)?) } catch { SettingsError { .. } => .None }
-        if parsed is .Some(value) {
-            store.settings = value
-        } else {
-            store.load_error = "设置文件无效，已使用默认值"
-        }
+// Only a genuinely absent file is a first run. An unreadable preference
+// must never turn a previously paused clipboard into an active one.
+priv fn read_settings(path: str, macos: bool) -> Option<Settings> needs { std.sys.Fs } fails { SettingsError } {
+    let text = try {
+        if !std.sys.Fs.exists(path)? { return .None }
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail SettingsError { message: "无法读取 settings.json" }
+        std.Malformed { .. } => fail SettingsError { message: "settings.json 编码异常" }
     }
+    .Some(parse_settings(text, macos)?)
+}
+
+pub fn SettingsStore.open(data_dir: str, macos: bool) -> SettingsStore needs { std.sys.Fs } {
+    let store = SettingsStore { path: std.path.join(data_dir, "settings.json"), settings: defaults_for(macos) }
+    let loaded = try { read_settings(store.path, macos)? } catch { SettingsError { .. } => {
+        store.settings.paused = true
+        store.load_error = "设置读取失败，已暂停记录。修复 settings.json 后重新读取，或备份并重置。"
+        .None
+    } }
+    if loaded is .Some(value) { store.settings = value }
     store
+}
+
+@derive(Copy, Eq)
+pub enum SettingsRecovery {
+    Reload
+    Reset
+}
+
+// Recheck the file at confirmation time. Never replace a repaired file
+// or an earlier backup. A reset keeps capture paused until an explicit resume.
+pub fn SettingsStore.recover(mut store: SettingsStore, macos: bool, action: SettingsRecovery) needs { std.sys.Fs } fails { SettingsError } {
+    if store.load_error.is_empty() { return }
+    let loaded = try { read_settings(store.path, macos)? } catch { SettingsError { .. } => .None }
+    if loaded is .Some(settings) {
+        store.settings = settings
+    } else {
+        if action is .Reload { fail SettingsError { message: "设置仍不可用，已保持暂停" } }
+        let backup = "${store.path}.damaged"
+        try {
+            if std.sys.Fs.exists(backup)? { fail SettingsError { message: "请先移走已有的 settings.json.damaged 备份" } }
+            if std.sys.Fs.exists(store.path)? {
+                let bytes = std.sys.Fs.read(store.path)?
+                std.sys.Fs.write_atomic(backup, bytes)?
+            }
+        } catch {
+            std.sys.IoError { .. } => fail SettingsError { message: "无法备份设置，未重置" }
+            _ => ?
+        }
+        let next = defaults_for(macos)
+        next.paused = true
+        write_settings(store.path, next)?
+        store.settings = next
+    }
+    store.load_error = ""
 }
 
 pub fn SettingsStore.get(store: SettingsStore) -> Settings {
@@ -158,6 +202,12 @@ priv fn write_settings(path: str, settings: Settings) needs { std.sys.Fs } fails
     let _ = outcome
 }
 
+priv fn SettingsStore.commit(mut store: SettingsStore, move next: Settings) needs { std.sys.Fs } fails { SettingsError } {
+    if !store.load_error.is_empty() { fail SettingsError { message: "请先恢复设置，原文件已保留" } }
+    write_settings(store.path, next)?
+    store.settings = next
+}
+
 pub fn SettingsStore.set_hotkey(mut store: SettingsStore, target: HotkeyTarget, shortcut: str) needs { std.sys.Fs } fails { SettingsError } {
     let next = store.settings.clone()
     match target {
@@ -165,21 +215,18 @@ pub fn SettingsStore.set_hotkey(mut store: SettingsStore, target: HotkeyTarget, 
         .Json => next.json_hotkey = shortcut.clone()
         .Http => next.http_hotkey = shortcut.clone()
     }
-    write_settings(store.path, next)?
-    store.settings = next
+    store.commit(next)?
 }
 
 pub fn SettingsStore.set_paste_gesture(mut store: SettingsStore, gesture: PasteGesture) needs { std.sys.Fs } fails { SettingsError } {
     let next = store.settings.clone()
     next.paste_gesture = gesture
-    write_settings(store.path, next)?
-    store.settings = next
+    store.commit(next)?
 }
 
 pub fn SettingsStore.save_capture(mut store: SettingsStore, paused: bool, days: i64) needs { std.sys.Fs } fails { SettingsError } {
     let next = store.settings.clone()
     next.paused = paused
     next.retention_days = days
-    write_settings(store.path, next)?
-    store.settings = next
+    store.commit(next)?
 }

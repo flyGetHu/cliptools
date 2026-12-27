@@ -88,3 +88,60 @@ test "pause and retention persist, invalid dates never enable cleanup" {
         assert saved.retention_days == 30i64
     }
 }
+
+test "privacy settings distinguish first run from damaged or inaccessible files and refuse preference writes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-pause-recovery")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "settings.json")
+        let first = cliptools.SettingsStore.open(dir, false)
+        assert !first.settings.paused && first.load_error.is_empty()
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(r#"{"clipboardPaused":true}"#))?
+        assert cliptools.SettingsStore.open(dir, true).settings.paused
+        for invalid in ["", "  ", r#"{"clipboardPaused":true,"other":"#, "null",
+            r#"{"clipboardPaused":"false"}"#, r#"{"clipboardPaused":true,"clipboardPaused":false}"#] {
+            std.sys.Fs.write_atomic(file, std.bytes.of_str(invalid))?
+            for mac in [true, false] {
+                let store = cliptools.SettingsStore.open(dir, mac)
+                assert store.settings.paused && !store.load_error.is_empty()
+                assert (try { store.save_capture(false, 7i64)?; false } catch { cliptools.SettingsError { .. } => true })
+                assert (try { store.set_hotkey(.Json, "alt+f7")?; false } catch { cliptools.SettingsError { .. } => true })
+                assert (try { store.set_paste_gesture(.SingleClick)?; false } catch { cliptools.SettingsError { .. } => true })
+                assert store.settings.paused && std.sys.Fs.read_text(file)? == invalid
+            }
+        }
+        std.sys.Fs.remove(file)?
+        std.sys.Fs.make_dir_all(file)?
+        let unreadable = cliptools.SettingsStore.open(dir, false)
+        assert !unreadable.load_error.is_empty() && unreadable.settings.paused
+        assert (try { unreadable.recover(false, .Reset)?; false } catch { cliptools.SettingsError { .. } => true })
+        assert !unreadable.load_error.is_empty()
+    }
+}
+
+test "privacy settings recovery keeps a damaged backup and never silently reactivates capture on reset" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-settings-reset")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let file = std.path.join(dir, "settings.json")
+        let backup = std.path.join(dir, "settings.json.damaged")
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("{"))?
+        let store = cliptools.SettingsStore.open(dir, true)
+        assert (try { store.recover(true, .Reload)?; false } catch { cliptools.SettingsError { .. } => true })
+        assert store.settings.paused && !store.load_error.is_empty()
+        store.recover(true, .Reset)?
+        assert store.settings.paused && store.load_error.is_empty()
+        assert cliptools.SettingsStore.open(dir, true).settings.paused && std.sys.Fs.read_text(backup)? == "{"
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("broken"))?
+        let again = cliptools.SettingsStore.open(dir, true)
+        assert (try { again.recover(true, .Reset)?; false } catch { cliptools.SettingsError { .. } => true })
+        assert std.sys.Fs.read_text(backup)? == "{" && std.sys.Fs.read_text(file)? == "broken"
+        let repaired = r#"{"clipboardPaused":true,"retentionDays":30}"#
+        std.sys.Fs.write_atomic(file, std.bytes.of_str(repaired))?
+        again.recover(true, .Reset)?
+        assert again.settings.paused && again.settings.retention_days == 30i64
+        assert std.sys.Fs.read_text(file)? == repaired
+    }
+}
