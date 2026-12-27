@@ -97,7 +97,7 @@ def round_trip(env, wayland):
     with server(UnexpectedConnection) as base:
         edit_tree(env, wayland, base)
     assert not contacted.is_set(), "preparing or reopening a request contacted the server"
-    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, rename and no send")
+    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 updates, rename and no send")
 
 
 def edit_tree(env, wayland, base):
@@ -113,11 +113,24 @@ def edit_tree(env, wayland, base):
     original = "shop/orders/initial"
     tool(BINARY, env, "save_request", {"path": original, "request": {
         "method": "GET", "url": base + "/initial"}})
+    updates = Path(env["CLIPTOOLS_DATA_DIR"]) / "updates.txt"
     for restart in (False, True):
+        if restart:
+            # A fresh cached result must not trigger another network check on launch.
+            cached = f"1 daily {time.time_ns() // 1_000_000} v65535.65535.65535\n"
+            updates.write_text(cached)
         with running([BINARY, "--http-window"], env) as app:
             target = wait_for(window, app, "visible desktop")
             input_event("windowfocus", target)
             wait_for_tree(app)
+            if restart:
+                input_event("key", "F1")
+                assert updates.read_text() == cached
+                input_event("mousemove", 830, 293, "sleep", ".15", "click", 1)
+                wait_for(lambda: updates.read_text() == "1 manual\n", app, "turn off daily release checks")
+                input_event("key", "Escape")
+            else:
+                assert not updates.exists()
             input_event("mousemove", 490, 97, "sleep", ".15", "click", 1)
             if not restart:
                 library = Path(env["CLIPTOOLS_DATA_DIR"]) / "http_library.json"
@@ -145,7 +158,7 @@ def exercise():
             root = Path(directory)
             env = dict(os.environ, HOME=directory, XDG_CONFIG_HOME=str(root / "config"),
                        XDG_DATA_HOME=str(root / "local"), XDG_CACHE_HOME=str(root / "cache"),
-                       XDG_RUNTIME_DIR=directory, CLIPTOOLS_DATA_DIR=str(root / "app"),
+                       XDG_RUNTIME_DIR=directory, CLIPTOOLS_DATA_DIR=str(root / "app"), GH_CONFIG_DIR=str(root / "gh"),
                        GDK_BACKEND=backend, GDK_SCALE="1", GSETTINGS_BACKEND="memory", NO_AT_BRIDGE="1")
             for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS", "CLIPTOOLS_VAULT_TOKEN"):
                 env.pop(key, None)

@@ -39,6 +39,14 @@ python3 scripts/sync_skills.py --check
 
 [GitHub Actions](.github/workflows/ci.yml) 在发往 `main` 的 PR、手动运行和推送 `vX.Y.Z` 标签时执行三端验收。通过后可在运行页的 Artifacts 下载 Windows x64 便携包和安装器、macOS arm64 DMG、Linux x86_64 压缩包及校验清单。版本标签的三端任务全部通过后，还会自动[发布 GitHub Release](.github/workflows/release.yml)，在[发布页](https://github.com/flyGetHu/cliptools/releases)保留四个分发包、同名构建清单和 `SHA256SUMS.txt`。详见[标签发布流程](docs/playbook/build.md#标签发布流程)。
 
+### 检查更新
+
+从 0.2.31 开始，在任一桌面窗口按 `F1`，点「检查更新」或「发布页」。macOS 和 Windows 也可以从主面板设置进入。默认仅手动检查。打开「每天通过 GitHub CLI 检查更新」时会检查一次，之后在应用运行期间每隔 24 小时检查一次。关掉开关会取消正在进行的检查。macOS 和 Windows 由主面板负责定时检查，Linux 从 API 窗口的 `F1` 开启。
+
+这是私有仓库。检查更新需要安装 [GitHub CLI](https://cli.github.com/) 并通过 `gh auth login --hostname github.com` 登录有仓库读取权限的账户。支持标准安装位置，包括 Apple Silicon 的 Homebrew。程序只查询最新正式版的标签，不接收或保存 GitHub 令牌。没有 CLI 时可直接打开[发布页](https://github.com/flyGetHu/cliptools/releases/latest)，在浏览器登录有权限的账号。
+
+发现更高版本后，帮助入口显示「有新版」。点「下载新版」进入发布页，选择对应平台的包，核对 `SHA256SUMS.txt` 后保存工作、退出旧版并安装。程序不会后台下载、自动替换或重启。`v0.2.30` 是补发的原始构建，第一次升级需要手动下载。
+
 ### macOS
 
 目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.24、Xcode Command Line Tools 16.3 或更高版本以及 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
@@ -322,6 +330,7 @@ ui/
   draw_clipboard.blood    剪贴板视图
   draw_json.blood         JSON 视图
   draw_http.blood         HTTP 视图
+  releases.blood          正式版检查、每日提醒与更新设置
   run.blood               Runner 主循环、服务副作用、定时器、托盘、快捷键注册
   widgets.blood           文本/输入框/按钮辅助
 scripts/verify.py         当前系统的共享检查、原生构建与自动化验收

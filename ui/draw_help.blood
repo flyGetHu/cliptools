@@ -46,6 +46,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                     action_button(mut v, "help_close", "关闭  Esc", .Ghost, false, .ToggleHelp, s.dark_mode)
                 })
                 v.scroll("help_${topic}", ui.Box { w: .Fill, max_h, gap: 4.0 }, { mut v =>
+                    release_controls(mut v, s)
                     if s.workspace {
                         api_help(mut v, s, t)
                     } else {
@@ -57,10 +58,12 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                             help_row(mut v, "back", "快捷键速查 / 逐层返回", "F1  /  Esc", t)
                         }
                     }
-                    help_group(mut v, "global", "全局唤起", t)
-                    help_row(mut v, "clip", "剪贴板", global_hint(s.macos, saved.clipboard_hotkey), t)
-                    help_row(mut v, "json", "JSON", global_hint(s.macos, saved.json_hotkey), t)
-                    help_row(mut v, "http", "API 调试", global_hint(s.macos, saved.http_hotkey), t)
+                    if !s.linux {
+                        help_group(mut v, "global", "全局唤起", t)
+                        help_row(mut v, "clip", "剪贴板", global_hint(s.macos, saved.clipboard_hotkey), t)
+                        help_row(mut v, "json", "JSON", global_hint(s.macos, saved.json_hotkey), t)
+                        help_row(mut v, "http", "API 调试", global_hint(s.macos, saved.http_hotkey), t)
+                    }
                 })
             })
         })
