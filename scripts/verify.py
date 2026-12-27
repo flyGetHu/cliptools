@@ -33,6 +33,7 @@ def commands(system, shared):
     yield [PYTHON, "tests/test_verify.py"]
     yield [PYTHON, "tests/test_build.py"]
     yield [PYTHON, "tests/test_ci.py"]
+    yield [PYTHON, "tests/test_native_workspace.py"]
     yield [PYTHON, "tests/grpc_frames.py"]
     if system == "Linux":
         yield [PYTHON, "tests/linux/adapter.py"]
@@ -42,7 +43,9 @@ def commands(system, shared):
         return
     yield ["blood", "check"]
     yield ["blood", "lint"]
-    if system == "Linux" and not shared:
+    if system == "Windows":
+        yield [PYTHON, "scripts/windows.py", "test"]
+    elif system == "Linux" and not shared:
         yield [PYTHON, "scripts/linux.py", "test", "cliptools", "--fail-fast"]
     else:
         yield ["blood", "test", "--fail-fast"]

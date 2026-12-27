@@ -8,14 +8,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-from scripts import artifacts, linux
+from scripts import artifacts, linux, native_workspace
 
 LOCK = (ROOT / "package.lock").read_text()
 
 
 class AdapterTest(unittest.TestCase):
     def test_dependency_drift(self):
-        paths = linux.locked_paths(LOCK)
+        paths = native_workspace.locked_paths(LOCK)
         self.assertEqual(len(paths), 12)
         block = re.search(r"LockedDep\s*\{[^{}]*\}", LOCK)[0]
         for label, text in [
@@ -28,7 +28,7 @@ class AdapterTest(unittest.TestCase):
             ("reused digest", LOCK.replace(paths[0][0], paths[1][0])),
         ]:
             with self.subTest(label), self.assertRaises(SystemExit):
-                linux.locked_paths(text)
+                native_workspace.locked_paths(text)
 
     def test_replacement_count_checked_before_write(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -36,9 +36,9 @@ class AdapterTest(unittest.TestCase):
             for contents in ("missing", "marker marker"):
                 path.write_text(contents)
                 with self.assertRaises(SystemExit):
-                    linux.replace(path, "marker", "new")
+                    native_workspace.replace(path, "marker", "new")
                 self.assertEqual(path.read_text(), contents)
-            linux.replace(path, "marker", "new", count=2)
+            native_workspace.replace(path, "marker", "new", count=2)
             self.assertEqual(path.read_text(), "new new")
 
     def test_source_set(self):
@@ -49,14 +49,14 @@ class AdapterTest(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            self.assertEqual({str(p) for p in linux.app_sources(root)}, wanted)
+            self.assertEqual({str(p) for p in native_workspace.app_sources(root, "linux")}, wanted)
             (root / "bad.blood").symlink_to("feature/sub/app.blood")
             with self.assertRaises(ValueError):
-                list(linux.app_sources(root))
+                list(native_workspace.app_sources(root, "linux"))
 
     def test_real_host_leaves_locked_packages_unchanged(self):
-        pkgs = linux.package_cache()
-        locked = [pkgs / digest for digest, _ in linux.locked_paths(LOCK)]
+        pkgs = native_workspace.package_cache()
+        locked = [pkgs / digest for digest, _ in native_workspace.locked_paths(LOCK)]
 
         def snapshot():
             return {p: (p.stat().st_mode, artifacts.digest(p))
@@ -76,7 +76,7 @@ class AdapterTest(unittest.TestCase):
             self.assertIn("-DCT_GTK", (work / "cliptools/package.blood").read_text())
             self.assertNotIn("toolchain:", (work / "cliptools/package.blood").read_text())
             self.assertIn('toolchain: "0.0.24"', (work / "workspace.blood").read_text())
-            for rel in linux.app_sources(ROOT):
+            for rel in native_workspace.app_sources(ROOT, "linux"):
                 if rel != Path("package.blood"):
                     self.assertEqual((ROOT / rel).read_bytes(), (work / "cliptools" / rel).read_bytes())
         self.assertEqual(before, snapshot())

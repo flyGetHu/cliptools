@@ -117,9 +117,10 @@ def compile_runtime(stage, host, source):
     if system == "Linux":
         from scripts import linux
         linux.run_desktop(["build", *host["args"], "-o", str(stage / binary)])
+    elif system == "Windows":
+        run(sys.executable, "scripts/windows.py", "build", stage / binary)
     else:
-        flags = ["--symbols"] if system == "Windows" else []
-        run("blood", "build", "cliptools.main", *flags, "-o", stage / binary)
+        run("blood", "build", "cliptools.main", "-o", stage / binary)
     if system == "Darwin":
         mac_stage(stage, source["version"], "app")
     if system == "Windows":

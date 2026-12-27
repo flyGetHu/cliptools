@@ -4,69 +4,19 @@
 Use a disposable local workspace for the native GTK editor, clipboard and font
 integration. Blood dispatches secondary buttons on X11 and Wayland.
 """
-import json
 import os
 import shlex
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-LOCKED = {"abi", "color", "gpu", "motion", "ui", "ui.app", "ui.authority",
-          "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
-BATCHED = {"pkg/abi", "pkg/ui", "pkg/ui/desktop"}
-
-
-def package_cache():
-    info = json.loads(subprocess.check_output(["blood", "pkg", "info", "ui", "--json"], cwd=ROOT))
-    if not info.get("cached") or not info.get("cache_path"):
-        raise SystemExit("Run blood pkg fetch before preparing the Linux workspace")
-    return Path(info["cache_path"]).parent
-
-
-def replace(path, old, new, count=1):
-    contents = path.read_text()
-    if not old or contents.count(old) != count:
-        raise SystemExit(f"Review the Linux host adapter for {path.name} before updating Blood")
-    updated = contents.replace(old, new)
-    if updated == contents or (new and updated.count(new) < count):
-        raise SystemExit(f"Linux host adaptation failed for {path.name}")
-    path.write_text(updated)
-
-
-def locked_paths(text):
-    blocks = re.findall(r"LockedDep\s*\{([^{}]*)\}", text)
-    if len(blocks) != text.count("LockedDep"):
-        raise SystemExit("Malformed dependency in package.lock")
-    found = {}
-    for block in blocks:
-        def field(key):
-            matches = re.findall(rf'^\s*{key}:\s*"([^"]+)"', block, re.M)
-            if len(matches) != 1:
-                raise SystemExit(f"Missing or duplicate {key} in package.lock")
-            return matches[0]
-        name, path, digest = field("name"), field("path"), field("hash")
-        if name not in LOCKED or name in found or path != "pkg/" + name.replace(".", "/") or not re.fullmatch(
-                "blake3:[0-9a-f]{64}", digest):
-            raise SystemExit(f"Unexpected or duplicate Linux dependency: {name}")
-        found[name] = (digest[7:], path)
-    if found.keys() != LOCKED or len({sha for sha, _ in found.values()}) != len(LOCKED):
-        raise SystemExit("Review the Linux dependency set in package.lock")
-    return sorted(found.values(), key=lambda item: item[1])
-
-
-def app_sources(root):
-    from scripts import artifacts
-    for path in artifacts.source_files(root):
-        rel = path.relative_to(root)
-        if path.suffix == ".blood" or (rel.parts[:2] == ("platform", "linux") and path.suffix in (".c", ".h")) or (
-                rel.parent == Path("platform") and path.suffix == ".h"):
-            yield rel
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT))
+from scripts import native_workspace
+from scripts.native_workspace import replace
 
 
 def desktop(ui):
@@ -120,46 +70,16 @@ float cliptools_scale(uint64_t host) {
             return f'!{lookup}(FC_FAMILY, "{family}", FC_WEIGHT_REGULAR, true, &{face})'
         replace(ui / f"linux/{source}_linux.c", fallback("DejaVu Sans"),
                 fallback("Noto Sans CJK SC") + " &&\n        " + fallback("DejaVu Sans"))
-    manifest = ui / "package.blood"
-    replace(manifest, '    test_deps: [Dep { name: "verify" }]', '')
 
 
 def prepare(work):
-    # Retain dependency paths but omit upstream test batches and test-only dependencies.
-    paths = locked_paths((ROOT / "package.lock").read_text())
-    cache = package_cache()
-    members = ["cliptools"]
-    for digest, path in paths:
-        members.append(path)
-        shutil.copytree(cache / digest, work / path, dirs_exist_ok=True, copy_function=shutil.copyfile,
-                        ignore=shutil.ignore_patterns('*_tests.blood'))
-        manifest = work / path / "package.blood"
-        source = manifest.read_text()
-        if path not in BATCHED:
-            if "batches:" in source:
-                raise SystemExit(f"Unexpected test batches in {path}/package.blood")
-            continue
-        if source.count("    batches:") != 1 or not re.search(r"\n    batches: \[.*\n    \]\s*\}\s*$", source, re.S):
-            raise SystemExit(f"Review test batches in {path}/package.blood")
-        manifest.write_text(source.split("    batches:", 1)[0] + "}\n")
-    desktop(work / 'pkg/ui')
-    app = work / 'cliptools'
-    for rel in app_sources(ROOT):
-        dest = app / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / rel, dest)
-    package = app / 'package.blood'
-    # The temporary workspace owns the pin. Member manifests must not repeat it.
-    from scripts.dependencies import toolchain_pin
-    pin = f'    toolchain: "{toolchain_pin(ROOT)}"'
-    replace(package, pin + "\n", "")
-    replace(package, ', source: .Blood', '', count=3)
-    replace(package, ', allow_callbacks: ["blood_ui_live_relayout_cb"]', '')
+    native_workspace.prepare(work, "linux")
+    desktop(work / "pkg/ui")
+    package = work / "cliptools/package.blood"
     replace(package, 'c_flags: ["-std=c23", "-Wall", "-Wextra"]',
             'c_flags: ["-std=c23", "-Wall", "-Wextra", "-DCT_GTK"]')
     replace(package, 'libs: ["crypto", "curl", "pthread"]',
             'libs: ["crypto", "curl", "pthread", "gtksourceview-4", "gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "X11"]')
-    (work / 'workspace.blood').write_text('Workspace {\n' + pin + '\n    members: [' + ', '.join(f'"{m}"' for m in members) + '] }')
 
 
 def run_desktop(command):
@@ -188,8 +108,6 @@ def run_desktop(command):
 
 
 def main():
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, str(ROOT))
     from scripts import artifacts, build
 
     command = sys.argv[1:]

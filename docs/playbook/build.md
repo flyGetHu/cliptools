@@ -12,6 +12,7 @@
 | 核对本地构建 | `python3 scripts/build.py check` | `py -3 scripts/build.py check` | `python3 scripts/build.py check` |
 
 - 生成 Windows 安装包另用 `.\package.cmd` 或 `py -3 scripts/build.py --installer`，需要 Inno Setup 6。`-BuildOnly` 生成已嵌入资源的 EXE，`-PortableOnly` 生成便携包。旧的 `-NoBump` 仍可传入。`-GrpcOnly` 会完整重建匹配的 EXE，停止向 `-GrpcTargetPath` 指定的未知程序原位注入助手。
+- Windows 的 Blood 0.0.24 会检查外部 C 源码预处理后的每一行，Windows SDK 头文件中的内联汇编也可能导致拒绝链接。[Windows 入口](../../scripts/windows.py)和 Linux 共用[临时工作区](../../scripts/native_workspace.py)，按 `package.lock` 取出已校验的官方包作为成员。Windows 保留原始 C 文件和编译器头文件。升级时同步复核 `BLOOD_COMMIT` 与锁定依赖集合，运行 `python3 tests/test_native_workspace.py` 并在 Windows 实际构建。
 - Mac 保留 `bash installer/macos/build-app.sh [--dmg]` 入口。应用采用临时签名，签名和磁盘映像分别验证。对外分发前还需要按目标渠道检查签名、公证和权限。
 - Linux 保留 `python3 scripts/linux.py` 入口。自定义 `build … -o 路径` 时使用独立的输出目录。`build/cliptools` 是本地启动脚本，直接执行清单指定套件内的原生程序，`build/cliptools-grpc` 是配套助手副本。升级自使用符号链接的旧构建时，先运行一次 `python3 scripts/linux.py` 切换入口。跨机优先传 tar.gz，包含主程序、助手、Go 及模块许可、Blood 许可和说明。目标机仍需兼容的动态库和图形环境。
 - 复用上次完整构建时给打包命令加 `--skip-build`，旧 Windows 入口用 `-SkipBuild`。程序先核对源码、平台、架构、构建参数、工具版本和既有文件，再复制整套运行文件打包。源码或依赖有变化、助手或符号损坏、缺少清单时，去掉跳过参数重新构建。

@@ -53,7 +53,7 @@ class BuildTest(unittest.TestCase):
         write(stage / "grpc-notices.txt", b"licenses")
 
     def compiler(self, *cmd):
-        if cmd[1] == "build":
+        if cmd[1:3] == ("scripts/windows.py", "build"):
             path = cmd[-1]
             write(path, b"raw-" + self.generation)
             self.hit("main")

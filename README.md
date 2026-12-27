@@ -64,8 +64,8 @@ py -3 scripts/verify.py
 ./build/cliptools.exe
 ```
 
-- 需要 Blood 0.0.24（含 Clang / Windows SDK 链接环境）。
-- 构建 gRPC 组件需要 Go 1.26。`.\package.cmd -BuildOnly` 构建主程序并嵌入客户端和第三方许可。单独执行 `blood build` 后可以调试其余功能。`package.cmd` 已包含这一步，用户无需安装 Go 或 protoc。
+- 需要 Blood 0.0.24、Clang 和 Windows SDK 链接环境。CI 使用 Windows Server 2025 的 x64 工具链。
+- 构建 gRPC 组件需要 Go 1.26。`.\package.cmd -BuildOnly` 构建主程序并嵌入客户端和第三方许可。Windows 使用[临时工作区](scripts/windows.py)编译，保留完整的系统头文件和调试符号。用户运行分发包无需安装 Go 或 protoc。
 - 构建产物是 Windows GUI 子系统程序，启动时不会弹出终端/控制台窗口（`win_clipboard.c` 的 `.drectve` 指定 `/subsystem:windows` + `mainCRTStartup`）。
 - 依赖固定在 `package.lock`；首次构建如本机没有缓存会按 `.Blood` 源拉取官方包。
 - 默认数据目录：`%APPDATA%\com.flygethu.cliptools`，包含 `settings.json`、`history.json` + `blobs/`、`http_library.json`、`http_history.json`、`http_draft.json`、`json_draft.json`。首次使用时历史和草稿为空。旧版 HTTP 明文历史和草稿也可读取。
@@ -280,6 +280,8 @@ scripts/build.py         三端统一构建、显式版本变更、打包和清�
 scripts/dependencies.py  核对 Blood 版本和锁定依赖
 scripts/ci.py            安装固定工具链、核对标签和收集分发包
 scripts/artifacts.py     源码摘要、构建目录锁、成套切换和失败回滚
+scripts/native_workspace.py  核对官方依赖来源和版本，组装临时桌面工作区
+scripts/windows.py       Windows 原生链接检查、全量测试和带符号构建
 scripts/linux.py         使用锁定的 Blood Linux 桌面依赖构建
 platform/mac/            AppKit、剪贴板、编辑器、IPC、钥匙串及网络适配
 tests/macos/             原生集成测试与协议回环

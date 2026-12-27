@@ -47,6 +47,9 @@ class VerificationTest(unittest.TestCase):
                 self.assertEqual(shared[-1], ["bash", "tests/macos/run.sh", "--shared"])
                 self.assertEqual(desktop[-1], ["bash", "tests/macos/run.sh"])
             elif system == "Windows":
+                for steps in (shared, desktop):
+                    self.assertIn([sys.executable, "scripts/windows.py", "test"], steps)
+                    self.assertNotIn(["blood", "test", "--fail-fast"], steps)
                 package = next(step for step in desktop if "package.cmd" in step)
                 self.assertEqual(package[-2:], ["-PortableOnly", "-NoBump"])
                 self.assertLess(desktop.index(package), desktop.index([sys.executable, "tests/windows/portable.py"]))
