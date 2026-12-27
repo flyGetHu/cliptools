@@ -108,7 +108,9 @@ priv fn handle_escape(mut s: State) {
         s.feature = s.settings_back_feature
         s.focus_field_ticks = 3u64
     } else if project_popup_open(s) {
-        close_project_popup(mut s)
+        if s.tree.popup.step == .Move && !s.api.location_filter.is_empty() && !s.tree.popup.stale {
+            api_update(mut s, .LocationFilter { value: "" })
+        } else { project_update(mut s, .Cancel) }
     } else if tab_dialog_open(s) {
         work_tab_update(mut s, .Cancel)
     } else if s.api.page == .Save && s.api.save_choose && !s.api.location_filter.is_empty() {

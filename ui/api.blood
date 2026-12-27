@@ -222,6 +222,7 @@ priv fn apply_form(mut s: State) {
 }
 
 priv fn api_update(mut s: State, move action: ApiMsg) {
+    if s.tree.popup.step == .Move && (s.tree.popup.stale || s.api.commit) { return }
     s.api.error = ""
     s.http_method_open = false
     match move action {
@@ -314,11 +315,15 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         .LocationFilter { value } => {
             s.api.location_filter = value
             s.api.location_cursor.reset()
+            if s.tree.popup.step == .Move && s.api.location_filter.trim().is_empty() {
+                s.api.location_cursor = location_cursor(s.tree.popup.locations, parent_folder(s.tree.popup.path))
+            }
             if s.api.location_filter.is_empty() { s.focus_field_ticks = 2u64 }
         }
         .LocationSelect { index, count, rows } => {
             s.api.location_cursor.visible = rows
             s.api.location_cursor.select(index, count)
+            if s.tree.popup.step == .Move { s.focus_field_ticks = 2u64 }
         }
         .LocationScroll { points, count, rows } => {
             s.api.location_cursor.visible = rows

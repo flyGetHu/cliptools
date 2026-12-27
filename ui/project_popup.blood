@@ -1,7 +1,7 @@
 namespace cliptools.ui
 
 @derive(Copy, Eq)
-pub enum ProjectStep { Closed, Menu, Create, Rename, Delete }
+pub enum ProjectStep { Closed, Menu, Create, Rename, Move, Delete }
 
 pub struct ProjectPopup {
     pub step: ProjectStep = .Closed
@@ -10,6 +10,8 @@ pub struct ProjectPopup {
     pub request: bool = false
     pub stale: bool = false
     pub highlighted: Option<u64> = .None
+    // Frozen with the reviewed library until this popup is dismissed.
+    pub locations: Vec<str> = []
     pub name: str = ""
     pub x: f32 = 0.0
     pub y: f32 = 0.0
@@ -19,6 +21,8 @@ pub enum ProjectMsg {
     Show { path: str, x: f32, y: f32 }
     Create { parent: str }
     Rename { path: str }
+    Move
+    MoveHere { folder: str }
     Delete { path: str }
     Name { value: str }
     Highlight { index: u64 }
@@ -30,10 +34,42 @@ priv fn project_popup_open(s: State) -> bool {
 }
 
 priv fn close_project_popup(mut s: State) {
+    if s.tree.popup.step == .Move { s.api.location_filter = "" }
     s.tree.popup = ProjectPopup {}
     s.api.error = ""
     s.work.focus_tree = s.api.page == .Editor && !s.tree.search.is_empty()
     s.focus_field_ticks = 2u64
+}
+
+// A move must not change the environment or nest a folder inside itself.
+priv fn move_locations(lib: cliptools.http.Library, source: str) -> Vec<str> {
+    let project = project_name(source)
+    let prefix = "$source/"
+    let paths: Vec<str> = []
+    for path in location_matches(lib, "") {
+        if project_name(path) == project && path != source && !path.starts_with(prefix) {
+            paths.push(path.clone())
+        }
+    }
+    paths
+}
+
+priv fn move_matches(p: ProjectPopup, query: str) -> Vec<str> {
+    let filter = std.text.lower(query.trim())
+    if filter.is_empty() { return p.locations.clone() }
+    let paths: Vec<str> = []
+    for path in p.locations {
+        if cliptools.match_position(path, filter) is .Some(_) { paths.push(path.clone()) }
+    }
+    paths
+}
+
+priv fn move_problem(lib: cliptools.http.Library, source: str, folder: str) -> str {
+    if folder.is_empty() { return "请选择目标位置" }
+    if folder == parent_folder(source) { return "已经在这个位置" }
+    let path = "$folder/${file_basename(source)}"
+    if !cliptools.http.valid_library_path(path) { return "目标路径过长，请选择其他位置" }
+    occupied_path(lib, path)
 }
 
 priv fn delete_reason(lib: cliptools.http.Library, path: str) -> str {
@@ -91,6 +127,26 @@ priv fn project_update(mut s: State, move action: ProjectMsg) {
         .Show { path, x, y } => set_project_popup(mut s, .Menu, path, x, y)
         .Create { parent } => set_project_popup(mut s, .Create, parent, 0.0, 0.0)
         .Rename { path } => set_project_popup(mut s, .Rename, path, 0.0, 0.0)
+        .Move => {
+            if popup.step != .Menu || !popup.path.contains("/") { return }
+            if !popup.request && !s.api.library.folders.contains(popup.path) && delete_reason(s.api.library, popup.path).is_empty() { return }
+            let paths = move_locations(s.api.library, popup.path)
+            let current = parent_folder(popup.path)
+            s.tree.popup.step = .Move
+            s.api.location_filter = ""
+            s.api.location_cursor = location_cursor(paths, current)
+            s.tree.popup.locations = paths
+            s.focus_field_ticks = 2u64
+        }
+        .MoveHere { folder } => {
+            if popup.step != .Move { return }
+            if !popup.locations.contains(folder) { return }
+            let problem = move_problem(s.api.library, popup.path, folder)
+            if !problem.is_empty() { s.api.error = problem; return }
+            s.api.original = popup.path.clone()
+            s.api.path = "$folder/${file_basename(popup.path)}"
+            s.api.commit = true
+        }
         .Delete { path } => set_project_popup(mut s, .Delete, path, 0.0, 0.0)
         .Name { value } => { s.tree.popup.name = value; s.api.error = "" }
         .Highlight { index } => if popup.step == .Menu { s.tree.popup.highlighted = .Some(index) }

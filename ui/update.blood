@@ -518,7 +518,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if id.is_none() { s.focus_field_ticks = 0u64 }
             id
         } else if project_popup_open(s) {
-            ui.key("viewer_root").child("project_popup").child("place").child("card").child("name")
+            let card = ui.key("viewer_root").child("project_popup").child("place").child("card")
+            if s.tree.popup.step == .Move { card.child("filter").child("search") } else { card.child("name") }
         } else if s.tabs.menu.open {
             tab_search_id()
         } else if s.work.focus_tree && s.api.page == .Editor {

@@ -74,12 +74,15 @@ priv fn location_matches(lib: cliptools.http.Library, query: str) -> Vec<str> {
 priv fn open_locations(mut s: State) {
     s.api.save_choose = true
     s.api.location_filter = ""
-    s.api.location_cursor.reset()
-    let paths = location_matches(s.api.library, "")
-    for i in 0u64..paths.len() {
-        if paths[i] == s.api.save_to { s.api.location_cursor.index = i; break }
-    }
+    s.api.location_cursor = location_cursor(location_matches(s.api.library, ""), s.api.save_to)
     s.focus_field_ticks = 2u64
+}
+
+priv fn location_cursor(paths: Vec<str>, current: str) -> ListCursor {
+    for i in 0u64..paths.len() {
+        if paths[i] == current { return ListCursor { index: i } }
+    }
+    ListCursor {}
 }
 
 priv fn close_locations(mut s: State) {
@@ -107,15 +110,21 @@ priv fn location_label(path: str, cells: u64) -> str {
     fit_line("${prefix}${tail}", cells)
 }
 
-priv fn location_keys(mut v: ui.View<Msg>, paths: Vec<str>, cursor: ListCursor) {
-    let count = paths.len()
-    if count == 0u64 { return }
+priv fn location_filter(mut v: ui.View<Msg>, t: ui.Theme, query: str, hint: str, count: u64, cursor: ListCursor, move accept: Msg) {
     let rows = cursor.visible
-    let prev = if cursor.index == 0u64 { count - 1u64 } else { cursor.index - 1u64 }
-    let next = if cursor.index + 1u64 == count { 0u64 } else { cursor.index + 1u64 }
-    v.on_key(ui.KeyIn.Up, ui.Mods {}, .Api { action: .LocationSelect { index: prev, count, rows } })
-    v.on_key(ui.KeyIn.Down, ui.Mods {}, .Api { action: .LocationSelect { index: next, count, rows } })
-    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .SaveTo { folder: paths[cursor.index].clone() } })
+    v.stack("filter", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }, { mut v =>
+        let empty = query.is_empty()
+        let spec = search_spec(mut v, t, empty, 34.0)
+        v.field("search", hint, query, spec, |move value| .Api { action: .LocationFilter { value } })
+        if count > 0u64 {
+            let prev = if cursor.index == 0u64 { count - 1u64 } else { cursor.index - 1u64 }
+            let next = if cursor.index + 1u64 == count { 0u64 } else { cursor.index + 1u64 }
+            v.on_key(ui.KeyIn.Up, ui.Mods {}, .Api { action: .LocationSelect { index: prev, count, rows } })
+            v.on_key(ui.KeyIn.Down, ui.Mods {}, .Api { action: .LocationSelect { index: next, count, rows } })
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, accept.clone())
+        }
+        search_controls(mut v, t, empty, .Api { action: .LocationFilter { value: "" } })
+    })
 }
 
 priv fn draw_locations(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
@@ -126,31 +135,39 @@ priv fn draw_locations(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let cursor = api.location_cursor
     cursor.visible = rows
     cursor.fit(count)
-    v.stack("filter", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }, { mut v =>
-        let empty = api.location_filter.is_empty()
-        let spec = search_spec(mut v, t, empty, 34.0)
-        v.field("search", "搜索项目或文件夹", api.location_filter, spec, |move value| .Api { action: .LocationFilter { value } })
-        location_keys(mut v, paths, cursor)
-        search_controls(mut v, t, empty, .Api { action: .LocationFilter { value: "" } })
-    })
+    let accept = if count == 0u64 { Msg.Noop } else { Msg.Api { action: .SaveTo { folder: paths[cursor.index].clone() } } }
+    location_filter(mut v, t, api.location_filter, "搜索项目或文件夹", count, cursor, move accept)
     v.row("summary", ui.Box { w: .Fill, align: .Center }, { mut v =>
         let hint = if count == 0u64 { "未找到位置，试试其他名称" } else { "${cursor.index + 1u64} / ${count}    ↑ ↓ 选择，Enter 确认位置" }
         small_label(mut v, "hint", hint, t)
         v.spacer("gap", .Fill, .Hug)
         api_button(mut v, "project", "新建项目", .Secondary, .SaveTo { folder: "" }, s.dark_mode)
     })
+    location_rows(mut v, s, t, paths, cursor, api.save_to, SAVE_SHEET_WIDTH)
+}
+
+priv fn location_rows(mut v: ui.View<Msg>, s: State, t: ui.Theme, paths: Vec<str>, cursor: ListCursor, current: str, width: f32) {
+    let count = paths.len()
+    let rows = cursor.visible
     v.col("locations", ui.Box { w: .Fill, h: .Fixed { pt: rows.to_f32() * LOCATION_ROW_HEIGHT } }, { mut v =>
+        if count == 0u64 && s.tree.popup.step == .Move {
+            small_label(mut v, "none", "未找到位置，试试其他名称", t)
+        }
         let end = std.num.min(count, cursor.first + rows)
         for i in cursor.first..end {
             let path = paths[i]
             let st = row_ink(mut v, t, i == cursor.index)
             v.row("location_${path}", ui.Box { w: .Fill, h: .Fixed { pt: LOCATION_ROW_HEIGHT }, gap: 8.0, align: .Center, style: st }, { mut v =>
-                v.on_click(.Api { action: .SaveTo { folder: path.clone() } })
+                if s.tree.popup.step == .Move { v.on_click(.Api { action: .LocationSelect { index: i, count, rows } }) }
+                else { v.on_click(.Api { action: .SaveTo { folder: path.clone() } }) }
                 icon(mut v, .Folder, accent_ink(s.dark_mode))
                 let style = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
-                let room = (std.num.max(160.0f32, std.num.min(v.width(), SAVE_SHEET_WIDTH) - 148.0) / 8.0).to_u64()
+                let room = (std.num.max(160.0f32, std.num.min(v.width(), width) - 148.0) / 8.0).to_u64()
                 v.text_box("name", location_label(path, room), .Fill, .Fixed { pt: 20.0 }, style)
-                if path == api.save_to { icon(mut v, .Check, accent_ink(s.dark_mode)) }
+                if path == current {
+                    if s.tree.popup.step == .Move { small_label(mut v, "current", "当前位置", t) }
+                    else { icon(mut v, .Check, accent_ink(s.dark_mode)) }
+                }
             })
             v.describe(if i == cursor.index { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, path.clone())
         }

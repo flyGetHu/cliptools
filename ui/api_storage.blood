@@ -159,13 +159,16 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
     if !s.api.load_error.is_empty() { library_error(s.api.load_error)? }
     let lib = s.api.library.clone()
     let popup = s.tree.popup.step
-    let inline_edit = popup == .Rename || popup == .Create || popup == .Delete
+    let inline_edit = popup == .Rename || popup == .Create || popup == .Move || popup == .Delete
     let origin = s.api.page
     let page = if popup == .Delete { ApiPage.Remove }
         else if inline_edit { ApiPage.Folder } else { origin }
     match page {
         .Save => write_entry(s, mut lib)?
-        .Folder => folder_change(s.api, mut lib)?
+        .Folder => {
+            folder_change(s.api, mut lib)?
+            if popup == .Move { keep_parent(mut lib, s.api.original) }
+        }
         .Environment => set_environment(s.api, mut lib)?
         .EditEnv => set_environment(s.api, mut lib)?
         .Remove => remove_item(s.api, mut lib)?
@@ -204,6 +207,11 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
         }
         if inline_edit {
             s.api.page = origin
+            if popup == .Move {
+                let parent = parent_folder(path)
+                reveal_folder(mut s.tree, parent)
+                if origin == .Editor && s.api.loaded.path == path { s.api.folder = parent }
+            }
             if popup == .Create {
                 reveal_folder(mut s.tree, path)
                 if origin == .Library {
@@ -260,7 +268,8 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
     }
     if inline_edit {
         close_project_popup(mut s)
-        s.http_message = if popup == .Delete { "已从项目库删除" } else if popup == .Rename { "已重命名" } else { "已创建" }
+        s.http_message = if popup == .Delete { "已从项目库删除" } else if popup == .Rename { "已重命名" }
+            else if popup == .Move { "已移到 ${location_label(parent_folder(s.api.path), 32u64)}" } else { "已创建" }
     }
     schedule_http_draft(mut s)
     s.api.env = cliptools.http.Environment {}
