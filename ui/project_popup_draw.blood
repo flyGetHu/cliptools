@@ -34,46 +34,71 @@ priv fn project_more(mut v: ui.View<Msg>, path: str, t: ui.Theme, count: u64) {
     v.describe(ui.SELECTABLE, "$path 的更多操作")
 }
 
-priv fn project_option(mut v: ui.View<Msg>, key: str, label: str, move action: ProjectMsg, dark: bool) {
+priv struct ProjectOption {
+    key: str
+    label: str
+    action: ProjectMsg
+}
+
+priv fn project_option(mut v: ui.View<Msg>, option: ProjectOption, selected: bool, dark: bool) {
     let t = panel_theme(dark)
+    let tint = ui.Color.over_srgb(t.surface, t.accent, 0.12)
     let st = v.style(ui.Style {
-        color: .Some(if key == "delete" { ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0) } else { t.text })
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.12)), pressed_bg: .Some(t.border)
-        pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, focus_for: v.scope_id().child(key)
+        color: .Some(if option.key == "delete" { ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0) } else { t.text })
+        bg: .Some(if selected { tint } else { ui.Color.clear() })
+        hover_bg: .Some(tint), pressed_bg: .Some(t.border)
+        pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, focus_for: v.scope_id().child(option.key)
         font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Left)
     })
-    v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, st, .Project { action })
-    v.describe(ui.SELECTABLE, label.clone())
+    v.button_box(option.key, option.label, .Fill, .Fixed { pt: 30.0 }, st, .Project { action: option.action.clone() })
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, option.label.clone())
+}
+
+priv fn menu_rule(mut v: ui.View<Msg>, t: ui.Theme) {
+    let rule = v.style(ui.Style { bg: .Some(t.border) })
+    v.rect("divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
 }
 
 priv fn draw_project_menu(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let p = s.tree.popup
-    let dark = s.dark_mode
     let path = p.path
-    if path.is_empty() {
-        project_option(mut v, "project", "新建项目", .Create { parent: "" }, dark)
-        return
-    }
-    let target = file_basename(path)
-    small_label(mut v, "target", fit_line(target, 25u64), t)
-    if p.request {
-        project_option(mut v, "open", "打开请求", .Open, dark)
-    } else {
-        project_option(mut v, "new", "新建请求", .New, dark)
-        project_option(mut v, "folder", "新建文件夹", .Create { parent: path.clone() }, dark)
-        let cases = for entry in s.api.library.entries {
-            if entry.path.starts_with("$path/") { break true }
-        } else { false }
-        if cases { project_option(mut v, "batch", "批量测试…", .Review, dark) }
-    }
-    project_option(mut v, "rename", "重命名", .Rename { path: path.clone() }, dark)
-    let rule = v.style(ui.Style { bg: .Some(t.border) })
-    v.rect("divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
+    let options: Vec<ProjectOption> = []
     let label = if p.request { "删除请求…" } else if path.contains("/") { "删除文件夹…" } else { "删除项目…" }
-    let reason = if p.request { "" } else { delete_reason(s.api.library, path) }
-    if reason.is_empty() { project_option(mut v, "delete", label, .Delete { path: path.clone() }, dark) }
-    else {
-        action_button(mut v, "delete", label, .Ghost, true, .Noop, dark)
+    let reason = if p.request || path.is_empty() { "" } else { delete_reason(s.api.library, path) }
+    if path.is_empty() {
+        options.push(ProjectOption { key: "project", label: "新建项目", action: .Create { parent: "" } })
+    } else {
+        small_label(mut v, "target", fit_line(file_basename(path), 25u64), t)
+        if p.request {
+            options.push(ProjectOption { key: "open", label: "打开请求", action: .Open })
+        } else {
+            options.push(ProjectOption { key: "new", label: "新建请求", action: .New })
+            options.push(ProjectOption { key: "folder", label: "新建文件夹", action: .Create { parent: path.clone() } })
+            for entry in s.api.library.entries {
+                if entry.path.starts_with("$path/") {
+                    options.push(ProjectOption { key: "batch", label: "批量测试…", action: .Review })
+                    break
+                }
+            }
+        }
+        options.push(ProjectOption { key: "rename", label: "重命名", action: .Rename { path: path.clone() } })
+        if reason.is_empty() { options.push(ProjectOption { key: "delete", label: label.clone(), action: .Delete { path: path.clone() } }) }
+    }
+    // Navigate only visible, enabled actions. Delete always opens a separate confirmation.
+    let last = options.len() - 1u64
+    let prev = if p.highlighted is .Some(i) && i > 0u64 { i - 1u64 } else { last }
+    let next = if p.highlighted is .Some(i) && i < last { i + 1u64 } else { 0u64 }
+    v.key(ui.KeyIn.Up, ui.Mods {}, .Project { action: .Highlight { index: prev } })
+    v.key(ui.KeyIn.Down, ui.Mods {}, .Project { action: .Highlight { index: next } })
+    for i in 0u64..options.len() {
+        let selected = p.highlighted == .Some(i)
+        if selected { v.key(ui.KeyIn.Enter, ui.Mods {}, .Project { action: options[i].action.clone() }) }
+        if options[i].key == "delete" { menu_rule(mut v, t) }
+        project_option(mut v, options[i], selected, s.dark_mode)
+    }
+    if !reason.is_empty() {
+        menu_rule(mut v, t)
+        action_button(mut v, "delete", label, .Ghost, true, .Noop, s.dark_mode)
         small_label(mut v, "blocked", reason, t)
     }
 }
@@ -103,15 +128,17 @@ priv fn draw_project_form(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.field("name", "${kind}名称", p.name, spec, |move value| .Project { action: .Name { value } })
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Project { action: .Apply })
     }
-    if !s.api.error.is_empty() {
+    let problem = if remove { "" } else { project_problem(s.api.library, p) }
+    let untouched = p.name.is_empty() || (rename && p.name == file_basename(p.path))
+    if !s.api.error.is_empty() || (!untouched && !problem.is_empty()) {
         let st = error_style(mut v, s.dark_mode)
-        v.text("error", s.api.error, st)
+        v.text("error", if s.api.error.is_empty() { problem.clone() } else { s.api.error.clone() }, st)
     }
     v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
         v.spacer("gap", .Fill, .Hug)
         action_button(mut v, "cancel", "取消", .Secondary, false, .Project { action: .Cancel }, s.dark_mode)
         let label = if remove { "确认删除" } else if rename { "保存" } else { "创建" }
-        action_button(mut v, "apply", label, if remove { .Danger } else { .Primary }, !blocked.is_empty() || p.stale || s.api.commit,
+        action_button(mut v, "apply", label, if remove { .Danger } else { .Primary }, !blocked.is_empty() || !problem.is_empty() || p.stale || s.api.commit,
             .Project { action: .Apply }, s.dark_mode)
     })
 }
@@ -124,7 +151,8 @@ priv fn draw_project_popup(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.stack("project_popup", ui.Box { w: .Fill, h: .Fill, style: scrim }, { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .Project { action: .Cancel })
         v.rect("backdrop", ui.Box.fill())
-        v.on_click(.Project { action: .Cancel })
+        let editing = (p.step == .Create && !p.name.is_empty()) || (p.step == .Rename && p.name != file_basename(p.path))
+        if editing { v.on_click(.FocusPrimary) } else { v.on_click(.Project { action: .Cancel }) }
         v.decorative()
         let card = v.style(ui.Style {
             overlay: true, blocks_input: true, bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0

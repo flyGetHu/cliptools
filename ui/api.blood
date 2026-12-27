@@ -37,6 +37,11 @@ pub enum ApiMsg {
     JsonPath { value: str }
     JsonExpected { value: str }
     SaveTo { folder: str }
+    LocationFilter { value: str }
+    LocationSelect { index: u64, count: u64, rows: u64 }
+    LocationScroll { points: f32, count: u64, rows: u64 }
+    ToggleSaveFolder
+    SaveFolder { value: str }
     SaveProject { value: str }
     SaveName { value: str }
     FullPath
@@ -73,7 +78,11 @@ pub struct ApiPanel {
     pub save_to: str = ""
     pub save_project: str = ""
     pub save_name: str = ""
+    pub save_copy: bool = false
     pub save_choose: bool = false
+    pub save_folder: Option<str> = .None
+    pub location_filter: str = ""
+    pub location_cursor: ListCursor = ListCursor {}
     pub save_full: bool = false
     pub ws_vars: Vec<cliptools.http.Pair> = []
     pub loaded: cliptools.http.SavedRequest = cliptools.http.SavedRequest {}
@@ -121,6 +130,10 @@ priv fn active_vars(api: ApiPanel) -> Vec<cliptools.http.Pair> {
 
 priv fn leave_api_page(mut s: State) {
     if s.suite.active { return }
+    if s.api.page == .Save && s.api.save_choose {
+        close_locations(mut s)
+        return
+    }
     s.work.run_pending = false
     if s.api.page == .Tests && s.suite.inspect is .Some(_) {
         s.suite.inspect = .None
@@ -186,30 +199,24 @@ priv fn open_save_form(mut s: State) {
     s.api.save_to = if !path.is_empty() { parent_folder(path) }
         else if !s.api.folder.is_empty() { s.api.folder.clone() } else { s.api.project.clone() }
     s.api.save_name = file_basename(path)
+    s.api.save_copy = false
     s.api.save_project = ""
     s.api.save_choose = false
+    s.api.save_folder = .None
+    s.api.location_filter = ""
+    s.api.location_cursor.reset()
     s.api.save_full = false
     s.api.path = path.clone()
     s.focus_field_ticks = 2u64
 }
 
-priv fn save_destination(api: ApiPanel) -> str {
-    let parent = if api.save_to.is_empty() { api.save_project.trim() } else { api.save_to.clone() }
-    let name = api.save_name.trim()
-    if parent.is_empty() { name } else { "$parent/$name" }
-}
-
 priv fn apply_form(mut s: State) {
-    if s.api.page == .Save && !s.api.save_full {
-        if s.api.save_to.is_empty() && (s.api.save_project.contains("/") || !cliptools.http.valid_library_path(s.api.save_project.trim())) {
-            s.api.error = "请选择保存位置或填写项目名称"
-            return
-        }
-        if !cliptools.http.valid_library_path(s.api.save_name.trim()) || s.api.save_name.contains("/") {
-            s.api.error = "请输入有效的请求名称"
-            return
-        }
-        s.api.path = save_destination(s.api)
+    if s.api.page == .Save {
+        if s.api.save_choose || s.api.commit || !s.api.load_error.is_empty() { return }
+        if s.http_url.trim().is_empty() { s.api.error = "请返回编辑器填写请求地址"; return }
+        let problem = save_problem(s.api)
+        if !problem.is_empty() { s.api.error = problem; return }
+        if !s.api.save_full { s.api.path = save_destination(s.api) }
     }
     s.api.commit = true
 }
@@ -296,14 +303,37 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
             open_save_form(mut s)
             if !s.api.loaded.path.is_empty() { s.api.commit = true }
         }
-        .Save => open_save_form(mut s)
+        .Save => {
+            open_save_form(mut s)
+            s.api.save_copy = !s.api.loaded.path.is_empty()
+        }
         .Apply => apply_form(mut s)
-        .ChooseLocation => s.api.save_choose = !s.api.save_choose
+        .ChooseLocation => {
+            if s.api.save_choose { close_locations(mut s) } else { open_locations(mut s) }
+        }
+        .LocationFilter { value } => {
+            s.api.location_filter = value
+            s.api.location_cursor.reset()
+            if s.api.location_filter.is_empty() { s.focus_field_ticks = 2u64 }
+        }
+        .LocationSelect { index, count, rows } => {
+            s.api.location_cursor.visible = rows
+            s.api.location_cursor.select(index, count)
+        }
+        .LocationScroll { points, count, rows } => {
+            s.api.location_cursor.visible = rows
+            s.api.location_cursor.scroll(count, points, LOCATION_ROW_HEIGHT)
+        }
         .SaveTo { folder } => {
             s.api.save_to = folder
-            s.api.save_choose = false
+            close_locations(mut s)
+        }
+        .ToggleSaveFolder => {
+            if s.api.save_folder.is_some() { s.api.save_folder = .None }
+            else { s.api.save_folder = .Some("") }
             s.focus_field_ticks = 2u64
         }
+        .SaveFolder { value } => s.api.save_folder = .Some(value)
         .SaveProject { value } => {
             if value.contains("/") {
                 s.api.save_full = true
@@ -321,6 +351,8 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
             if s.api.save_full {
                 s.api.save_name = file_basename(s.api.path)
                 s.api.save_to = parent_folder(s.api.path)
+                s.api.save_folder = .None
+                s.api.save_project = ""
             } else { s.api.path = save_destination(s.api) }
             s.api.save_full = !s.api.save_full
             s.api.save_choose = false

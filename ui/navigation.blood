@@ -111,6 +111,10 @@ priv fn handle_escape(mut s: State) {
         close_project_popup(mut s)
     } else if tab_dialog_open(s) {
         work_tab_update(mut s, .Cancel)
+    } else if s.api.page == .Save && s.api.save_choose && !s.api.location_filter.is_empty() {
+        api_update(mut s, .LocationFilter { value: "" })
+    } else if s.api.page == .Save && !s.api.save_choose && !s.api.save_full && s.api.save_folder.is_some() {
+        api_update(mut s, .ToggleSaveFolder)
     } else if s.api.page != .Editor {
         leave_api_page(mut s)
     } else if s.resp_finding {
