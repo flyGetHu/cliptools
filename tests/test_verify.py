@@ -51,13 +51,13 @@ class VerificationTest(unittest.TestCase):
                 self.assertEqual(package[-2:], ["-PortableOnly", "-NoBump"])
                 self.assertLess(desktop.index(package), desktop.index([sys.executable, "tests/windows/portable.py"]))
             else:
-                self.assertIn([sys.executable, "scripts/linux.py", "test", "cliptools"], desktop)
+                self.assertIn([sys.executable, "scripts/linux.py", "test", "cliptools", "--fail-fast"], desktop)
                 self.assertIn("tests/linux/build_failure.py", sum(desktop, []))
                 self.assertIn("tests/linux/editor.py", sum(desktop, []))
                 self.assertIn("tests/linux/window.py", sum(desktop, []))
                 self.assertGreater(desktop.index([sys.executable, "scripts/linux.py"]), desktop.index(["blood", "check"]))
                 self.assertEqual(desktop.count(["blood", "check"]), 2)
-                self.assertIn(["blood", "test"], shared)
+                self.assertIn(["blood", "test", "--fail-fast"], shared)
 
     def test_fetch_requires_the_pinned_compiler_and_an_unchanged_lock(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "check_output") as version, \

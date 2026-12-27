@@ -84,7 +84,9 @@ if __name__ == "__main__":
     if sys.platform == "darwin":
         # Only the Mac harness provisions and cleans this Keychain account.
         data = Path(os.environ["CLIPTOOLS_DATA_DIR"]).resolve()
-        if data != binary.parent / "data" or not data.parent.name.startswith("cliptools-tests."):
+        expected = data.parent / "cliptools.app/Contents/MacOS/cliptools"
+        if (data.name != "data" or not data.parent.name.startswith("cliptools-tests.")
+                or binary != expected or not data.is_dir()):
             raise SystemExit("Run tests/macos/run.sh to isolate Keychain access")
         exercise(binary, os.environ.copy())
     else:

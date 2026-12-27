@@ -27,7 +27,7 @@ with_account() (
 )
 blood check
 blood lint
-with_account blood env BLOOD_NO_VERDICT_CACHE=1 blood test
+with_account blood env BLOOD_NO_VERDICT_CACHE=1 blood test --fail-fast
 
 go -C platform/grpc mod verify
 go -C platform/grpc vet ./...
@@ -36,8 +36,11 @@ if [[ "${1:-}" == --shared ]]; then exit 0; fi
 bash installer/macos/build-app.sh
 python3 scripts/build.py check
 contents=build/cliptools.app/Contents
-install -m 755 "$contents/MacOS/cliptools" "$tmp/cliptools"
-with_account data python3 tests/api_workspace.py "$tmp/cliptools"
+# A binary extracted from a signed .app loses the Info.plist and resource seal
+# that Keychain checks when it creates the ACL for the first saved request.
+ditto build/cliptools.app "$tmp/cliptools.app"
+codesign --verify --strict --deep "$tmp/cliptools.app"
+with_account data python3 tests/api_workspace.py "$tmp/cliptools.app/Contents/MacOS/cliptools"
 
 flags=(-fobjc-arc -std=c23 -Wall -Wextra -Werror -mmacosx-version-min=15.0)
 clang "${flags[@]}" -fsyntax-only platform/mac/*.m

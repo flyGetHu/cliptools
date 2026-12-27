@@ -41,7 +41,7 @@ python3 scripts/sync_skills.py --check
 
 ### macOS
 
-目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.24、Xcode Command Line Tools 和 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
+目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.24、Xcode Command Line Tools 16.3 或更高版本以及 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
 
 ```sh
 python3 scripts/verify.py
@@ -73,7 +73,7 @@ py -3 scripts/verify.py
 
 ### Linux API 工作区
 
-需要 Blood 0.0.24、支持 C23 的 Clang、Python 3、Go 1.26、glibc 2.34+、OpenSSL、启用 `ws` 和 `wss` 的 libcurl（实测 8.14.1）、Vulkan 驱动和 [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.0.0)。构建前确保编译器能找到 `webgpu/webgpu.h`、`webgpu/wgpu.h` 和 `libwgpu_native.so`，默认可用 `/usr/local/include` 和 `/usr/local/lib`。Debian 系列的其余依赖包括 `pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev libcurl4-openssl-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev fonts-noto-cjk`。
+需要 Blood 0.0.24、[Clang 19 或更高版本](https://github.com/anomalyco/blood/blob/v0.0.24/README.md)、Python 3、Go 1.26、glibc 2.34+、OpenSSL、启用 `ws` 和 `wss` 的 libcurl（实测 8.14.1 和 8.24.0）、Vulkan 驱动和 [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.0.0)。构建前确保编译器能找到 `webgpu/webgpu.h`、`webgpu/wgpu.h` 和 `libwgpu_native.so`，默认可用 `/usr/local/include` 和 `/usr/local/lib`。Debian 系列的其余依赖包括 `pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev libcurl4-openssl-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev fonts-noto-cjk`。
 
 ```sh
 python3 scripts/verify.py

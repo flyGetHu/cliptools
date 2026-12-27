@@ -43,9 +43,9 @@ def commands(system, shared):
     yield ["blood", "check"]
     yield ["blood", "lint"]
     if system == "Linux" and not shared:
-        yield [PYTHON, "scripts/linux.py", "test", "cliptools"]
+        yield [PYTHON, "scripts/linux.py", "test", "cliptools", "--fail-fast"]
     else:
-        yield ["blood", "test"]
+        yield ["blood", "test", "--fail-fast"]
     for args in (["mod", "verify"], ["vet", "./..."], ["test", "-count=1", "./..."]):
         yield ["go", "-C", "platform/grpc", *args]
     if shared:

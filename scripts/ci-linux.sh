@@ -4,7 +4,7 @@ set -euo pipefail
 : "${RUNNER_TEMP:?}"
 sudo apt-get update -q
 sudo apt-get install -y --no-install-recommends \
-  clang-18 pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev \
+  clang-19 pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev \
   libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev \
   libfontconfig-dev libfreetype-dev libharfbuzz-dev libnghttp2-dev zlib1g-dev \
   libvulkan1 mesa-vulkan-drivers xvfb xauth xdotool weston fonts-noto-cjk
@@ -25,10 +25,11 @@ echo 'fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174  curl.tar
 tar -xf curl.tar.xz
 cd curl-8.24.0
 ./configure --prefix=/usr/local --with-openssl --with-zlib --with-nghttp2 --without-libpsl \
-  --enable-websockets --enable-versioned-symbols --disable-static --disable-ldap --disable-ldaps --silent
+  --enable-websockets --enable-versioned-symbols --disable-static --disable-ldap --disable-ldaps \
+  --disable-docs --disable-manual --silent
 make -s -j"$(nproc)"
 sudo make -s install
 sudo ldconfig
 /usr/local/bin/curl-config --protocols | grep -Fx WS
 /usr/local/bin/curl-config --protocols | grep -Fx WSS
-echo 'BLOOD_CC=/usr/bin/clang-18' >> "$GITHUB_ENV"
+echo 'BLOOD_CC=/usr/bin/clang-19' >> "$GITHUB_ENV"
