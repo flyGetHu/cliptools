@@ -37,7 +37,7 @@ pub enum Msg {
     QuitApp
     DiscardAndQuit
     ToggleHelp
-    Release { action: ReleaseAction }
+    OpenRelease
     ConfirmQuit
     CancelQuit
     HotkeyActivated { id: u32 }

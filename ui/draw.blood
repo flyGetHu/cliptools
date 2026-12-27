@@ -208,7 +208,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             v.text("activate_hint", if v.width() < COMPACT_WIDTH { "点按激活" } else { "点击面板激活" }, hint_st)
         }
         nav_tab(mut v, "tab_settings", "设置", .Some(.Settings), "", s.feature == FEATURE_SETTINGS, .OpenSettings, s.dark_mode)
-        action_button(mut v, "help_btn", release_help_label(s, v.width() >= COMPACT_WIDTH), .Ghost, false, .ToggleHelp, s.dark_mode)
+        action_button(mut v, "help_btn", if v.width() >= COMPACT_WIDTH { "快捷键  F1" } else { "快捷键" }, .Ghost, false, .ToggleHelp, s.dark_mode)
         action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel, s.dark_mode)
     })
     let rule = v.style(ui.Style { bg: .Some(t.border) })

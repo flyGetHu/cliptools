@@ -95,7 +95,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     state.api.custom_data = !(std.sys.Env.var("CLIPTOOLS_DATA_DIR") ?? "").is_empty()
     state.initial_size = panel_size()
     state.workspace = workspace
-    load_release_policy(mut state)
+    state.releases.version = app_version()
     if !workspace {
         if cliptools.has_arg("--vault") { state.feature = FEATURE_VAULT }
         if state.feature == FEATURE_VAULT || (std.sys.Fs.exists(std.path.join(data_dir, "vault-device/settings.json")) ?? false) {
@@ -124,7 +124,6 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     log_event(if background_launch { .Background } else { .Launch })
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
-    defer cliptools.Platform.update_stop()
     defer cliptools.Platform.ws_shutdown()
     defer cliptools.Platform.http_shutdown()
     defer cliptools.tray_stop()
@@ -457,7 +456,11 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
     }
 
     if s.workspace && workspace_effects(mut s) { changed = true }
-    if release_effects(mut s) { changed = true }
+    if s.releases.pending {
+        s.releases.pending = false
+        s.releases.failed = cliptools.Platform.update_open() == 0u32
+        changed = true
+    }
 
     // Another launch for the same data directory woke this instance.
     let activated = cliptools.instance_activate_poll()

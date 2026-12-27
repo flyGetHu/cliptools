@@ -1,128 +1,68 @@
 namespace cliptools.ui
 
-test "stable release tags compare numerically and CLI output is untrusted" {
-    let a = ReleaseState { current: "v0.2.9" }
-    for tag in ["v0.2.10", "v0.3.0", "v1.0.0", "v65535.65535.65535"] {
-        assert finish_release(mut a, tag) && has_release(a)
+test "only a canonical desktop build version appears beside the release link" {
+    for value in ["0.2.31", "1.0.0", "65535.65535.65535"] {
+        assert version_label(value) == "v${value}"
     }
-    for tag in ["", "0.2.10", "v0.2.10-rc.1", "v0.3.0+dev", "v2.0", "v1.02.3", "v1.-1.0",
-        "v65536.0.0", "v1.0.0.0", "v1..2", "v1.2.3\nv4.5.6", "v1.2.3/other", "v1.2.3🔥"] {
-        assert !finish_release(mut a, tag)
-        assert a.latest == "v65535.65535.65535" && !a.checking
-    }
-    assert finish_release(mut a, "v0.2.9") && !has_release(a)
-    assert finish_release(mut a, "v0.2.8") && !has_release(a)
-    a.current = ""
-    assert !has_release(a)
-}
-
-test "only the owning desktop schedules opted-in release checks once per day" {
-    let s = State { clock_ms: 500i64 }
-    s.releases.current = "v1.2.3"
-    assert !release_due(s)
-    s.releases.daily = true
-    assert release_due(s)
-    s.workspace = true
-    assert !release_due(s)
-    s.linux = true
-    assert release_due(s)
-    s.releases.last_ms = s.clock_ms
-    s.clock_ms = 100i64
-    assert !release_due(s)
-    s.clock_ms = 86400499i64
-    assert !release_due(s)
-    s.clock_ms = 86400500i64
-    assert release_due(s)
-    s.releases.checking = true
-    assert !release_due(s)
-    s.releases.checking = false
-    s.releases.blocked = true
-    assert !release_due(s)
-}
-
-test "update preferences survive restart and never overwrite a broken or future file" {
-    provide { std.sys.Host, cliptools.Platform } {
-        let tmp = std.r#test.TempDir.with_prefix("cliptools-update")?
-        defer std.r#test.TempDir.close_quiet(move tmp)
-        let dir = std.r#test.TempDir.path(tmp).clone()
-        let file = std.path.join(dir, "updates.txt")
-        let s = State { data_dir: dir.clone(), workspace: true, linux: true }
-        load_release_policy(mut s)
-        assert !s.releases.daily && !s.releases.blocked && !release_effects(mut s)
-        assert !std.sys.Fs.exists(file)?
-        dispatch(mut s, .Release { action: .ToggleDaily })
-        assert !s.releases.daily && release_effects(mut s) && s.releases.daily
-        s.releases.latest = "v1.0.0"
-        assert save_policy(mut s, true, 12345i64)
-        let other = State { data_dir: dir.clone() }
-        load_release_policy(mut other)
-        assert other.releases.daily && other.releases.last_ms == 12345i64 && other.releases.latest == "v1.0.0"
-        dispatch(mut other, .Release { action: .ToggleDaily })
-        assert release_effects(mut other) && !other.releases.daily
-        assert std.sys.Fs.read_text(file)? == "1 manual\n"
-        assert !std.sys.Fs.exists(std.path.join(dir, "settings.json"))?
-        for text in ["", "2 daily 12345 -", "1 daily -1 -", "1 daily 123 v1.2.3-beta", "1 daily 123 - x"] {
-            std.sys.Fs.write_atomic(file, std.bytes.of_str(text))?
-            let broken = State { data_dir: dir.clone() }
-            load_release_policy(mut broken)
-            assert broken.releases.blocked && !broken.releases.daily
-            assert !save_policy(mut broken, true, 0i64)
-            assert std.sys.Fs.read_text(file)? == text
-        }
+    for value in ["", "1.0", "v1.2.3", "1.02.3", "1.-1.0", "1.2.3-beta", "1.2.3\\n", "65536.0.0"] {
+        assert version_label(value) == "开发版"
     }
 }
 
-test "release controls are reachable on all three desktops without sending a request" {
-    for mode in 0..4u64 {
-        let s = State { macos: mode == 0u64, linux: mode == 2u64, workspace: mode >= 2u64 }
+priv fn release_help_id(workspace: bool) -> ui.Id {
+    let sheet = ui.key("viewer_root").child("help_overlay").child("help_center").child("help_sheet")
+    sheet.child(if workspace { "help_API 调试" } else { "help_剪贴板" })
+}
+
+test "F1 opens help without leaving the app, only an explicit click requests the release page" {
+    for mode in 0u64..5u64 {
+        let s = State { macos: mode == 0u64 || mode == 4u64, linux: mode == 2u64, workspace: mode >= 2u64 }
         if s.workspace { s.feature = FEATURE_HTTP }
-        s.releases.current = "v0.2.9"
-        s.releases.latest = "v0.2.10"
-        assert release_help_label(s, true) == "有新版  F1"
+        s.http_body = "draft"
+        s.releases.version = "v0.2.31"
         let w = ui.Scene.new<Msg>(560.0, 480.0)
         let shell = ui.FakeShell {}
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
         w.input_with(mut s, .Key { key: .F { n: 1u8 } }, root_test_draw, root_test_update)
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-        let sheet = ui.key("viewer_root").child("help_overlay").child("help_center").child("help_sheet")
-        let panel = sheet.child(if s.workspace { "help_API 调试" } else { "help_剪贴板" })
-        let button = w.rect_of(panel.child("version").child("check")) ?? ui.Rect.zero()
-        assert button.w > 0.0 && button.y >= 0.0 && button.y + button.h < 480.0
-        let open = w.rect_of(panel.child("version").child("open")) ?? ui.Rect.zero()
-        assert open.w > 0.0 && open.x + open.w <= 560.0 && open.x >= button.x + button.w
-        assert w.rect_of(panel.child("daily")).is_none() == (mode == 3u64)
+        let panel = release_help_id(s.workspace)
+        let row = panel.child("version")
+        assert s.help_open && !s.releases.pending && !s.releases.failed
+        assert w.rect_of(panel.child("daily")).is_none() && w.rect_of(row.child("check")).is_none()
+        assert w.rect_of(panel.child("release_hint")).is_some()
+        let button = tab_button_rect(w, row.child("open"))
+        assert button.x >= 0.0 && button.x + button.w <= 560.0 && button.y >= 0.0 && button.y + button.h <= 480.0
         click_test_button(mut w, mut s, button)
-        assert s.releases.pending is .Some(.Check) && !s.http_pending_send && !s.releases.checking
+        assert s.releases.pending && !s.http_pending_send
         dispatch(mut s, .Escape)
-        assert !s.help_open
+        assert !s.help_open && s.http_body == "draft"
     }
 }
 
-test "release checks distinguish a newer development version, failures and a cancelled retry" {
-    provide { std.sys.Host, cliptools.Platform } {
-        let s = State { workspace: true, linux: true, feature: FEATURE_HTTP }
-        s.releases.current = "v0.2.31"
-        assert finish_release(mut s.releases, "v0.2.30") && s.releases.status.contains("高于")
-        assert finish_release(mut s.releases, "v0.2.31") && s.releases.status.contains("已是最新")
-        assert finish_release(mut s.releases, "v0.2.32") && has_release(s.releases)
-        assert !finish_release(mut s.releases, "bad") && s.releases.retry && has_release(s.releases)
-        s.releases.daily = true
-        s.releases.last_ms = 500i64
-        s.clock_ms = 520i64
-        s.releases.checking = true
-        s.help_open = true
-        let scene = ui.Scene.new<Msg>(560.0, 480.0)
+test "Mac and Windows settings expose the same manual download action even on a development build" {
+    for macos in [false, true] {
+        let s = State { macos, feature: FEATURE_SETTINGS }
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
         let shell = ui.FakeShell {}
-        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-        let sheet = ui.key("viewer_root").child("help_overlay").child("help_center").child("help_sheet")
-        let row = sheet.child("help_API 调试").child("version")
-        click_test_button(mut scene, mut s, tab_button_rect(scene, row.child("cancel_check")))
-        assert s.releases.pending is .Some(.CancelCheck) && s.releases.checking
-        assert release_effects(mut s) && !s.releases.checking && s.releases.retry && s.releases.daily
-        assert s.releases.last_ms == 500i64 && !release_due(s) && has_release(s.releases)
-        scene.invalidate()
-        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-        click_test_button(mut scene, mut s, tab_button_rect(scene, row.child("check")))
-        assert s.releases.pending is .Some(.Check) && !s.http_pending_send
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let panel = ui.key("root").child("settings_view").child("updates")
+        let row = panel.child("version")
+        assert !s.releases.pending && w.rect_of(panel.child("daily")).is_none() && w.rect_of(row.child("check")).is_none()
+        click_test_button(mut w, mut s, tab_button_rect(w, row.child("open")))
+        assert s.releases.pending && s.feature == FEATURE_SETTINGS && !s.http_pending_send
     }
+}
+
+test "browser launch failure shows a manual address and still allows a retry" {
+    let s = State { linux: true, workspace: true, feature: FEATURE_HTTP, help_open: true }
+    s.releases.failed = true
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let panel = release_help_id(true)
+    assert w.rect_of(panel.child("release_error")).is_some() && w.rect_of(panel.child("release_hint")).is_none()
+    let url = tab_button_rect(w, panel.child("release_url"))
+    assert url.x + url.w <= 560.0 && url.y + url.h <= 480.0
+    click_test_button(mut w, mut s, tab_button_rect(w, panel.child("version").child("open")))
+    assert s.releases.pending && !s.http_pending_send
 }
