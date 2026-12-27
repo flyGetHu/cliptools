@@ -22,8 +22,6 @@ uint32_t test_publish_image(const uint8_t *png, uint64_t len, const uint8_t *pix
 }
 
 static void repeat_overlay(const uint8_t *input,size_t length) {
-    const char *runner=getenv("RUNNER_ENVIRONMENT");
-    if (!runner || strcmp(runner,"github-hosted")!=0) return;
     DWORD warm=0;
     for (int i=0;i<20;i++) {
         assert(ct_shot_begin(input,length) && ct_shot_active());
@@ -52,7 +50,6 @@ static void repeat_overlay(const uint8_t *input,size_t length) {
         if (i==3) warm=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
     }
     assert(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=warm+2);
-    puts("OK: 20 Windows overlay sessions including retry and GDI cleanup");
 }
 
 static uint8_t *render_png(Shot *s, uint8_t *src, size_t *length) {
@@ -82,7 +79,9 @@ static void type_text(WinShot *win) {
     assert(!win->edit && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
 }
 
-int main(void) {
+int main(int argc,char **argv) {
+    int overlay=argc==2 && !strcmp(argv[1],"--overlay");
+    assert(argc==1 || overlay);
     ULONG_PTR token=0;
     GpStart start={1,NULL,FALSE,FALSE};
     assert(!GdiplusStartup(&token,&start,NULL));
@@ -124,7 +123,7 @@ int main(void) {
     }
     assert(top>10 && bottom>10);
     assert(data[3]==255 && !src[3]);
-    repeat_overlay(png,length);
+    if (overlay) repeat_overlay(png,length);
     free(data); free(png); free(src);
     shot_source(s,SH_HISTORY,5120,128);
     src=calloc(5120*128,4);
@@ -146,4 +145,5 @@ int main(void) {
     free(data); free(src);
     finish(win,0);
     GdiplusShutdown(token);
+    if (overlay) puts("OK: 20 Windows overlay sessions including retry and GDI cleanup");
 }
