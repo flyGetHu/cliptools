@@ -122,6 +122,7 @@ pub fn sync_active_request(mut s: State) {
 }
 
 priv fn tab_activated(mut s: State) {
+    reveal_tab(mut s.tabs)
     s.reset_body = true
     s.work.focus_tree = false
     sync_active_request(mut s)

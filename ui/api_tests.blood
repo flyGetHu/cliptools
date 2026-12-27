@@ -59,15 +59,15 @@ test "closing a changed tab requires a separate discard, and cancel keeps it ope
     dispatch(mut s, .HttpUrlChanged { value: "https://example.org" })
     dispatch(mut s, .WorkTab { action: .Close })
     assert cliptools.ui.apply_work_tab(mut s)
-    assert s.tabs.confirm_close && s.api.dirty
+    assert s.tabs.confirm_close.is_some() && s.api.dirty
     dispatch(mut s, .WorkTab { action: .Cancel })
     assert cliptools.ui.apply_work_tab(mut s)
-    assert !s.tabs.confirm_close && s.api.dirty && s.http_url == "https://example.org"
+    assert s.tabs.confirm_close.is_none() && s.api.dirty && s.http_url == "https://example.org"
     dispatch(mut s, .WorkTab { action: .Close })
     assert cliptools.ui.apply_work_tab(mut s)
     dispatch(mut s, .WorkTab { action: .Discard })
     assert cliptools.ui.apply_work_tab(mut s)
-    assert !s.tabs.confirm_close && !s.api.dirty && s.http_url.is_empty()
+    assert s.tabs.confirm_close.is_none() && !s.api.dirty && s.http_url.is_empty()
 }
 
 test "reselecting request options keeps a saved request clean and its result valid" {

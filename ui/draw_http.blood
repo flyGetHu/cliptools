@@ -43,7 +43,10 @@ priv fn find_in_request(s: State, height: f32) -> bool {
 pub fn draw_http(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     v.col("http_view", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }, { mut v =>
-        project_strip(mut v, s, t)
+        v.stack("request_header", ui.Box { w: .Fill }, { mut v =>
+            project_strip(mut v, s, t)
+            tab_hover_hint(mut v, s)
+        })
         let area_st = panel_style(mut v, t, 12.0)
         let has_response = s.http_response is .Some(_)
         let expanded = s.http_request_expanded
@@ -345,7 +348,7 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 let spec = input_spec(mut v, t, s.body_find_text)
                 v.field("query", "查找请求体", s.body_find_text, spec, |move value| .BodyFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .BodyFindNext)
-                v.on_key(ui.KeyIn.Escape, ui.Mods {}, if s.tabs.confirm_close { .Escape } else { .BodyFind })
+                v.on_key(ui.KeyIn.Escape, ui.Mods {}, .BodyFind)
                 find_actions(mut v, s.body_find_text, s.body_find_miss, .BodyFindNext, .BodyFind, s.dark_mode)
             })
         }
@@ -447,7 +450,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 let spec = input_spec(mut v, t, s.resp_find_text)
                 v.field("query", if s.http_show_headers { "查找响应头" } else { "查找响应正文" }, s.resp_find_text, spec, |move value| .RespFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext)
-                v.on_key(ui.KeyIn.Escape, ui.Mods {}, if s.tabs.confirm_close { .Escape } else { .RespFind })
+                v.on_key(ui.KeyIn.Escape, ui.Mods {}, .RespFind)
                 find_actions(mut v, s.resp_find_text, s.resp_find_miss, .RespFindNext, .RespFind, s.dark_mode)
             })
         }

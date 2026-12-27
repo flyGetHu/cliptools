@@ -5,6 +5,7 @@ pub enum Icon {
     Text
     Check
     Close
+    Plus
     Clipboard
     Key
     Lock
@@ -29,6 +30,10 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c| {
         let pen = ui.canvas.StrokeStyle { width: 1.4, ink: color, caps: ui.CAP_ROUND }
         match shape {
+            .Plus => {
+                c.line(ui.canvas.Pt.new(2.5, 8.0), ui.canvas.Pt.new(13.5, 8.0), pen)
+                c.line(ui.canvas.Pt.new(8.0, 2.5), ui.canvas.Pt.new(8.0, 13.5), pen)
+            }
             .Close => {
                 c.line(ui.canvas.Pt.new(4.0, 4.0), ui.canvas.Pt.new(12.0, 12.0), pen)
                 c.line(ui.canvas.Pt.new(12.0, 4.0), ui.canvas.Pt.new(4.0, 12.0), pen)

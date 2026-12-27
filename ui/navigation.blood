@@ -103,7 +103,7 @@ priv fn handle_escape(mut s: State) {
         }
         s.feature = s.settings_back_feature
         s.focus_field_ticks = 3u64
-    } else if s.tabs.confirm_close {
+    } else if tab_dialog_open(s) {
         work_tab_update(mut s, .Cancel)
     } else if s.api.page != .Editor {
         leave_api_page(mut s)
@@ -220,7 +220,8 @@ pub fn esc_action_label(s: State) -> str {
         if s.retention_choice is .Some(_) { return "取消清理确认" }
         return "返回功能页"
     }
-    if s.tabs.confirm_close { return "取消关闭" }
+    if s.tabs.menu.open { return "返回请求" }
+    if s.tabs.confirm_close.is_some() { return "取消关闭" }
     if s.suite.active { return "测试运行中" }
     if s.api.page != .Editor { return "返回" }
     if s.resp_finding { return "关闭查找" }

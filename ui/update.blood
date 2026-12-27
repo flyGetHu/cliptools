@@ -11,6 +11,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if focus || page != s.vault.page { s.focus_field_ticks = 3u64 }
         }
         .WorkTree { action } => work_tree_update(mut s, move action)
+        .TabBrowse { action } => browse_tabs(mut s, move action)
         .WorkTab { action } => work_tab_update(mut s, move action)
         .Work { action } => work_update(mut s, move action)
         .Api { action } => api_update(mut s, move action)
@@ -491,6 +492,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let id = vault_focus(s.vault)
             if id.is_none() { s.focus_field_ticks = 0u64 }
             id
+        } else if s.tabs.menu.open {
+            tab_search_id()
         } else if s.work.focus_tree && s.api.page == .Editor {
             if s.focus_field_ticks == 1u64 { s.work.focus_tree = false }
             tree_search_id()
@@ -519,7 +522,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn mark_http_draft(mut s: State) {
-    s.tabs.confirm_close = false
+    s.tabs.confirm_close = .None
     s.api.dirty = true
     if s.http_sending { s.work.changed_in_flight = true }
     if !s.api.result.is_empty() { s.api.result = "已修改 · 请重新发送" }

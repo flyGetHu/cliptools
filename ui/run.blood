@@ -130,7 +130,10 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
         while panes.read_input(mut state) { edited = true }
         if state.tabs.pending is .Some(action) && action is .Close {
             let from_body = cliptools.Platform.editor_take_body_close() != 0u32
-            if !state.tabs.confirm_close { state.tabs.resume_body = from_body }
+            if state.tabs.confirm_close.is_none() {
+                // Only the Mac editor reports the source of the shortcut.
+                state.tabs.resume_body = if state.macos { from_body } else { tab_body_visible(state) }
+            }
         }
         if apply_work_tab(mut state) { edited = true }
         if !keep {

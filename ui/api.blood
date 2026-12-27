@@ -172,7 +172,7 @@ priv fn begin_load(mut s: State, path: str) {
 }
 
 priv fn open_save_form(mut s: State) {
-    s.tabs.confirm_close = false
+    s.tabs.confirm_close = .None
     s.api.page = .Save
     s.api.path = if !s.api.loaded.path.is_empty() { s.api.loaded.path.clone() }
         else if !s.api.folder.is_empty() { "${s.api.folder}/" }
@@ -259,7 +259,7 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         .JsonPath { value } => { s.api.json_check.path = value; mark_http_draft(mut s) }
         .JsonExpected { value } => { s.api.json_check.value = value; mark_http_draft(mut s) }
         .QuickSave => {
-            s.tabs.confirm_close = false
+            s.tabs.confirm_close = .None
             if s.api.loaded.path.is_empty() { open_save_form(mut s) }
             else {
                 s.api.page = .Save

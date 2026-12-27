@@ -11,7 +11,7 @@ priv fn workspace_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Pl
         s.work.import_curl = cliptools.take_workspace_curl()
         if !s.work.import_curl.is_empty() { changed = true }
     }
-    if !s.work.import_curl.is_empty() && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
+    if !s.work.import_curl.is_empty() && !tab_dialog_open(s) && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
         !s.api.commit && !s.work.run_pending && !s.suite.active && (s.api.page == .Editor || s.api.page == .Tests || s.api.page == .Library) {
         if s.api.page == .Tests && !s.suite.started { restore_result(mut s) }
         let command = std.mem.take(mut s.work.import_curl)
@@ -94,10 +94,13 @@ priv fn draw_workspace(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let width = sidebar_width(s, v.width())
     let overlay = width >= v.width()
     if overlay {
-        v.row("compact", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0), align: .Center }, { mut v =>
-            section_label(mut v, "hint", "项目库", t)
-            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            action_button(mut v, "return", "返回请求", .Secondary, false, .Work { action: .ToggleTree { overlay: true } }, s.dark_mode)
+        v.stack("tree_header", ui.Box { w: .Fill }, { mut v =>
+            v.row("compact", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 4.0), align: .Center }, { mut v =>
+                section_label(mut v, "hint", "项目库", t)
+                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+                action_button(mut v, "return", "返回请求", .Secondary, false, .Work { action: .ToggleTree { overlay: true } }, s.dark_mode)
+            })
+            tab_hover_hint(mut v, s)
         })
     }
     v.row("workspace", ui.Box { w: .Fill, h: .Fill }, { mut v =>

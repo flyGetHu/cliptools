@@ -1,0 +1,144 @@
+namespace cliptools.ui
+
+priv fn tab_button_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let r = scene.rect_of(id) ?? ui.Rect.zero()
+    assert r.w > 0.0 && r.h > 0.0
+    r
+}
+
+test "browsing the strip does not activate requests, clicking a visible close uses its absolute index" {
+    let s = open_test_tabs(24u64, 0u64)
+    let scene = ui.Scene.new<Msg>(740.0, 500.0)
+    let shell = ui.FakeShell {}
+    let bar = ui.key("root").child("work_tabs")
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let tab = tab_button_rect(scene, bar.child("tab_1"))
+    let x = tab.x + 30.0
+    let y = tab.y + 16.0
+    scene.input_with(mut s, .Wheel { x, y, dy: 32.0 }, root_test_draw, root_test_update)
+    assert s.tabs.strip.first == 1u64
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    scene.input_with(mut s, .Wheel { x, y, dx: TAB_STEP, dy: 0.0, precise: true }, root_test_draw, root_test_update)
+    assert s.tabs.strip.first == 2u64
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    click_test_button(mut scene, mut s, tab_button_rect(scene, bar.child("after")))
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert s.tabs.strip.first == 3u64 && s.tabs.pending.is_none()
+    assert s.tabs.active == 0u64 && !s.http_draft_dirty && s.http_body == "body 0"
+    let background = bar.child("tab_4")
+    let close = tab_button_rect(scene, background.child("close"))
+    click_test_button(mut scene, mut s, close)
+    assert apply_work_tab(mut s)
+    assert s.tabs.active == 0u64 && s.tabs.confirm_close is .Some(.One { index: 4u64 })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+    assert !s.http_pending_send && s.tabs.pending.is_none()
+    scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+    assert apply_work_tab(mut s) && !tab_dialog_open(s) && s.tabs.others.len() == 23u64
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let row = tab_button_rect(scene, background)
+    click_test_button(mut scene, mut s, row)
+    assert apply_work_tab(mut s) && s.tabs.active == 4u64 && s.http_body == "body 4"
+}
+
+test "the picker accepts keyboard search and scroll with a thousand tabs at minimum height" {
+    let s = State { feature: FEATURE_HTTP, workspace: true, visible: true }
+    for i in 1u64..1000u64 {
+        s.tabs.others.push(WorkTab { draft: cliptools.HttpDraft {
+            request: cliptools.http.HttpRequest { url: "{{base}}/draft/$i" }, dirty: true
+        } })
+    }
+    let scene = ui.Scene.new<Msg>(740.0, 500.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let root = ui.key("root").child("work_tabs")
+    let button = tab_button_rect(scene, root.child("menu"))
+    click_test_button(mut scene, mut s, button)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let card = ui.key("viewer_root").child("dialog").child("place").child("card")
+    let actions = card.child("actions")
+    let all = tab_button_rect(scene, actions.child("all"))
+    assert all.y + all.h <= 500.0
+    let list = tab_button_rect(scene, card.child("results"))
+    scene.input_with(mut s, .Wheel { x: list.x + 75.0, y: list.y + 22.0, dy: 32.0 }, root_test_draw, root_test_update)
+    assert s.tabs.menu.selection.first == 1u64 && s.tabs.active == 0u64
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let search = tab_button_rect(scene, tab_search_id())
+    click_test_button(mut scene, mut s, search)
+    scene.input_with(mut s, .Commit { text: "draft/99" }, root_test_draw, root_test_update)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert s.tabs.menu.selection.first == 0u64 && tab_matches(s).len() == 11u64
+    scene.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    scene.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+    assert apply_work_tab(mut s)
+    assert s.tabs.active == 990u64 && !tab_dialog_open(s) && s.http_url.ends_with("/990")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert scene.rect_of(root.child("tab_990")) is .Some(_)
+    s.tabs.strip = tab_strip(s.tabs, 740.0)
+    let start = s.tabs.strip.first
+    switch_editor(mut s, .Previous)
+    assert s.tabs.active == 989u64 && s.tabs.strip.first == start
+    s.reset_body = false
+    browse_tabs(mut s, .Show)
+    browse_tabs(mut s, .Highlight { index: 988u64, count: 1000u64, rows: 6u64 })
+    assert s.tabs.menu.selection.first == 984u64
+    switch_editor(mut s, .Select { index: 989u64 })
+    assert !tab_dialog_open(s) && !s.reset_body && s.tabs.strip.first == start
+}
+
+test "the tab strip holds its height, labels, dirty markers and close targets across both platforms" {
+    let root = ui.key("root")
+    let bar = root.child("work_tabs")
+    let request = http_view_id().child("http_request_card")
+    let shell = ui.FakeShell {}
+    for macos in [false, true] {
+        for w in [740.0f32, 900.0f32, 1220.0f32, 1440.0f32] {
+            let s = open_test_tabs(24u64, 2u64)
+            s.tabs.strip.first = 0u64
+            s.macos = macos
+            s.http_method = "OPTIONS"
+            s.http_url = "{{base}}/订单配送状态查询明细及每月报表"
+            let scene = ui.Scene.new<Msg>(w, 676.0)
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            let card = tab_button_rect(scene, request)
+            let strip = tab_button_rect(scene, bar)
+            assert strip.h == 36.0 && strip.w == w
+            let visible = if w == 740.0 { 3u64 } else if w == 900.0 { 4u64 } else if w == 1220.0 { 6u64 } else { 8u64 }
+            let edge = 0.0f32
+            for i in 0u64..visible {
+                let key = bar.child("tab_$i")
+                let r = tab_button_rect(scene, key)
+                let name = tab_button_rect(scene, key.child("name"))
+                let close = tab_button_rect(scene, key.child("close"))
+                assert r.x >= edge && r.y + r.h <= 36.0
+                assert name.x + name.w <= close.x && close.w == 22.0 && close.x + close.w <= r.x + r.w
+                if i == 2u64 {
+                    let mark = tab_button_rect(scene, key.child("modified"))
+                    assert mark.x + mark.w <= close.x
+                    scene.input_with(mut s, .Move { x: name.x + 1.0, y: name.y + 5.0 }, root_test_draw, root_test_update)
+                }
+                edge = r.x + r.w
+            }
+            assert scene.rect_of(bar.child("tab_$visible")).is_none()
+            for key in ["before", "after", "new", "menu"] {
+                let r = tab_button_rect(scene, bar.child(key))
+                assert r.x >= edge && r.x + r.w <= w
+                edge = r.x + r.w
+            }
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            let tip = tab_button_rect(scene, http_view_id().child("request_header").child("anchor").child("tip"))
+            assert tip.h >= 16.0 && tip.x >= 0.0 && tip.x + tip.w <= w
+            assert tab_button_rect(scene, request).y == card.y
+            s.http_sending = true
+            scene.invalidate()
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            assert scene.rect_of(bar.child("tab_2").child("close")).is_none()
+            assert scene.rect_of(bar.child("menu")).is_none()
+            assert scene.rect_of(bar.child("lock")).is_some()
+        }
+    }
+}

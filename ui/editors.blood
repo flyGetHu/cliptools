@@ -140,7 +140,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             panes.preview = .None
             cliptools.Platform.editor_reading(if panes.reading { 1u32 } else { 0u32 })
         }
-        if !s.visible || s.help_open || s.image_view is .Some(_) || s.text_view {
+        if !s.visible || s.help_open || tab_dialog_open(s) || s.image_view is .Some(_) || s.text_view {
             let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
             cliptools.Platform.editor_hide(panes.source.slot)
             cliptools.Platform.editor_hide(cliptools.BODY_EDITOR)
@@ -196,6 +196,10 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 s.vault.selection.fit(s.vault.rows.len())
                 changed = true
             }
+        }
+        // Keep the rendered slice when moving back from a distant tab.
+        if s.workspace && lw.session.scene.rect_of(ui.key("root").child("work_tabs")) is .Some(bar) {
+            s.tabs.strip = tab_strip(s.tabs, bar.w)
         }
         if s.feature == FEATURE_HTTP && !s.tree.search.is_empty() &&
             lw.session.scene.rect_of(tree_root().child("matches")) is .Some(viewport) {
