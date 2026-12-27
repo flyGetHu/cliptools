@@ -284,6 +284,11 @@ test "project keyboard navigation skips blocked actions and deletion still requi
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
         scene.input_with(mut s, .Key { key: .Up }, root_test_draw, root_test_update)
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        if path == "P/Tree" {
+            // The last enabled entry is Move. One more step reaches Rename.
+            scene.input_with(mut s, .Key { key: .Up }, root_test_draw, root_test_update)
+            let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        }
         scene.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
         if path == "P/Tree" {
             assert s.tree.popup.step == .Rename

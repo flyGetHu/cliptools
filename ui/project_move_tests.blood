@@ -1,0 +1,143 @@
+namespace cliptools.ui
+
+priv fn begin_test_move(mut s: State, path: str) {
+    project_update(mut s, .Show { path: path.clone(), x: 12.0, y: 200.0 })
+    project_update(mut s, .Move)
+    assert s.tree.popup.step == .Move && !s.api.commit
+}
+
+test "move stays in one project, excludes the source subtree and never merges siblings" {
+    let s = sample_tree()
+    project_update(mut s, .Show { path: "P", x: 0.0, y: 0.0 })
+    project_update(mut s, .Move)
+    assert s.tree.popup.step == .Menu
+    project_update(mut s, .Cancel)
+    assert move_locations(s.api.library, "P/Tree") == ["P", "P/Tree2"]
+    s.api.library.folders.push("P/Tree2/Tree")
+    begin_test_move(mut s, "P/Tree")
+    for invalid in ["P", "Other", "Missing", "P/Tree", "P/Tree/Empty", "P/Tree2", "P/Tree2/three"] {
+        project_update(mut s, .MoveHere { folder: invalid.clone() })
+        assert !s.api.commit && s.tree.popup.step == .Move
+    }
+    assert !s.api.error.is_empty() && !s.http_pending_send && s.tabs.pending.is_none()
+}
+
+test "move remaps saved and dirty tabs, preserves responses and keeps an emptied inferred folder" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-move")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = sample_tree()
+        s.workspace = true
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        cliptools.http.record_update(mut s.api.library, "P/Tree/Deep/one", "sample", true, 1u64)
+        cliptools.http.save_library(s.data_dir, mut s.api.library)?
+        load_saved(mut s, "P/Tree/Deep/one")
+        s.http_url = "{{host}}/local"
+        s.api.dirty = true
+        let _ = s.tree.collapsed.insert("P/Tree2")
+        begin_test_move(mut s, "P/Tree/Deep/one")
+        project_update(mut s, .MoveHere { folder: "P/Tree2" })
+        assert library_effects(mut s) && !project_popup_open(s)
+        assert s.api.library.folders.contains("P/Tree/Deep") && !s.tree.collapsed.contains("P/Tree2")
+        assert s.api.folder == "P/Tree2" && s.api.loaded.path == "P/Tree2/one" && s.api.dirty
+        assert s.api.library.updates[0].path == "P/Tree2/one" && s.http_url == "{{host}}/local"
+        switch_editor(mut s, .Open { path: "P/Tree2/three" })
+        s.http_response = .Some(cliptools.http.HttpResponse { status: 200u32, body: "retained" })
+        s.api.dirty = true
+        s.tree.search = "three"
+        begin_test_move(mut s, "P/Tree2")
+        project_update(mut s, .MoveHere { folder: "P/Tree/Empty" })
+        assert library_effects(mut s) && !project_popup_open(s)
+        assert s.api.loaded.path == "P/Tree/Empty/Tree2/three" && s.api.folder == "P/Tree/Empty/Tree2"
+        assert s.api.dirty && s.tree.search == "three" && !s.http_pending_send
+        assert s.http_response is .Some(r) && r.body == "retained"
+        let next = "P/Tree/Empty/Tree2/one"
+        assert s.tabs.others[0].draft.context.path == next
+        assert s.tabs.others[0].draft.baseline is .Some(base) && base.path == next
+        let saved = cliptools.http.load_library(s.data_dir)?
+        assert saved.updates[0].path == next && saved.entries.len() == 4u64
+        for entry in saved.entries { assert entry.request.url != "{{host}}/local" }
+        switch_editor(mut s, .Open { path: next.clone() })
+        assert s.tabs.others.len() == 1u64 && s.api.dirty && s.work.conflict.is_empty()
+        assert s.http_url == "{{host}}/local" && s.api.loaded.path == next
+    }
+}
+
+test "move refuses a changed library and retains the reviewed source until cancel" {
+    provide { std.sys.Host, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-move-conflict")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let s = sample_tree()
+        s.api.page = .Library
+        s.api.folder = "P/Tree"
+        s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        cliptools.http.save_library(s.data_dir, mut s.api.library)?
+        begin_test_move(mut s, "P/Tree/two")
+        let fresh = cliptools.http.load_library(s.data_dir)?
+        fresh.folders.push("P/Other")
+        cliptools.http.save_library(s.data_dir, mut fresh)?
+        project_update(mut s, .MoveHere { folder: "P/Tree2" })
+        assert library_effects(mut s) && s.tree.popup.stale && !s.api.error.is_empty()
+        api_update(mut s, .LocationFilter { value: "tree" })
+        project_update(mut s, .MoveHere { folder: "P" })
+        assert !s.api.error.is_empty() && !s.api.commit && cliptools.http.load_library(s.data_dir)? == fresh
+        dispatch(mut s, .Escape)
+        assert !project_popup_open(s) && s.api.page == .Library && s.api.folder == "P/Tree"
+    }
+}
+
+test "move picker keeps its size and search context, with separate selection and confirmation" {
+    for width in [560.0f32, 740.0f32, 1220.0f32] {
+        let s = sample_tree()
+        s.workspace = true
+        s.visible = true
+        s.macos = width == 740.0
+        s.dark_mode = width == 560.0
+        s.tree.search = "two"
+        s.http_body = "local"
+        s.api.dirty = true
+        for i in 0u64..14u64 { s.api.library.folders.push("P/Z$i") }
+        let scene = ui.Scene.new<Msg>(width, 480.0)
+        let shell = ui.FakeShell {}
+        let card = project_card()
+        let search = card.child("filter").child("search")
+        project_update(mut s, .Show { path: "P/Tree/two", x: width - 12.0, y: 458.0 })
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let menu = tab_button_rect(scene, card)
+        assert menu.x + menu.w <= width && menu.y + menu.h <= 480.0
+        click_test_button(mut scene, mut s, tab_button_rect(scene, card.child("move")))
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let rect = tab_button_rect(scene, card)
+        let initial = tab_button_rect(scene, search)
+        assert rect.x >= 0.0 && rect.x + rect.w <= width && rect.y >= 0.0 && rect.y + rect.h <= 480.0
+        click_test_button(mut scene, mut s, initial)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        assert !s.api.commit
+        dispatch(mut s, .Api { action: .LocationFilter { value: "nothing" } })
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert tab_button_rect(scene, search).y == initial.y && scene.focused() == search
+        scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+        assert s.api.location_filter.is_empty() && s.tree.popup.step == .Move
+        assert s.tree.popup.locations[s.api.location_cursor.index] == "P/Tree"
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, tab_button_rect(scene, card.child("locations").child("location_P/Tree/Deep")))
+        assert !s.api.commit && s.tree.popup.locations[s.api.location_cursor.index] == "P/Tree/Deep"
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+        assert !project_popup_open(s) && s.tree.search == "two" && s.work.focus_tree
+        assert !s.api.commit && !s.http_pending_send && s.http_body == "local" && s.api.dirty
+        begin_test_move(mut s, "P/Tree/two")
+        api_update(mut s, .LocationFilter { value: "tree/" })
+        assert move_matches(s.tree.popup, s.api.location_filter) == ["P/Tree/Deep", "P/Tree/Empty"]
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, tab_button_rect(scene, search))
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        scene.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        click_test_button(mut scene, mut s, tab_button_rect(scene, card.child("actions").child("apply")))
+        assert s.api.commit && s.api.path == "P/Tree/Empty/two" && !s.http_pending_send
+    }
+}

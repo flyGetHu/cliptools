@@ -121,7 +121,7 @@ def round_trip(env, wayland):
     with server(UnexpectedConnection) as base:
         edit_tree(env, wayland, base)
     assert not contacted.is_set(), "preparing or reopening a request contacted the server"
-    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 manual release link, F2 rename, location search, inline folder and no send")
+    print("OK:", env["GDK_BACKEND"], "right-click, folder, request, save, restart, F1 manual release link, F2 rename, location search, inline folder, move and no send")
 
 
 def edit_tree(env, wayland, base):
@@ -198,6 +198,18 @@ def edit_tree(env, wayland, base):
                 submit("lookup")
                 expected = sorted(expected + [("shop/orders/claims/lookup", "GET")])
                 wait_for(lambda: tree() == expected, app, "inline folder on save")
+                input_event("key", "ctrl+p")
+                input_event("type", "--delay", 30, "lookup")
+                context_action(78, 178, 2)  # Move the only search hit.
+                input_event("type", "--delay", 30, "more")
+                input_event("key", "ctrl+Return")
+                input_event("key", "Escape")  # Clear search and reselect the current parent.
+                input_event("key", "Return")
+                assert tree() == expected
+                submit("more")
+                expected = sorted([(original, "GET"), ("shop/orders/more/renamed", "GET"),
+                                   ("shop/orders/more/lookup", "GET")])
+                wait_for(lambda: tree() == expected, app, "move a filtered request without sending")
         assert tree() == expected
         if restart:
             assert updates.read_text() == legacy and opened.read_text() == expected_url
