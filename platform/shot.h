@@ -8,15 +8,18 @@
 
 typedef struct { float x, y; } ShotPoint;
 typedef struct { float x, y, w, h; } ShotRect;
-typedef enum { SH_STAY, SH_OPEN_WINDOW, SH_BACK, SH_COPY, SH_SAVE, SH_CANCEL } ShotAction;
+typedef enum { SH_STAY, SH_OPEN_WINDOW, SH_BACK, SH_COPY, SH_SAVE, SH_CANCEL,
+               SH_EDIT, SH_CONFIRM, SH_DISCARD } ShotAction;
 typedef enum { SH_DESKTOP, SH_WINDOW, SH_HISTORY } ShotSource;
-typedef enum { SH_NONE, SH_ARROW, SH_RECT, SH_PEN, SH_COLOR, SH_WIDTH,
+typedef enum { SH_NONE, SH_ARROW, SH_RECT, SH_PEN, SH_TEXT, SH_COLOR, SH_WIDTH,
                SH_UNDO, SH_DISK, SH_EXIT, SH_DONE } ShotButton;
 typedef enum { SH_IDLE, SH_SELECT, SH_MOVE, SH_RESIZE, SH_INK, SH_PRESS } ShotDrag;
+enum { SH_TEXT_LIMIT=1024, SH_TEXT_CAPACITY=16384 };
 typedef struct {
     ShotButton tool;
     unsigned first, count, rgb;
     float width;
+    unsigned offset;               // UTF-16 offset for text, count is its length
 } ShotMark;
 typedef struct {
     ShotRect box;
@@ -37,10 +40,12 @@ typedef struct {
     ShotButton tool, pressed;
     ShotDrag drag;
     int selected, edges, hidden, color, weight;
+    int editing, font;
     const char *notice;
-    unsigned count, used;
+    unsigned count, used, chars;
     ShotMark marks[512];
     ShotPoint points[65536];
+    uint16_t text[SH_TEXT_CAPACITY];
 } Shot;
 
 static inline int shot_valid(int w, int h) {
@@ -70,6 +75,10 @@ static inline unsigned sh_color(const Shot *s) {
 static inline float sh_width(const Shot *s) {
     return (1.5f + 1.5f*s->weight)*s->dpi;
 }
+static inline float sh_font(const Shot *s) {
+    static const float sizes[]={14,20,28};
+    return roundf(sizes[s->font]*s->dpi);
+}
 static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
     s->source = source;
     s->iw = w; s->ih = h;
@@ -83,13 +92,13 @@ static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
     }
     s->ox = (s->width-w*s->zoom)*.5f;
     s->oy = (s->height-h*s->zoom)*.5f;
-    s->candidate = 0; s->count = s->used = 0;
+    s->candidate = 0; s->count = s->used = s->chars = 0; s->editing=0;
     s->drag = SH_IDLE; s->tool = SH_NONE; s->hidden = 0; s->notice = NULL;
 }
 static inline void shot_init(Shot *s, int w, int h, float dpi) {
     s->width = w; s->height = h;
     s->dpi = sh_clamp(dpi,1,4);
-    s->weight = 1;
+    s->weight = s->font = 1;
     shot_source(s,SH_DESKTOP,w,h);
 }
 static inline void shot_target(Shot *s, uintptr_t id, ShotRect r) {
@@ -111,14 +120,14 @@ static inline void sh_hover(Shot *s) {
         }
     }
 }
-static inline float sh_unit(const Shot *s) { return fminf(s->dpi, s->width/356.f); }
+static inline float sh_unit(const Shot *s) { return fminf(s->dpi, s->width/(32.f+36*SH_DONE)); }
 static inline ShotRect sh_bar(const Shot *s) {
     ShotRect r = sh_display(s);
-    float u = sh_unit(s), w = 332*u, h = 44*u, gap = 10*u;
+    float u = sh_unit(s), w = (8+36*SH_DONE)*u, h = 44*u, gap = 10*u;
     float x = sh_clamp(r.x+r.w-w,gap,s->width-w-gap);
     float y = r.y+r.h+gap;
     if (y+h+4*u > s->height) y = r.y-h-gap;
-    if (y < 4*u) y = s->height-h-gap;
+    if (y < 4*u) y = s->editing && s->anchor.y*s->zoom+s->oy>s->height/2 ? gap:s->height-h-gap;
     return (ShotRect){x,y,w,h};
 }
 static inline int sh_show_bar(const Shot *s) {
@@ -127,7 +136,61 @@ static inline int sh_show_bar(const Shot *s) {
 static inline ShotButton sh_button(const Shot *s, ShotPoint p) {
     if (!sh_show_bar(s) || !sh_in(sh_bar(s),p)) return SH_NONE;
     float x = (p.x-sh_bar(s).x)/sh_unit(s);
-    return (ShotButton)(1+(int)sh_clamp(floorf((x-4)/36),0,8));
+    return (ShotButton)(1+(int)sh_clamp(floorf((x-4)/36),0,SH_DONE-1));
+}
+
+// Native controls own selection, marked text and typing undo. Only confirmed
+// plain text enters the same source-pixel mark stack as the drawing tools.
+static inline ShotPoint sh_text_origin(const Shot *s, float w, float h) {
+    ShotRect r=sh_display(s);
+    return (ShotPoint){sh_clamp(s->ox+s->anchor.x*s->zoom,r.x,r.x+r.w-w),
+                       sh_clamp(s->oy+s->anchor.y*s->zoom,r.y,r.y+r.h-h)};
+}
+static inline ShotRect sh_edit_box(const Shot *s, float w, float h) {
+    float pad=5*s->dpi;
+    ShotPoint p=sh_text_origin(s,w,h);
+    w=fminf(s->width,fmaxf(w+4*pad,96*s->dpi));
+    h=fminf(s->height,fmaxf(h,1.4f*sh_font(s))+2*pad);
+    return (ShotRect){sh_clamp(p.x-pad,0,s->width-w),sh_clamp(p.y-pad,0,s->height-h),w,h};
+}
+static inline int sh_end_edit(ShotAction a) {
+    return a==SH_CONFIRM || a==SH_DISCARD || a==SH_SAVE || a==SH_COPY;
+}
+static inline int sh_text_error(Shot *s, const char *notice) {
+    s->tool=SH_TEXT;
+    s->notice=notice;
+    return 0;
+}
+static inline int sh_commit_text(Shot *s, const uint16_t *text, size_t n, float w, float h) {
+    if (!s->editing) return 0;
+    if (n>SH_TEXT_LIMIT) return sh_text_error(s,"文字过长，请缩短后再确认");
+    unsigned length=0;
+    int visible=0;
+    for (size_t i=0;i<n;++i) {
+        uint16_t ch=text[i];
+        if (ch=='\r') {
+            if (i+1<n && text[i+1]=='\n') ++i;
+            ch='\n';
+        }
+        if (ch=='\t') ch=' ';
+        if (ch<' ' && ch!='\n') continue;
+        if (ch>' ' && ch!=0x3000 && ch!=0xa0) visible=1;
+        if (s->chars+length>=SH_TEXT_CAPACITY)
+            return sh_text_error(s,"文字已达上限，请缩短或撤销");
+        s->text[s->chars+length++]=ch;
+    }
+    if (visible) {
+        ShotRect r=sh_display(s);
+        if (!(w>0 && h>0 && w<=r.w && h<=r.h))
+            return sh_text_error(s,"文字超出选区，请换行、缩小字号或精简");
+        ShotPoint p=sh_text_origin(s,w,h);
+        s->marks[s->count++]=(ShotMark){SH_TEXT,s->used,length,sh_color(s),sh_font(s)/s->zoom,s->chars};
+        s->points[s->used++]=sh_point(s,p);
+        s->chars+=length;
+    }
+    s->editing=0;
+    s->notice=NULL;
+    return 1;
 }
 
 static inline int sh_edges(const Shot *s, ShotPoint p) {
@@ -140,14 +203,25 @@ static inline int sh_edges(const Shot *s, ShotPoint p) {
            (fminf(t,b)<hit ? (t<b ? 4:8) : 0);
 }
 static inline void sh_undo(Shot *s) {
-    if (s->count) s->used = s->marks[--s->count].first;
+    if (!s->count) return;
+    const ShotMark *m=&s->marks[--s->count];
+    s->used=m->first;
+    if (m->tool==SH_TEXT) s->chars=m->offset;
 }
 static inline ShotAction sh_action(Shot *s, ShotButton b) {
     if (!s->selected) return SH_STAY;
     s->notice = NULL;
-    if (b>=SH_ARROW && b<=SH_PEN) s->tool = s->tool == b ? SH_NONE : b;
+    if (b>=SH_ARROW && b<=SH_TEXT) {
+        s->tool = s->tool == b ? SH_NONE : b;
+        return s->editing ? SH_CONFIRM : SH_STAY;
+    }
     if (b==SH_COLOR) s->color = (s->color+1)%6;
-    if (b==SH_WIDTH) s->weight = (s->weight+1)%3;
+    if (b==SH_WIDTH) {
+        if (s->tool==SH_TEXT) s->font=(s->font+1)%3;
+        else s->weight = (s->weight+1)%3;
+    }
+    if (s->editing && (b==SH_COLOR || b==SH_WIDTH)) return SH_EDIT;
+    if (s->editing && b==SH_UNDO) return SH_DISCARD;
     if (b==SH_UNDO) sh_undo(s);
     if (b==SH_DISK) return SH_SAVE;
     if (b==SH_EXIT) return SH_CANCEL;
@@ -155,6 +229,12 @@ static inline ShotAction sh_action(Shot *s, ShotButton b) {
     return SH_STAY;
 }
 static inline ShotAction shot_key(Shot *s, int key, int primary) {
+    if (s->editing && s->drag==SH_IDLE) {
+        if (key==27) return SH_DISCARD;
+        if (key==13) return SH_CONFIRM;
+        if (primary && key=='S') return SH_SAVE;
+        return SH_STAY;
+    }
     if (key==27) {
         if (s->drag != SH_IDLE) {
             if (s->drag==SH_INK) sh_undo(s);
@@ -180,6 +260,7 @@ static inline ShotAction shot_key(Shot *s, int key, int primary) {
     if (!primary && key=='A') return sh_action(s,SH_ARROW);
     if (!primary && key=='R') return sh_action(s,SH_RECT);
     if (!primary && key=='P') return sh_action(s,SH_PEN);
+    if (!primary && key=='T') return sh_action(s,SH_TEXT);
     if (key==9) s->hidden=!s->hidden;
     return SH_STAY;
 }
@@ -187,6 +268,9 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
     if (s->drag!=SH_IDLE) return SH_STAY;
     s->notice=NULL;
     s->mouse=p;
+    s->pressed=sh_button(s,p);
+    if (s->pressed) { s->drag=SH_PRESS; return SH_STAY; }
+    if (s->editing) return SH_CONFIRM;
     s->initial=s->crop;
     s->anchor=sh_point(s,p);
     if (!s->selected) {
@@ -194,18 +278,21 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
         s->drag=SH_SELECT;
         return SH_STAY;
     }
-    s->pressed=sh_button(s,p);
-    if (s->pressed) { s->drag=SH_PRESS; return SH_STAY; }
     if (twice && sh_in(sh_display(s),p) && !s->tool) return SH_COPY;
     s->edges=sh_edges(s,p);
     if (s->edges) s->drag=SH_RESIZE;
     else if (sh_in(sh_display(s),p)) {
         if (s->tool) {
-            if (s->count==512 || s->used+2>65536) {
+            if (s->count==512 || s->used+(s->tool==SH_TEXT?1:2)>65536) {
                 s->notice="标注已达上限，请先撤销"; return SH_STAY;
             }
+            if (s->tool==SH_TEXT) {
+                s->editing=1;
+                s->hidden=0;
+                return SH_EDIT;
+            }
             ShotMark *m=&s->marks[s->count++];
-            *m=(ShotMark){s->tool,s->used,2,sh_color(s),sh_width(s)/s->zoom};
+            *m=(ShotMark){s->tool,s->used,2,sh_color(s),sh_width(s)/s->zoom,0};
             s->points[s->used++]=s->anchor; s->points[s->used++]=s->anchor;
             s->drag=SH_INK;
         } else if (s->source==SH_DESKTOP) s->drag=SH_MOVE;

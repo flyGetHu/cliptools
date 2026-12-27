@@ -1,4 +1,4 @@
-// Both native canvases implement sh_fill, sh_path, sh_label, sh_push_clip
+// Both native canvases implement sh_fill, sh_path, sh_label, sh_text, sh_push_clip
 // and sh_pop_clip. Only sh_marks is used when writing the original pixels.
 #pragma once
 #include "shot.h"
@@ -27,7 +27,9 @@ static inline void sh_marks(ShCanvas *c, const Shot *s, float x, float y, float 
         const ShotPoint *p=&s->points[m->first];
         unsigned color=0xff000000 | m->rgb;
         float w=m->width;
-        if (m->tool==SH_RECT) {
+        if (m->tool==SH_TEXT) {
+            sh_text(c,(ShotPoint){x+p->x*k,y+p->y*k},s->text+m->offset,m->count,w*k,color);
+        } else if (m->tool==SH_RECT) {
             ShotRect r=sh_span(p[0],p[1]);
             sh_box(c,(ShotRect){x+r.x*k,y+r.y*k,r.w*k,r.h*k},w*k,color);
         } else if (m->tool==SH_ARROW) {
@@ -50,10 +52,11 @@ static inline void sh_marks(ShCanvas *c, const Shot *s, float x, float y, float 
 }
 
 static inline void sh_icon(ShCanvas *c, const Shot *s, ShotButton b, float x, float y, float u) {
-    unsigned fg=b==SH_UNDO && !s->count ? 0xff727b8b:0xfff0f4fc;
+    unsigned fg=b==SH_UNDO && !s->count && !s->editing ? 0xff727b8b:0xfff0f4fc;
     float d=1.8f;
     ShotPoint arrow[]={{-7,7},{7,-7},{-3,-7},{7,-7},{7,3}};
     ShotPoint pen[]={{-8,8},{-7,3},{4,-8},{8,-4},{-3,7},{-8,8}};
+    ShotPoint type[]={{-7,-4},{-7,-7},{7,-7},{7,-4},{0,-7},{0,7},{-4,7},{4,7}};
     ShotPoint undo[]={{-3,-8},{-8,-3},{-3,2},{-8,-3},{3,-3},{6,-2},{8,1},{8,4},{5,7},{-2,7}};
     ShotPoint disk[]={{-6,-1},{0,5},{6,-1},{0,5},{0,-8}};
     ShotPoint cross[]={{-6,-6},{6,6},{6,-6},{-6,6}};
@@ -62,11 +65,21 @@ static inline void sh_icon(ShCanvas *c, const Shot *s, ShotButton b, float x, fl
         case SH_ARROW: sh_stroke(c,arrow,5,d,fg,x,y,u,0); break;
         case SH_RECT: sh_box(c,(ShotRect){x-8*u,y-6*u,16*u,12*u},d*u,fg); break;
         case SH_PEN: sh_stroke(c,pen,6,d,fg,x,y,u,0); break;
+        case SH_TEXT:
+            sh_stroke(c,type,4,d,fg,x,y,u,0);
+            sh_stroke(c,type+4,2,d,fg,x,y,u,0);
+            sh_stroke(c,type+6,2,d,fg,x,y,u,0);
+            break;
         case SH_COLOR:
             sh_fill(c,(ShotRect){x-9*u,y-9*u,18*u,18*u},9*u,0xffffffff);
             sh_fill(c,(ShotRect){x-8*u,y-8*u,16*u,16*u},8*u,0xff000000|sh_color(s));
             break;
         case SH_WIDTH: {
+            if (s->tool==SH_TEXT) {
+                static const char *const sizes[]={"14","20","28"};
+                sh_label(c,(ShotRect){x-15*u,y-15*u,30*u,30*u},sizes[s->font],14*u);
+                break;
+            }
             float w=(1.5f+s->weight*1.5f)*u;
             sh_fill(c,(ShotRect){x-9*u,y-w*.5f,18*u,w},w*.5f,fg);
             break;
@@ -128,25 +141,32 @@ static inline void sh_overlay(ShCanvas *c, const Shot *s) {
         sh_fill(c,(ShotRect){bar.x-u,bar.y,bar.w+2*u,bar.h+3*u},12*u,0x42000000);
         sh_fill(c,bar,11*u,0xff1e2533);
         ShotButton hover=sh_button(s,s->mouse);
-        for (int i=0;i<9;++i) {
+        for (int i=0;i<SH_DONE;++i) {
             ShotButton b=(ShotButton)(i+1);
             float x=bar.x+(22+36*i)*u, y=bar.y+22*u;
-            if (i==3 || i==6) sh_fill(c,(ShotRect){x-18*u,y-10*u,u,20*u},0,0xff424b5d);
+            if (b==SH_COLOR || b==SH_DISK) sh_fill(c,(ShotRect){x-18*u,y-10*u,u,20*u},0,0xff424b5d);
             if (b==SH_DONE || b==s->tool || b==hover)
                 sh_fill(c,(ShotRect){x-15*u,y-15*u,30*u,30*u},7*u,
                         b==SH_DONE?0xff1376e9:b==s->tool?0xff295fb3:0xff394354);
             sh_icon(c,s,b,x,y,u);
         }
         if (hover) {
-            static const char *const tips[]={"","箭头  A","矩形  R","画笔  P","切换颜色","切换粗细",
+            static const char *const tips[]={"","箭头  A","矩形  R","画笔  P","文字  T","切换颜色","切换粗细",
                 "撤销","保存 PNG","取消","复制  Enter"};
+            const char *tip=tips[hover];
+            if (hover==SH_WIDTH && s->tool==SH_TEXT) tip="切换字号";
+            if (hover==SH_UNDO && s->editing) tip="取消文字";
+            if (hover==SH_DONE && s->editing) tip="确认并复制";
             float x=sh_clamp(bar.x+(22+36*(hover-1)-52)*u,4*u,s->width-108*u);
             float y=bar.y>38*u ? bar.y-34*u : bar.y+bar.h+6*u;
-            sh_pill(c,(ShotRect){x,y,104*u,27*u},tips[hover],u);
+            sh_pill(c,(ShotRect){x,y,104*u,27*u},tip,u);
         }
     }
-    if (s->notice || (!s->selected && s->drag==SH_IDLE)) {
-        const char *text=s->notice?s->notice:"单击窗口　·　拖动框选　·　F 全屏　·　Esc 取消";
-        sh_pill(c,(ShotRect){(s->width-344*u)/2,18*u,344*u,33*u},text,u);
+    if (s->notice || s->editing || (!s->selected && s->drag==SH_IDLE)) {
+        const char *text=s->notice?s->notice:s->editing?"Enter 确认　·　Shift+Enter 换行　·　Esc 取消":
+            "单击窗口　·　拖动框选　·　F 全屏　·　Esc 取消";
+        float y=s->editing && s->anchor.y*s->zoom+s->oy<65*u ? s->height-96*u:18*u;
+        if (s->editing && sh_bar(s).y<56*u) y=66*u;
+        sh_pill(c,(ShotRect){(s->width-344*u)/2,y,344*u,33*u},text,u);
     }
 }

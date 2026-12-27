@@ -42,6 +42,22 @@ static void sh_label(ShCanvas *c, ShotRect r, const char *label, float size) {
     NSSize text=[title sizeWithAttributes:style];
     [title drawAtPoint:NSMakePoint(round(r.x+(r.w-text.width)/2),round(r.y+(r.h-text.height)/2)) withAttributes:style];
 }
+static NSColor *shotColor(unsigned rgb) {
+    return [NSColor colorWithSRGBRed:((rgb>>16)&255)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
+}
+static const NSStringDrawingOptions textOptions=NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading;
+static NSSize textExtent(NSString *text, NSFont *font) {
+    NSRect r=[text boundingRectWithSize:NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX) options:textOptions
+                            attributes:@{NSFontAttributeName:font}];
+    return NSMakeSize(ceil(r.size.width),ceil(r.size.height));
+}
+static void sh_text(ShCanvas *c, ShotPoint p, const uint16_t *text, unsigned n, float size, unsigned color) {
+    (void)c; // The preview and the PNG context both have a flipped AppKit context.
+    NSString *value=[NSString stringWithCharacters:text length:n];
+    NSDictionary *style=@{NSFontAttributeName:[NSFont systemFontOfSize:size],
+                          NSForegroundColorAttributeName:shotColor(color)};
+    [value drawWithRect:NSMakeRect(p.x,p.y,65536,65536) options:textOptions attributes:style];
+}
 #include "../shot_draw.h"
 
 static NSData *shotPNG(const Shot *s, CGImageRef image) {
@@ -58,7 +74,10 @@ static NSData *shotPNG(const Shot *s, CGImageRef image) {
         CGImageRelease(part);
         CGContextTranslateCTM(ctx,0,h);
         CGContextScaleCTM(ctx,1,-1);
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
         sh_marks(&(ShCanvas){ctx},s,-s->crop.x,-s->crop.y,1);
+        [NSGraphicsContext restoreGraphicsState];
         part=CGBitmapContextCreateImage(ctx);
         CGContextRelease(ctx);
         if (!part) return nil;
@@ -79,7 +98,7 @@ static NSData *shotPNG(const Shot *s, CGImageRef image) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 @end
 
-@interface CTShotView : NSView <NSWindowDelegate> {
+@interface CTShotView : NSView <NSWindowDelegate, NSTextViewDelegate> {
 @public
     Shot *state;
     CGImageRef desktop, picture;
@@ -87,9 +106,13 @@ static NSData *shotPNG(const Shot *s, CGImageRef image) {
     NSRunningApplication *previous;
     NSArray<SCWindow *> *targets;
     BOOL waiting, saving;
+    NSTextView *editor;
+    NSScrollView *editBox;
+    NSUndoManager *typingUndo;
 }
 - (void)prepare;
 - (void)present;
+- (void)act:(ShotAction)action;
 @end
 static CTShotView *activeShot;
 static CTShotWindow *shotPanel;
@@ -240,8 +263,100 @@ static CTShotWindow *shotPanel;
         });
     }];
 }
+- (NSUndoManager *)undoManagerForTextView:(NSTextView *)view { (void)view; return typingUndo; }
+- (void)sizeEditor {
+    CGFloat dpi=state->dpi;
+    NSLayoutManager *layout=editor.layoutManager;
+    [layout ensureLayoutForTextContainer:editor.textContainer];
+    NSRect used=[layout usedRectForTextContainer:editor.textContainer];
+    ShotRect box=sh_edit_box(state,NSWidth(used)*dpi,NSMaxY(used)*dpi);
+    editBox.frame=NSMakeRect(box.x/dpi,box.y/dpi,box.w/dpi,box.h/dpi);
+    [editor scrollRangeToVisible:editor.selectedRange];
+}
+- (void)textDidChange:(NSNotification *)note {
+    (void)note;
+    if (state->notice) { state->notice=NULL; self.needsDisplay=YES; }
+    [self sizeEditor];
+}
+- (BOOL)textView:(NSTextView *)view shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)value {
+    if (value && value.length>range.length && view.string.length-range.length+value.length>SH_TEXT_LIMIT) {
+        state->notice="文字过长，请缩短后再确认";
+        self.needsDisplay=YES;
+        return NO;
+    }
+    return YES;
+}
+- (void)editText {
+    if (!editor) {
+        // Keep the input method's candidate window above the screenshot.
+        shotPanel.level=NSFloatingWindowLevel;
+        typingUndo=[NSUndoManager new];
+        editBox=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,96,38)];
+        editBox.drawsBackground=NO;
+        editor=[[NSTextView alloc] initWithFrame:editBox.bounds];
+        editor.richText=NO;
+        editor.allowsUndo=YES;
+        editor.automaticQuoteSubstitutionEnabled=NO;
+        editor.automaticDashSubstitutionEnabled=NO;
+        editor.automaticSpellingCorrectionEnabled=NO;
+        editor.automaticTextReplacementEnabled=NO;
+        editor.textContainerInset=NSMakeSize(5,5);
+        editor.textContainer.lineFragmentPadding=0;
+        editor.horizontallyResizable=YES;
+        editor.verticallyResizable=YES;
+        editor.maxSize=NSMakeSize(65536,65536);
+        editor.textContainer.widthTracksTextView=NO;
+        editor.textContainer.containerSize=editor.maxSize;
+        editor.delegate=self;
+        editBox.documentView=editor;
+        [self addSubview:editBox];
+    }
+    editor.font=[NSFont systemFontOfSize:sh_font(state)/state->dpi];
+    editor.textColor=shotColor(sh_color(state));
+    editor.insertionPointColor=editor.textColor;
+    editBox.backgroundColor=editor.backgroundColor=shotColor(state->color==5 ? 0xf0f4fc:0x1e2533);
+    editBox.drawsBackground=YES;
+    [self sizeEditor];
+    [self.window makeFirstResponder:editor];
+}
+- (BOOL)finishText:(ShotAction)action {
+    if (action!=SH_DISCARD && editor.hasMarkedText)
+        return sh_text_error(state,"请先完成输入法选词");
+    NSString *value=action==SH_DISCARD ? @"" : editor.string;
+    uint16_t buffer[SH_TEXT_LIMIT];
+    if (value.length>SH_TEXT_LIMIT) return sh_text_error(state,"文字过长，请缩短后再确认");
+    [value getCharacters:buffer range:NSMakeRange(0,value.length)];
+    NSSize extent=textExtent(value,[NSFont systemFontOfSize:sh_font(state)]);
+    if (!sh_commit_text(state,buffer,value.length,extent.width,extent.height)) return NO;
+    editor.delegate=nil;
+    [self.window makeFirstResponder:self];
+    [editBox removeFromSuperview];
+    editBox=nil;
+    editor=nil;
+    typingUndo=nil;
+    shotPanel.level=NSScreenSaverWindowLevel;
+    return YES;
+}
+- (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)command {
+    if (view.hasMarkedText) return NO;
+    if (command==@selector(cancelOperation:)) { [self act:SH_DISCARD]; return YES; }
+    if (command==@selector(insertNewline:) || command==@selector(insertLineBreak:) ||
+        command==@selector(insertNewlineIgnoringFieldEditor:)) {
+        if (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift)
+            [view insertText:@"\n" replacementRange:view.selectedRange];
+        else [self act:SH_CONFIRM];
+        return YES;
+    }
+    return NO;
+}
 - (void)act:(ShotAction)action {
     if (action==SH_CANCEL) { [self finish:YES]; return; }
+    if (action==SH_EDIT) [self editText];
+    if (state->editing && sh_end_edit(action) && ![self finishText:action]) {
+        [self.window makeFirstResponder:editor];
+        self.needsDisplay=YES;
+        return;
+    }
     if (action==SH_BACK) { CGImageRelease(picture); picture=NULL; }
     if (action==SH_OPEN_WINDOW) {
         SCWindow *found=nil;
@@ -294,6 +409,21 @@ static CTShotWindow *shotPanel;
     else if (key==27) [self finish:YES];
 }
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
+    // This window has no Edit menu. While typing, the editor owns its usual
+    // shortcuts, including copy and undo. Only Save commits and exports.
+    if (editor && (e.modifierFlags & NSEventModifierFlagCommand)) {
+        if (editor.hasMarkedText) return [super performKeyEquivalent:e];
+        NSString *key=e.charactersIgnoringModifiers.lowercaseString;
+        if ([key isEqualToString:@"a"]) [editor selectAll:nil];
+        else if ([key isEqualToString:@"c"]) [editor copy:nil];
+        else if ([key isEqualToString:@"x"]) [editor cut:nil];
+        else if ([key isEqualToString:@"v"]) [editor pasteAsPlainText:nil];
+        else if ([key isEqualToString:@"z"]) {
+            if (e.modifierFlags & NSEventModifierFlagShift) [typingUndo redo]; else [typingUndo undo];
+        } else if ([key isEqualToString:@"s"]) [self act:SH_SAVE];
+        else return [super performKeyEquivalent:e];
+        return YES;
+    }
     if ((e.modifierFlags & NSEventModifierFlagCommand) &&
         [@[@"c",@"s",@"z"] containsObject:e.charactersIgnoringModifiers.lowercaseString]) {
         [self keyDown:e]; return YES;

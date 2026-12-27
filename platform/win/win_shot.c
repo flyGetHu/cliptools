@@ -12,6 +12,8 @@ typedef struct GpBitmap GpBitmap;
 typedef struct GpPen GpPen;
 typedef struct GpBrush GpBrush;
 typedef struct GpPath GpPath;
+typedef struct GpFont GpFont;
+typedef struct GpFontFamily GpFontFamily;
 extern int WINAPI GdiplusStartup(ULONG_PTR *,const GpStart *,void *);
 extern void WINAPI GdiplusShutdown(ULONG_PTR);
 extern int WINAPI GdipCreateBitmapFromScan0(int,int,int,int,BYTE *,GpBitmap **);
@@ -41,6 +43,14 @@ extern int WINAPI GdipClosePathFigure(GpPath *);
 extern int WINAPI GdipFillPath(GpGraphics *,GpBrush *,GpPath *);
 extern int WINAPI GdipGetDC(GpGraphics *,HDC *);
 extern int WINAPI GdipReleaseDC(GpGraphics *,HDC);
+extern int WINAPI GdipCreateFontFamilyFromName(const WCHAR *,void *,GpFontFamily **);
+extern int WINAPI GdipGetGenericFontFamilySansSerif(GpFontFamily **);
+extern int WINAPI GdipDeleteFontFamily(GpFontFamily *);
+extern int WINAPI GdipCreateFont(const GpFontFamily *,float,int,int,GpFont **);
+extern int WINAPI GdipDeleteFont(GpFont *);
+extern int WINAPI GdipSetTextRenderingHint(GpGraphics *,int);
+extern int WINAPI GdipDrawString(GpGraphics *,const WCHAR *,int,const GpFont *,const ShotRect *,const void *,const GpBrush *);
+extern int WINAPI GdipMeasureString(GpGraphics *,const WCHAR *,int,const GpFont *,const ShotRect *,const void *,ShotRect *,int *,int *);
 enum { SH_ARGB=0x26200a, SH_PIXEL=2, SH_ROUND=2, SH_SMOOTH=4 };
 
 typedef struct { GpGraphics *g; int failed; } ShCanvas;
@@ -102,6 +112,29 @@ static void sh_label(ShCanvas *c, ShotRect r, const char *text, float size) {
     DeleteObject(font);
     GdipReleaseDC(c->g,dc);
 }
+static GpFont *text_font(float size) {
+    GpFontFamily *family=NULL;
+    GpFont *font=NULL;
+    if (GdipCreateFontFamilyFromName(L"Microsoft YaHei UI",NULL,&family) &&
+        GdipCreateFontFamilyFromName(L"Segoe UI",NULL,&family) &&
+        GdipGetGenericFontFamilySansSerif(&family)) return NULL;
+    GdipCreateFont(family,size,0,SH_PIXEL,&font);
+    GdipDeleteFontFamily(family);
+    return font;
+}
+// Drawing with GDI+ rather than DrawTextW preserves alpha on transparent PNGs.
+static void sh_text(ShCanvas *c, ShotPoint p, const uint16_t *text, unsigned n, float size, unsigned color) {
+    GpFont *font=text_font(size);
+    GpBrush *brush=NULL;
+    ShotRect origin={p.x,p.y,0,0};
+    if (!font || GdipCreateSolidFill(color,&brush)) c->failed=1;
+    else {
+        GdipSetTextRenderingHint(c->g,4); // grayscale anti-aliasing
+        c->failed|=GdipDrawString(c->g,text,n,font,&origin,NULL,brush);
+        GdipDeleteBrush(brush);
+    }
+    if (font) GdipDeleteFont(font);
+}
 #include "../shot_draw.h"
 
 typedef struct {
@@ -123,6 +156,10 @@ typedef struct {
     DWORD owners[256];
     WindowFrame *pending;
     int saving;
+    HWND edit;
+    WNDPROC edit_proc;
+    HFONT edit_font;
+    int composing;
 } WinShot;
 static WinShot *current;
 
@@ -278,6 +315,7 @@ static int save_png(const wchar_t *path, const uint8_t *bytes, size_t length) {
 }
 static void dispose(WinShot *win) {
     release_frame(win->pending);
+    if (win->edit_font) DeleteObject(win->edit_font);
     if (win->old) SelectObject(win->dc,win->old);
     if (win->dc) DeleteDC(win->dc);
     if (win->buffer) DeleteObject(win->buffer);
@@ -296,9 +334,109 @@ static void finish(WinShot *win, int restore) {
     dispose(win);
     if (restore && focused && IsWindowVisible(target)) SetForegroundWindow(target);
 }
+static void act(WinShot *win, ShotAction action);
+static LRESULT CALLBACK text_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    WinShot *win=(WinShot *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
+    if (msg==WM_IME_STARTCOMPOSITION) win->composing=1;
+    if (msg==WM_IME_ENDCOMPOSITION) win->composing=0;
+    if (!win->composing && msg==WM_KEYDOWN) {
+        int ctrl=GetKeyState(VK_CONTROL)<0;
+        if (ctrl && wp=='A') return SendMessageW(hwnd,EM_SETSEL,0,-1);
+        if (wp==VK_ESCAPE || (wp==VK_RETURN && GetKeyState(VK_SHIFT)>=0) || (ctrl && wp=='S')) {
+            if (!(lp & (1L<<30))) act(win,shot_key(&win->ui,(int)wp,ctrl));
+            return 0;
+        }
+    }
+    if (msg==WM_CHAR && !win->composing && (wp==1 || wp==19 || wp==27 ||
+        (wp=='\r' && GetKeyState(VK_SHIFT)>=0))) return 0;
+    return CallWindowProcW(win->edit_proc,hwnd,msg,wp,lp);
+}
+static void size_editor(WinShot *win) {
+    Shot *s=&win->ui;
+    wchar_t text[SH_TEXT_LIMIT+2];
+    int n=GetWindowTextW(win->edit,text,SH_TEXT_LIMIT+2);
+    HGDIOBJ old=SelectObject(win->dc,win->edit_font);
+    RECT bounds={0};
+    TEXTMETRICW tm={0};
+    GetTextMetricsW(win->dc,&tm);
+    DrawTextW(win->dc,text,n,&bounds,DT_NOPREFIX|DT_CALCRECT|DT_EXPANDTABS);
+    SelectObject(win->dc,old);
+    int lines=(int)SendMessageW(win->edit,EM_GETLINECOUNT,0,0);
+    ShotRect r=sh_edit_box(s,bounds.right,lines*tm.tmHeight);
+    int pad=(int)roundf(5*s->dpi);
+    SetWindowPos(win->edit,NULL,roundf(r.x),roundf(r.y),ceilf(r.w),ceilf(r.h),SWP_NOZORDER|SWP_NOACTIVATE);
+    RECT content={0};
+    GetClientRect(win->edit,&content);
+    InflateRect(&content,-pad,-pad);
+    SendMessageW(win->edit,EM_SETRECTNP,0,(LPARAM)&content);
+    SendMessageW(win->edit,EM_SCROLLCARET,0,0);
+    InvalidateRect(win->edit,NULL,TRUE);
+}
+static void edit_text(WinShot *win) {
+    Shot *s=&win->ui;
+    HFONT font=CreateFontW(-(int)sh_font(s),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
+                           0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");
+    if (font && !win->edit) {
+        win->edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_BORDER|ES_MULTILINE|ES_WANTRETURN|
+            ES_AUTOHSCROLL|ES_AUTOVSCROLL,0,0,1,1,win->hwnd,NULL,GetModuleHandleW(NULL),NULL);
+        if (win->edit) {
+            SetWindowLongPtrW(win->edit,GWLP_USERDATA,(LONG_PTR)win);
+            win->edit_proc=(WNDPROC)SetWindowLongPtrW(win->edit,GWLP_WNDPROC,(LONG_PTR)text_proc);
+            // Keep an extra unit so a truncated paste cannot silently be accepted.
+            SendMessageW(win->edit,EM_SETLIMITTEXT,SH_TEXT_LIMIT+1,0);
+        }
+    }
+    if (!win->edit || !font) {
+        if (font) DeleteObject(font);
+        s->editing=win->edit!=NULL;
+        s->notice="无法打开文字编辑器，请重试";
+        return;
+    }
+    SendMessageW(win->edit,WM_SETFONT,(WPARAM)font,FALSE);
+    if (win->edit_font) DeleteObject(win->edit_font);
+    win->edit_font=font;
+    size_editor(win);
+    ShowWindow(win->edit,SW_SHOW);
+    SetFocus(win->edit);
+}
+static int finish_text(WinShot *win, ShotAction action) {
+    Shot *s=&win->ui;
+    if (action!=SH_DISCARD && win->composing) return sh_text_error(s,"请先完成输入法选词");
+    wchar_t text[SH_TEXT_LIMIT+2];
+    int n=action==SH_DISCARD ? 0 : GetWindowTextW(win->edit,text,SH_TEXT_LIMIT+2);
+    ShotRect bounds={0};
+    if (n>SH_TEXT_LIMIT) return sh_text_error(s,"文字过长，请缩短后再确认");
+    if (n) {
+        GpGraphics *g=NULL;
+        GpFont *font=text_font(sh_font(s));
+        int ok=font && !GdipCreateFromHDC(win->dc,&g);
+        if (ok) {
+            ShotRect origin={0};
+            GdipSetTextRenderingHint(g,4);
+            ok=!GdipMeasureString(g,text,n,font,&origin,NULL,&bounds,NULL,NULL);
+            GdipDeleteGraphics(g);
+        }
+        if (font) GdipDeleteFont(font);
+        if (!ok) return sh_text_error(s,"无法绘制文字，请重试");
+    }
+    if (!sh_commit_text(s,text,n,ceilf(bounds.w),ceilf(bounds.h))) return 0;
+    SetFocus(win->hwnd);
+    DestroyWindow(win->edit);
+    win->edit=NULL;
+    win->composing=0;
+    DeleteObject(win->edit_font);
+    win->edit_font=NULL;
+    return 1;
+}
 static void act(WinShot *win, ShotAction action) {
     Shot *s=&win->ui;
     if (action==SH_CANCEL) { finish(win,1); return; }
+    if (action==SH_EDIT) edit_text(win);
+    if (s->editing && sh_end_edit(action) && !finish_text(win,action)) {
+        SetFocus(win->edit);
+        InvalidateRect(win->hwnd,NULL,FALSE);
+        return;
+    }
     if (action==SH_BACK) { free(win->picture); win->picture=NULL; }
     if (action==SH_OPEN_WINDOW) request_window(win);
     if (action==SH_COPY || action==SH_SAVE) {
@@ -331,6 +469,7 @@ static void act(WinShot *win, ShotAction action) {
 
 static LPCWSTR cursor_for(const Shot *s) {
     if (sh_button(s,s->mouse)) return IDC_HAND;
+    if (s->tool==SH_TEXT && sh_in(sh_display(s),s->mouse)) return IDC_IBEAM;
     switch (sh_edges(s,s->mouse)) {
         case 1: case 2: return IDC_SIZEWE;
         case 4: case 8: return IDC_SIZENS;
@@ -346,6 +485,24 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Shot *s=&win->ui;
     ShotPoint p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     switch (msg) {
+        case WM_CTLCOLOREDIT:
+            if ((HWND)lp==win->edit) {
+                HDC dc=(HDC)wp;
+                unsigned rgb=sh_color(s);
+                COLORREF bg=s->color==5 ? RGB(240,244,252):RGB(30,37,51);
+                SetBkColor(dc,bg);
+                SetDCBrushColor(dc,bg);
+                SetTextColor(dc,RGB(rgb>>16,rgb>>8,rgb));
+                return (LRESULT)GetStockObject(DC_BRUSH);
+            }
+            break;
+        case WM_COMMAND:
+            if (win->edit && (HWND)lp==win->edit && HIWORD(wp)==EN_CHANGE) {
+                if (s->notice) { s->notice=NULL; InvalidateRect(hwnd,NULL,FALSE); }
+                size_editor(win);
+                return 0;
+            }
+            break;
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: {
             PAINTSTRUCT ps;
@@ -375,8 +532,9 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
             if (!win->pending) {
-                SetCapture(hwnd);
-                act(win,shot_down(s,p,msg==WM_LBUTTONDBLCLK));
+                ShotAction a=shot_down(s,p,msg==WM_LBUTTONDBLCLK);
+                if (s->drag!=SH_IDLE) SetCapture(hwnd);
+                act(win,a);
             }
             return 0;
         case WM_LBUTTONUP:
@@ -426,7 +584,7 @@ uint32_t ct_shot_begin(const uint8_t *bytes, uint64_t length) {
     win->previous=GetForegroundWindow();
     GpStart start={1,NULL,FALSE,FALSE};
     if (GdiplusStartup(&win->token,&start,NULL)) { free(win); return 0; }
-    win->hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"截图与标注",WS_POPUP,
+    win->hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"截图与标注",WS_POPUP|WS_CLIPCHILDREN,
         mi.rcMonitor.left,mi.rcMonitor.top,w,h,NULL,NULL,wc.hInstance,NULL);
     if (!win->hwnd) goto fail;
     shot_init(&win->ui,w,h,GetDpiForWindow(win->hwnd)/96.f);

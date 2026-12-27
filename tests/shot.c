@@ -2,7 +2,13 @@
 #include "../platform/shot.h"
 #include <assert.h>
 
-typedef struct { int paths, fills, depth, labels; ShotPoint a, b; } ShCanvas;
+typedef struct {
+    int paths, fills, depth, labels, blocks;
+    ShotPoint a, b, origin;
+    float size;
+    unsigned color, length;
+    const uint16_t *text;
+} ShCanvas;
 static void sh_fill(ShCanvas *c, ShotRect r, float radius, unsigned color) {
     assert(isfinite(r.x+r.w+r.y+r.h+radius) && color); c->fills++;
 }
@@ -12,6 +18,11 @@ static void sh_path(ShCanvas *c, const ShotPoint *p, unsigned count, float w, un
 }
 static void sh_label(ShCanvas *c, ShotRect r, const char *text, float size) {
     assert(*text && r.w>0 && size>0); c->labels++;
+}
+static void sh_text(ShCanvas *c, ShotPoint p, const uint16_t *text, unsigned n, float size, unsigned color) {
+    assert(n && n<=SH_TEXT_LIMIT && size>0 && (color>>24)==255);
+    c->blocks++;
+    c->origin=p; c->text=text; c->length=n; c->size=size; c->color=color;
 }
 static void sh_push_clip(ShCanvas *c, ShotRect r) { assert(r.w>0 && r.h>0); ++c->depth; }
 static void sh_pop_clip(ShCanvas *c) { assert(c->depth==1); --c->depth; }
@@ -116,11 +127,70 @@ static void history(Shot *s) {
     assert(!s->count && !s->used);
     assert(!shot_valid(-1,200) && !shot_valid(16384,16384) && shot_valid(5120,2880));
 }
+static void text_marks(Shot *s) {
+    shot_init(s,800,600,1);
+    assert(shot_key(s,'T',0)==SH_STAY && s->tool==SH_NONE);
+    drag(s,40,60,600,400);
+    assert(press(s,SH_TEXT)==SH_STAY && s->tool==SH_TEXT);
+    assert(shot_down(s,(ShotPoint){680,160},0)==SH_STAY && !s->editing);
+    assert(shot_down(s,(ShotPoint){120,150},0)==SH_EDIT && s->editing);
+    assert(shot_up(s,s->mouse)==SH_STAY && !s->count);
+    assert(shot_key(s,'F',0)==SH_STAY && s->crop.w==560);
+    assert(shot_key(s,'T',0)==SH_STAY && s->tool==SH_TEXT);
+    assert(shot_key(s,'C',1)==SH_STAY && shot_key(s,'Z',1)==SH_STAY);
+    assert(press(s,SH_COLOR)==SH_EDIT && press(s,SH_WIDTH)==SH_EDIT);
+    assert(sh_font(s)==28 && s->weight==1 && s->editing);
+    assert(shot_key(s,13,0)==SH_CONFIRM);
+    const uint16_t sample[]={0x6587,0x5b57,'\r','\n','A',0xd83d,0xde03};
+    assert(sh_commit_text(s,sample,7,90,76));
+    assert(!s->editing && s->count==1 && s->used==1 && s->chars==6);
+    ShCanvas c={0};
+    sh_marks(&c,s,-s->crop.x,-s->crop.y,1);
+    assert(c.blocks==1 && c.length==6 && c.text[2]=='\n' && c.text[5]==0xde03);
+    assert(c.origin.x==80 && c.origin.y==90 && c.size==28 && c.color==(0xff000000|sh_color(s)));
+    assert(shot_down(s,(ShotPoint){599,399},1)==SH_EDIT);
+    ShotRect box=sh_edit_box(s,90,76);
+    assert(box.x+box.w<=s->width && box.y+box.h<=s->height);
+    assert(press(s,SH_DISK)==SH_SAVE);
+    assert(!sh_commit_text(s,sample,7,800,76) && s->notice && s->editing && s->count==1);
+    assert(!sh_commit_text(s,sample,SH_TEXT_LIMIT+1,90,76) && s->editing);
+    assert(press(s,SH_DONE)==SH_COPY && sh_commit_text(s,sample,7,90,76));
+    assert(s->points[1].x==510 && s->points[1].y==324);
+    assert(shot_down(s,(ShotPoint){225,260},0)==SH_EDIT);
+    assert(shot_key(s,27,0)==SH_DISCARD && sh_commit_text(s,NULL,0,0,0));
+    assert(!s->editing && s->count==2 && s->chars==12);
+    assert(shot_down(s,(ShotPoint){120,150},0)==SH_EDIT);
+    assert(press(s,SH_RECT)==SH_CONFIRM && sh_commit_text(s,(uint16_t[]){' ',0x3000},2,1,1));
+    assert(!s->editing && s->tool==SH_RECT && s->count==2);
+    drag(s,70,70,400,330);
+    shot_key(s,'Z',1);
+    assert(s->count==2 && s->used==2 && s->chars==12);
+    press(s,SH_UNDO);
+    assert(s->count==1 && s->used==1 && s->chars==6);
+    press(s,SH_UNDO);
+    assert(!s->count && !s->used && !s->chars);
+
+    shot_init(s,1600,1000,2);
+    shot_source(s,SH_HISTORY,5120,2880);
+    shot_key(s,'T',0);
+    assert(shot_down(s,(ShotPoint){800,500},0)==SH_EDIT);
+    assert(shot_down(s,(ShotPoint){20,30},0)==SH_CONFIRM && sh_commit_text(s,sample,7,90,76));
+    ShCanvas preview={0},png={0};
+    sh_overlay(&preview,s);
+    sh_marks(&png,s,0,0,1);
+    assert(preview.blocks==1 && preview.origin.x==800 && preview.origin.y==500);
+    assert(png.origin.x==2560 && png.origin.y==1440 && fabsf(png.size*s->zoom-40)<.001f);
+    assert(shot_down(s,(ShotPoint){800,500},0)==SH_EDIT);
+    s->chars=SH_TEXT_CAPACITY-1;
+    assert(!sh_commit_text(s,sample,7,90,76) && s->count==1 && s->chars==SH_TEXT_CAPACITY-1);
+    shot_source(s,SH_DESKTOP,1600,1000);
+    assert(!s->editing && !s->chars && !s->count);
+}
 int main(void) {
     Shot *s=calloc(1,sizeof(*s));
     assert(s);
     window_and_region(s,1); window_and_region(s,1.25f); window_and_region(s,2);
-    annotate(s); history(s);
+    annotate(s); history(s); text_marks(s);
     free(s);
     return 0;
 }

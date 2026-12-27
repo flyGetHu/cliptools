@@ -20,11 +20,41 @@ static uint8_t *render_png(Shot *s, uint8_t *src, size_t *length) {
     return png;
 }
 
+static void type_text(WinShot *win) {
+    Shot *s=&win->ui;
+    act(win,shot_key(s,'T',0));
+    act(win,shot_down(s,(ShotPoint){130,60},0));
+    assert(win->edit && s->editing);
+    SendMessageW(win->edit,WM_CHAR,'T',0);
+    assert(s->tool==SH_TEXT && GetWindowTextLengthW(win->edit)==1);
+    win->composing=1;
+    act(win,SH_CONFIRM);
+    assert(s->count==1 && s->editing && s->notice);
+    win->composing=0;
+    SendMessageW(win->edit,WM_KEYDOWN,VK_ESCAPE,0);
+    assert(!win->edit && !s->editing && s->count==1);
+    act(win,shot_down(s,(ShotPoint){130,60},0));
+    SetWindowTextW(win->edit,L"Test\r\n文字 A");
+    SendMessageW(win->edit,WM_KEYDOWN,VK_RETURN,0);
+    assert(!win->edit && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
+}
+
 int main(void) {
     ULONG_PTR token=0;
     GpStart start={1,NULL,FALSE,FALSE};
     assert(!GdiplusStartup(&token,&start,NULL));
-    Shot *s=calloc(1,sizeof(*s));
+    WinShot *win=calloc(1,sizeof(*win));
+    Shot *s=&win->ui;
+    // Use a hidden parent so the actual EDIT control and keyboard path run.
+    WNDCLASSW wc={0};
+    wc.lpfnWndProc=shot_proc;
+    wc.hInstance=GetModuleHandleW(NULL);
+    wc.lpszClassName=L"ShotTest";
+    assert(RegisterClassW(&wc));
+    win->hwnd=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,800,600,NULL,NULL,wc.hInstance,NULL);
+    win->dc=CreateCompatibleDC(NULL);
+    assert(win->hwnd && win->dc);
+    SetWindowLongPtrW(win->hwnd,GWLP_USERDATA,(LONG_PTR)win);
     shot_init(s,800,600,1);
     uint8_t *src=calloc(800*600,4);
     for (int i=0;i<800*600;++i) src[4*i+(i/800<90)]=255;
@@ -33,6 +63,7 @@ int main(void) {
     shot_key(s,'R',0);
     shot_down(s,(ShotPoint){110,40},0);
     shot_up(s,(ShotPoint){280,130});
+    type_text(win);
     size_t length=0;
     uint8_t *png=render_png(s,src,&length);
     assert(png && length>8);
@@ -41,6 +72,11 @@ int main(void) {
     assert(data && w==200 && h==120);
     assert(data[4*(10*200+40)+2]>220);
     assert(data[4*(20*200+40)+1]>220 && data[4*(90*200+40)]>220);
+    int top=0,bottom=0;
+    for (int y=30;y<90;++y) for (int x=30;x<165;++x) {
+        if (data[4*(y*200+x)+2]>180) { if (y<55) ++top; else ++bottom; }
+    }
+    assert(top>10 && bottom>10);
     assert(data[3]==255 && !src[3]);
     free(data); free(png); free(src);
     shot_source(s,SH_HISTORY,5120,128);
@@ -49,6 +85,18 @@ int main(void) {
     png=render_png(s,src,&length);
     data=win_shot_decode(png,length,&w,&h);
     assert(data && w==5120 && h==128 && data[3]==96);
-    free(data); free(png); free(src); free(s);
+    free(data); free(png); free(src);
+    shot_source(s,SH_HISTORY,800,600);
+    src=calloc(800*600,4);
+    shot_key(s,'T',0);
+    assert(shot_down(s,(ShotPoint){200,200},0)==SH_EDIT);
+    assert(sh_commit_text(s,L"PNG",3,60,30));
+    data=render_pixels(s,src);
+    assert(data && !data[3]);
+    int alpha=0;
+    for (int i=0;i<800*600;++i) if (data[4*i+3]>180) ++alpha;
+    assert(alpha>10);
+    free(data); free(src);
+    finish(win,0);
     GdiplusShutdown(token);
 }

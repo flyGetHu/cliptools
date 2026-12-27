@@ -22,6 +22,23 @@ static CGImageRef sample(int w, int h) {
     CGContextRelease(ctx);
     return image;
 }
+static void typeText(CTShotView *view) {
+    Shot *s=view->state;
+    [view act:shot_key(s,'T',0)];
+    [view act:shot_down(s,(ShotPoint){130,60},0)];
+    assert(view->editor && s->editing);
+    [view->editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:NSMakeRange(NSNotFound,0)];
+    assert(view->editor.hasMarkedText);
+    [view act:SH_CONFIRM];
+    assert(s->count==1 && s->editing && s->notice);
+    [view->editor unmarkText];
+    [view act:shot_key(s,27,0)];
+    assert(!view->editor && !s->editing && s->count==1);
+    [view act:shot_down(s,(ShotPoint){130,60},0)];
+    [view->editor insertText:@"Test\n文字 A" replacementRange:NSMakeRange(0,0)];
+    assert([view textView:view->editor doCommandBySelector:@selector(insertNewline:)]);
+    assert(!view->editor && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
+}
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -36,6 +53,7 @@ int main(void) {
         [view act:shot_key(s,'R',0)];
         [view act:shot_down(s,(ShotPoint){110,40},0)];
         [view act:shot_up(s,(ShotPoint){280,130})];
+        typeText(view);
         assert(ct_clip_sequence()==before);
         [view act:shot_key(s,13,0)];
         assert(!ct_shot_active() && ct_clip_sequence()!=before);
@@ -45,6 +63,11 @@ int main(void) {
         assert(ct_decode_image_rgba(png.bytes,png.length,200,120,data,sizeof data)==sizeof data);
         assert(data[4*(10*200+40)]>220); // red stroke, relative to crop
         assert(data[4*(20*200+40)+1]>220 && data[4*(90*200+40)+2]>220);
+        int top=0,bottom=0;
+        for (int y=30;y<90;++y) for (int x=30;x<165;++x) {
+            if (data[4*(y*200+x)]>180) { if (y<55) ++top; else ++bottom; }
+        }
+        assert(top>10 && bottom>10); // both text lines, away from the rectangle
         view->picture=sample(5120,128);
         shot_source(s,SH_HISTORY,5120,128);
         NSData *full=shotPNG(s,view->picture);
