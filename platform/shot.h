@@ -148,9 +148,12 @@ static inline ShotPoint sh_text_origin(const Shot *s, float w, float h) {
 }
 static inline ShotRect sh_edit_box(const Shot *s, float w, float h) {
     float pad=5*s->dpi;
+    // Reserve a line even before the first character. Let long drafts scroll
+    // inside the control so the toolbar and error hint remain accessible.
+    h=fmaxf(1.4f*sh_font(s),fminf(h,fminf(sh_display(s).h,s->height-136*s->dpi)));
     ShotPoint p=sh_text_origin(s,w,h);
     w=fminf(s->width,fmaxf(w+4*pad,96*s->dpi));
-    h=fminf(s->height,fmaxf(h,1.4f*sh_font(s))+2*pad);
+    h=fminf(s->height,h+2*pad);
     return (ShotRect){sh_clamp(p.x-pad,0,s->width-w),sh_clamp(p.y-pad,0,s->height-h),w,h};
 }
 static inline int sh_end_edit(ShotAction a) {

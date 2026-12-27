@@ -149,6 +149,8 @@ static void text_marks(Shot *s) {
     assert(c.blocks==1 && c.length==6 && c.text[2]=='\n' && c.text[5]==0xde03);
     assert(c.origin.x==80 && c.origin.y==90 && c.size==28 && c.color==(0xff000000|sh_color(s)));
     assert(shot_down(s,(ShotPoint){599,399},1)==SH_EDIT);
+    ShotRect empty=sh_edit_box(s,0,0),longDraft=sh_edit_box(s,90,3000);
+    assert(empty.y+empty.h<sh_bar(s).y && longDraft.y+longDraft.h<sh_bar(s).y);
     ShotRect box=sh_edit_box(s,90,76);
     assert(box.x+box.w<=s->width && box.y+box.h<=s->height);
     assert(press(s,SH_DISK)==SH_SAVE);

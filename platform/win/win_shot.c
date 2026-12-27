@@ -122,7 +122,7 @@ static GpFont *text_font(float size) {
     GdipDeleteFontFamily(family);
     return font;
 }
-// Drawing with GDI+ rather than DrawTextW preserves alpha on transparent PNGs.
+// Use GDI+ to preserve the alpha channel of transparent PNGs.
 static void sh_text(ShCanvas *c, ShotPoint p, const uint16_t *text, unsigned n, float size, unsigned color) {
     GpFont *font=text_font(size);
     GpBrush *brush=NULL;

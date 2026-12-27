@@ -357,6 +357,8 @@ static CTShotWindow *shotPanel;
         self.needsDisplay=YES;
         return;
     }
+    if (editor && state->drag==SH_IDLE && self.window.firstResponder!=editor)
+        [self.window makeFirstResponder:editor];
     if (action==SH_BACK) { CGImageRelease(picture); picture=NULL; }
     if (action==SH_OPEN_WINDOW) {
         SCWindow *found=nil;

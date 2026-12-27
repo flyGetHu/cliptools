@@ -22,22 +22,23 @@ static CGImageRef sample(int w, int h) {
     CGContextRelease(ctx);
     return image;
 }
-static void typeText(CTShotView *view) {
+static void testShotTextInput(CTShotView *view) {
     Shot *s=view->state;
     [view act:shot_key(s,'T',0)];
     [view act:shot_down(s,(ShotPoint){130,60},0)];
-    assert(view->editor && s->editing);
+    assert(view->editor && s->editing && shotPanel.firstResponder==view->editor);
     [view->editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:NSMakeRange(NSNotFound,0)];
     assert(view->editor.hasMarkedText);
     [view act:SH_CONFIRM];
     assert(s->count==1 && s->editing && s->notice);
     [view->editor unmarkText];
     [view act:shot_key(s,27,0)];
-    assert(!view->editor && !s->editing && s->count==1);
+    assert(!view->editor && !s->editing && s->count==1 && shotPanel.firstResponder==view);
     [view act:shot_down(s,(ShotPoint){130,60},0)];
     [view->editor insertText:@"Test\n文字 A" replacementRange:NSMakeRange(0,0)];
     assert([view textView:view->editor doCommandBySelector:@selector(insertNewline:)]);
     assert(!view->editor && !s->editing && s->count==2 && s->marks[1].tool==SH_TEXT);
+    assert(shotPanel.firstResponder==view);
 }
 int main(void) {
     @autoreleasepool {
@@ -47,13 +48,18 @@ int main(void) {
         shot_init(s,800,600,1);
         view->desktop=sample(800,600);
         activeShot=view;
+        shotPanel=[[CTShotWindow alloc] initWithContentRect:view.bounds styleMask:NSWindowStyleMaskBorderless
+                                                    backing:NSBackingStoreBuffered defer:NO];
+        shotPanel.releasedWhenClosed=NO;
+        shotPanel.contentView=view;
+        assert([shotPanel makeFirstResponder:view]);
         uint32_t before=ct_clip_sequence();
         [view act:shot_down(s,(ShotPoint){100,30},0)];
         [view act:shot_up(s,(ShotPoint){300,150})];
         [view act:shot_key(s,'R',0)];
         [view act:shot_down(s,(ShotPoint){110,40},0)];
         [view act:shot_up(s,(ShotPoint){280,130})];
-        typeText(view);
+        testShotTextInput(view);
         assert(ct_clip_sequence()==before);
         [view act:shot_key(s,13,0)];
         assert(!ct_shot_active() && ct_clip_sequence()!=before);
