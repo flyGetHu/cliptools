@@ -114,7 +114,7 @@ static NSMutableSet<NSPanel *> *pins;
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
 - (void)closePin:(id)sender {
     (void)sender;
-    NSWindow *panel=self.window;
+    NSPanel *panel=(NSPanel *)self.window;
     [panel close];
     [pins removeObject:panel];
 }
