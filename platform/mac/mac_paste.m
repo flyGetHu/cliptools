@@ -88,7 +88,7 @@ static void pasteWhenReady(NSRunningApplication *app, id window, NSInteger revis
 uint32_t ct_schedule_paste(void) {
     @autoreleasepool {
         NSUInteger token = ++generation;
-        if (!AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {
+        if (!ct_permission_granted(CTPermissionPaste)) {
             ct_mac_notice(@"已复制，请按 ⌘V。自动粘贴需在系统设置中允许“辅助功能”");
             return 0;
         }

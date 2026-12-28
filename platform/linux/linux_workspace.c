@@ -148,6 +148,10 @@ uint32_t ct_instance_activate_poll(void) { return 0; }
 uint32_t ct_workspace_open(const uint8_t *, uint64_t) { return 0; }
 uint64_t ct_workspace_curl(uint8_t *, uint64_t) { return 0; }
 void ct_workspace_minimize(void) { }
+// macOS privacy panes are unavailable on this platform.
+uint32_t ct_permission_granted(uint32_t) { return 0; }
+uint32_t ct_permission_open(uint32_t) { return 0; }
+
 uint32_t ct_autostart_enabled(void) { return 0; }
 uint32_t ct_autostart_set(uint32_t) { return 0; }
 uint32_t ct_schedule_paste(void) { return 0; }

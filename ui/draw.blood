@@ -463,6 +463,12 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
             }
             mac_switch(mut v, "settings_autostart", if s.macos { "登录后自动启动并驻留菜单栏" } else { "登录 Windows 后自动启动并收起到托盘" }, s.launch_at_startup, .ToggleAutostart, s.dark_mode)
         })
+        if s.macos {
+            v.col("permissions", ui.Box { w: .Fill, gap: 6.0, style: prefs }, { mut v =>
+                permission_row(mut v, s, t, .Paste)
+                permission_row(mut v, s, t, .Screen)
+            })
+        }
         v.col("updates", ui.Box { w: .Fill, gap: 4.0, style: prefs }, { mut v =>
             release_controls(mut v, s)
         })

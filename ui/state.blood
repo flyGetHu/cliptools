@@ -109,6 +109,7 @@ pub enum Msg {
     ConfirmClear
     CancelClear
     OpenSettings
+    OpenPermission { permission: MacPermission }
     LeaveSettings
     GesturePicked { index: u64 }
     ResetPanelSize
@@ -282,6 +283,7 @@ pub struct State {
     pub clipboard_seq: u32 = 0u32,
     pub data_dir: str = "",
     // settings
+    pub permissions: PermissionState = PermissionState {},
     pub settings: cliptools.SettingsStore = cliptools.SettingsStore {},
     pub hotkey_inputs: Vec<str> = [],
     pub hotkey_status: Vec<str> = [],

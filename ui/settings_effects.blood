@@ -1,7 +1,7 @@
 namespace cliptools.ui
 
 pub fn settings_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
-    let changed = false
+    let changed = permission_effects(mut s)
     if !s.visible || s.feature != FEATURE_SETTINGS {
         s.recording = NO_HOTKEY_SAVE
         s.retention_choice = .None

@@ -1,0 +1,68 @@
+namespace cliptools.ui
+
+@derive(Copy, Eq)
+pub enum MacPermission { Paste, Screen }
+
+// These values belong to the current settings visit only.
+pub struct PermissionState {
+    pub paste: Option<bool> = .None
+    pub screen: Option<bool> = .None
+    pub pending: Option<MacPermission> = .None
+    pub failed: Option<MacPermission> = .None
+}
+
+priv fn permission_panel_active(s: State) -> bool {
+    s.macos && !s.workspace && s.visible && s.feature == FEATURE_SETTINGS && s.settings.load_error.is_empty()
+}
+
+// Keep in sync with CTPermissionPaste and CTPermissionScreen in mac_common.h.
+priv fn permission_id(permission: MacPermission) -> u32 {
+    match permission { .Paste => 1u32, .Screen => 2u32 }
+}
+
+priv fn permission_effects(mut s: State) -> bool needs { cliptools.Platform } {
+    if !s.macos { return false }
+    if !permission_panel_active(s) {
+        s.permissions = PermissionState {}
+        return false
+    }
+    if std.mem.take(mut s.permissions.pending) is .Some(permission) {
+        if cliptools.Platform.permission_open(permission_id(permission)) == 0u32 {
+            s.permissions.failed = .Some(permission)
+        } else {
+            // Let System Settings take focus without reactivating the paste target.
+            cliptools.clear_foreground()
+            s.focus_pending = false
+            s.visible = false
+        }
+        return true
+    }
+    if s.permissions.paste.is_some() { return false }
+    s.permissions.paste = .Some(cliptools.Platform.permission_granted(permission_id(.Paste)) != 0u32)
+    s.permissions.screen = .Some(cliptools.Platform.permission_granted(permission_id(.Screen)) != 0u32)
+    true
+}
+
+priv fn permission_row(mut v: ui.View<Msg>, s: State, t: ui.Theme, permission: MacPermission) {
+    let paste = permission == .Paste
+    let system = if paste { "辅助功能" } else { "屏幕录制" }
+    let status = if paste { s.permissions.paste } else { s.permissions.screen }
+    let granted = status ?? false
+    v.row(if paste { "paste" } else { "screen" }, ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
+        let title = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
+        v.text_box("feature", if paste { "自动粘贴" } else { "截图" }, .Fixed { pt: 64.0 }, .Hug, title)
+        small_label(mut v, "permission", system, t)
+        v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+        if granted {
+            let ok = ok_style(mut v, s.dark_mode)
+            v.text("granted", "已授权", ok)
+        } else {
+            small_label(mut v, "status", if status.is_none() { "检测中" } else { "未授权" }, t)
+        }
+        action_button(mut v, "open", if granted { "管理" } else { "去设置" }, if granted { .Ghost } else { .Secondary },
+            s.permissions.pending.is_some(), .OpenPermission { permission }, s.dark_mode)
+    })
+    if s.permissions.failed == .Some(permission) {
+        small_label(mut v, "manual", "请手动打开「系统设置 → 隐私与安全性 → ${system}」。", t)
+    }
+}

@@ -18,7 +18,9 @@
 
 static TestApp *panelApp, *target;
 static id focused;
-static BOOL trusted, canPost, switchDuringLookup, failKeyUp;
+static BOOL trusted, canPost, canCapture, canOpen, switchDuringLookup, failKeyUp;
+static NSString *opened;
+static unsigned opens;
 static NSInteger written, current;
 static NSEventModifierFlags modifiers;
 static unsigned posts, notices;
@@ -44,6 +46,11 @@ static NSMutableArray<dispatch_block_t> *pending;
 + (instancetype)sharedWorkspace { return [self new]; }
 + (instancetype)generalPasteboard { return [self new]; }
 + (NSEventModifierFlags)modifierFlags { return modifiers; }
+- (BOOL)openURL:(NSURL *)url {
+    opened = url.absoluteString;
+    opens++;
+    return canOpen;
+}
 - (TestApp *)frontmostApplication { return target; }
 - (NSInteger)changeCount { return current; }
 @end
@@ -82,10 +89,12 @@ static void postEvent(pid_t pid, CGEventRef event) {
 #define AXUIElementSetMessagingTimeout(app, timeout) assert((app) && (timeout) > 0)
 #define AXUIElementCopyAttributeValue copyWindow
 #define CGPreflightPostEventAccess() canPost
+#define CGPreflightScreenCaptureAccess() canCapture
 #define CGEventCreateKeyboardEvent keyEvent
 #define CGEventSetFlags(event, flags) assert((event) && (flags) == kCGEventFlagMaskCommand)
 #define CGEventPostToPid postEvent
 #define dispatch_after(when, queue, block) [pending addObject:[(block) copy]]
+#import "../../platform/mac/mac_permissions.m"
 #import "../../platform/mac/mac_paste.m"
 
 static void reset(void) {
@@ -121,6 +130,27 @@ static void schedule(void) {
 
 static void stopped(NSString *reason) {
     assert(!pending.count && !posts && notices == 1 && [notice containsString:reason]);
+}
+
+static void checkPermissionSettings(void) {
+    reset();
+    for (int flags=0; flags<8; ++flags) {
+        trusted = (flags & 1) != 0;
+        canPost = (flags & 2) != 0;
+        canCapture = (flags & 4) != 0;
+        assert(ct_permission_granted(1) == (trusted && canPost));
+        assert(ct_permission_granted(2) == canCapture);
+    }
+    assert(!ct_permission_granted(0) && !ct_permission_open(3));
+    assert(!opens && !notices && !posts && !pending.count);
+    canOpen = NO;
+    assert(!ct_permission_open(1) && opens == 1);
+    assert([opened isEqualToString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]);
+    canOpen = YES;
+    assert(ct_permission_open(2) && opens == 2);
+    assert([opened isEqualToString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]);
+    assert(!notices && !posts && !pending.count);
+    puts("permissions: read-only preflight, both privacy panes, failure and retry passed");
 }
 
 static void checkPermissions(void) {
@@ -209,6 +239,7 @@ static void checkModifiers(void) {
 
 int main(void) {
     @autoreleasepool {
+        checkPermissionSettings();
         checkPermissions();
         checkTarget();
         checkModifiers();
