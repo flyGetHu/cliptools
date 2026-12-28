@@ -13,7 +13,7 @@
 
 - 生成 Windows 安装包另用 `.\package.cmd` 或 `py -3 scripts/build.py --installer`，需要 Inno Setup 6。`-BuildOnly` 生成已嵌入资源的 EXE，`-PortableOnly` 生成便携包。旧的 `-NoBump` 仍可传入。`-GrpcOnly` 会完整重建匹配的 EXE，停止向 `-GrpcTargetPath` 指定的未知程序原位注入助手。
 - Windows 的 Blood 0.0.24 会检查外部 C 源码预处理后的每一行，Windows SDK 头文件中的内联汇编也可能导致拒绝链接。[Windows 入口](../../scripts/windows.py)和 Linux 共用[临时工作区](../../scripts/native_workspace.py)，按 `package.lock` 取出已校验的官方包作为成员。Windows 保留原始 C 文件和编译器头文件。升级时同步复核 `BLOOD_COMMIT` 与锁定依赖集合，运行 `python3 tests/test_native_workspace.py` 并在 Windows 实际构建。
-- Mac 保留 `bash installer/macos/build-app.sh [--dmg]` 入口。应用采用临时签名，签名和磁盘映像分别验证。对外分发前还需要按目标渠道检查签名、公证和权限。
+- Mac 保留 `bash installer/macos/build-app.sh [--dmg]` 入口。应用默认采用临时签名，签名和磁盘映像分别验证。对外分发前还需要按目标渠道检查签名、公证和权限。
 - Linux 保留 `python3 scripts/linux.py` 入口。自定义 `build … -o 路径` 时使用独立的输出目录。`build/cliptools` 是本地启动脚本，直接执行清单指定套件内的原生程序，`build/cliptools-grpc` 是配套助手副本。升级自使用符号链接的旧构建时，先运行一次 `python3 scripts/linux.py` 切换入口。跨机优先传 tar.gz，包含主程序、助手、Go 及模块许可、Blood 许可和说明。目标机仍需兼容的动态库和图形环境。
 - 复用上次完整构建时给打包命令加 `--skip-build`，旧 Windows 入口用 `-SkipBuild`。程序先核对源码、平台、架构、构建参数、工具版本和既有文件，再复制整套运行文件打包。源码或依赖有变化、助手或符号损坏、缺少清单时，去掉跳过参数重新构建。
 
@@ -69,3 +69,11 @@
 1. `python3 tests/test_build.py` 用合成文件和模拟编译器覆盖版本修改、助手、主程序、资源注入、打包、切换失败、并发、同版本拒绝复用与符号匹配。Linux 完整验收另用[真实编译失败回归](../../tests/linux/build_failure.py)核对旧程序和助手。
 2. 在干净副本完成本机完整验收。生成分发包，核对本地清单，再将包和同名附加 `.json` 的清单放到另一份同源副本核对。更改测试源码一行且保留版本，跳过构建应失败，原包及清单不变。
 3. 在对应系统复测包内程序和原生助手。Windows 检查安装器版本、图标、字体、GUI 子系统、升级关闭及崩溃符号。Mac 检查应用包签名、挂载 DMG 后的助手与权限。Linux 在空目录解压后运行受隔离的用例 MCP 和本机协议回环。实际安装、签名、公证和对外发布分别记录。
+
+## Mac 签名与升级
+
+macOS 会校验应用的代码签名身份。临时签名随构建变化，系统设置中勾选的旧条目可能不再匹配新版。持续使用同一 Apple 开发团队的 Developer ID Application 身份、现有包标识和稳定安装路径。首次从临时签名切换时仍可能需要重新授权。签名不授予权限，也不包含公证。
+
+- 本机用 `security find-identity -v -p codesigning` 确认钥匙串中有可用的 Developer ID Application 身份。将该证书的 40 位十六进制指纹设为 `CLIPTOOLS_MAC_SIGN_IDENTITY`，再执行 `bash installer/macos/build-app.sh --dmg`。先签助手再签应用，启用加固运行时和时间戳。指纹记入构建清单，变更后需要重新构建。
+- GitHub Actions 使用同名仓库变量固定身份。设置对应的 Actions 机密 `CLIPTOOLS_MAC_P12_BASE64`（含私钥的加密 p12 的 Base64）与 `CLIPTOOLS_MAC_P12_PASSWORD`。仅授权可信维护者创建发布标签，限制工作流修改。仅发布标签推送时在 Mac 临时钥匙串导入证书，完成测试构建后删除，打包复用已验证的应用。请勿将证书、私钥或密码提交到仓库。
+- 未启用时沿用临时签名，PR 与手动分支验收也使用临时签名。启用后若证书缺失、身份不符或签名失败，构建应失败。用 `codesign -d -r- /Applications/cliptools.app` 对照相邻正式版本的指定要求，再按[桌面验收](desktop.md)检查覆盖升级。
