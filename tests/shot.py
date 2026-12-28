@@ -12,4 +12,4 @@ with tempfile.TemporaryDirectory(prefix="cliptools-shot-") as work:
     subprocess.run([cc, "-std=c23", "-Wall", "-Wextra", "-Werror", root / "tests/shot.c",
                     *args, "-o", binary], cwd=work, check=True)
     subprocess.run([binary], cwd=work, check=True, timeout=10)
-    print("OK: monitor crop, window selection, ink, Unicode text, undo, HiDPI and cancellation")
+    print("OK: monitor crop, window selection, ink, Unicode text, mosaic, undo, HiDPI and cancellation")

@@ -21,13 +21,39 @@ uint32_t test_publish_image(const uint8_t *png, uint64_t len, const uint8_t *pix
     return ++writes==2;
 }
 
+static void check_mosaic(const uint8_t *data) {
+    // A red line on green crosses the tile. Neither the line nor the source
+    // underneath may remain intact. The line outside the mask stays sharp.
+    const uint8_t *p=data+4*(10*200+25);
+    assert(p[2]>5 && p[2]<200 && p[3]==255);
+    assert(!memcmp(p,data+4*(5*200+25),4));
+    assert(data[4*(10*200+150)+2]>220);
+}
+
 static void repeat_overlay(const uint8_t *input,size_t length) {
     DWORD warm=0;
     writes=0;
     for (int i=0;i<12;i++) {
         assert(ct_shot_begin(input,length));
         HWND overlay=current->hwnd;
+        if (!i) {
+            Shot *s=&current->ui;
+            ShotRect box=sh_display(s);
+            SendMessageW(overlay,WM_KEYDOWN,'M',0);
+            sh_action(s,SH_COLOR);
+            LPARAM pt=MAKELPARAM((int)box.x+25,(int)box.y+10);
+            SendMessageW(overlay,WM_LBUTTONDOWN,0,pt);
+            SendMessageW(overlay,WM_LBUTTONUP,0,pt);
+            UpdateWindow(overlay);
+            assert(current->mosaic);
+            check_mosaic(current->mosaic);
+        }
         SendMessageW(overlay,WM_KEYDOWN,'B',0);
+        if (!i) {
+            assert(pins);
+            check_mosaic(pins->pixels);
+            puts("OK: Windows mosaic preview and pin");
+        }
         assert(!ct_shot_active() && pins && IsWindowVisible(pins->hwnd) && !writes);
         assert(GetWindowLongPtrW(pins->hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST);
         UpdateWindow(pins->hwnd);
@@ -182,6 +208,20 @@ int main(int argc,char **argv) {
     assert(top>10 && bottom>10);
     assert(data[4*(40*200+155)+1]>220 && data[4*(80*200+155)+0]>220);
     assert(data[3]==255 && !src[3]);
+    shot_key(s,'M',0);
+    shot_down(s,(ShotPoint){120,34},0);
+    shot_up(s,(ShotPoint){163,58});
+    size_t masked_length=0;
+    uint8_t *masked=render_png(s,src,&masked_length);
+    uint8_t *result=win_shot_decode(masked,masked_length,&w,&h);
+    assert(result && w==200 && h==120);
+    check_mosaic(result);
+    free(result); free(masked);
+    shot_key(s,'Z',1);
+    result=render_pixels(s,src);
+    assert(result && !memcmp(result,data,200*120*4));
+    free(result);
+    puts("OK: Windows mosaic on annotations, PNG and undo");
     if (overlay) repeat_overlay(png,length);
     free(data); free(png); free(src);
     shot_source(s,SH_HISTORY,5120,128);

@@ -11,7 +11,7 @@ typedef struct { float x, y, w, h; } ShotRect;
 typedef enum { SH_STAY, SH_OPEN_WINDOW, SH_BACK, SH_COPY, SH_SAVE, SH_PIN, SH_CANCEL,
                SH_EDIT, SH_CONFIRM, SH_DISCARD } ShotAction;
 typedef enum { SH_DESKTOP, SH_WINDOW, SH_HISTORY } ShotSource;
-typedef enum { SH_NONE, SH_ARROW, SH_RECT, SH_PEN, SH_TEXT, SH_COLOR, SH_WIDTH,
+typedef enum { SH_NONE, SH_ARROW, SH_RECT, SH_PEN, SH_TEXT, SH_MOSAIC, SH_COLOR, SH_WIDTH,
                SH_UNDO, SH_DISK, SH_TACK, SH_EXIT, SH_DONE } ShotButton;
 typedef enum { SH_IDLE, SH_SELECT, SH_MOVE, SH_RESIZE, SH_INK, SH_PRESS, SH_FULL_PRESS } ShotDrag;
 enum { SH_TEXT_LIMIT=1024, SH_TEXT_CAPACITY=16384 };
@@ -20,6 +20,7 @@ typedef struct {
     unsigned first, count, rgb;
     float width;
     unsigned offset;               // UTF-16 offset for text, count is its length
+    int brush;                     // freehand mosaic instead of a rectangle
 } ShotMark;
 typedef struct {
     ShotRect box;
@@ -41,6 +42,8 @@ typedef struct {
     ShotDrag drag;
     int selected, edges, hidden, color, weight;
     int editing, font, discard_pending;
+    int mosaic_size, mosaic_brush;
+    unsigned mosaic_revision;      // invalidates the flattened preview through the last mosaic
     const char *notice;
     unsigned count, used, chars;
     ShotMark marks[512];
@@ -79,7 +82,20 @@ static inline float sh_font(const Shot *s) {
     static const float sizes[]={14,20,28};
     return roundf(sizes[s->font]*s->dpi);
 }
+static inline int sh_mosaic_step(const Shot *s) {
+    static const int size[]={8,14,24};
+    return (int)roundf(size[s->mosaic_size]*s->dpi/s->zoom);
+}
+static inline int sh_same_tile(ShotPoint a, ShotPoint b, int step) {
+    return (int)a.x/step==(int)b.x/step && (int)a.y/step==(int)b.y/step;
+}
+static inline unsigned sh_mosaic_end(const Shot *s) {
+    unsigned end=s->count;
+    while (end && s->marks[end-1].tool!=SH_MOSAIC) --end;
+    return end;
+}
 static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
+    ++s->mosaic_revision;
     s->source = source;
     s->iw = w; s->ih = h;
     s->selected = source != SH_DESKTOP;
@@ -99,7 +115,8 @@ static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
 static inline void shot_init(Shot *s, int w, int h, float dpi) {
     s->width = w; s->height = h;
     s->dpi = sh_clamp(dpi,1,4);
-    s->weight = s->font = 1;
+    s->weight = s->font = s->mosaic_size = 1;
+    s->mosaic_brush=0;
     shot_source(s,SH_DESKTOP,w,h);
 }
 static inline void shot_target(Shot *s, uintptr_t id, ShotRect r) {
@@ -199,7 +216,7 @@ static inline int sh_commit_text(Shot *s, const uint16_t *text, size_t n, float 
         if (!(w>0 && h>0 && w<=r.w && h<=r.h))
             return sh_text_error(s,"文字超出选区，请换行、缩小字号或精简");
         ShotPoint p=sh_text_origin(s,w,h);
-        s->marks[s->count++]=(ShotMark){SH_TEXT,s->used,length,sh_color(s),sh_font(s)/s->zoom,s->chars};
+        s->marks[s->count++]=(ShotMark){SH_TEXT,s->used,length,sh_color(s),sh_font(s)/s->zoom,s->chars,0};
         s->points[s->used++]=sh_point(s,p);
         s->chars+=length;
     }
@@ -222,17 +239,22 @@ static inline void sh_undo(Shot *s) {
     const ShotMark *m=&s->marks[--s->count];
     s->used=m->first;
     if (m->tool==SH_TEXT) s->chars=m->offset;
+    if (m->tool==SH_MOSAIC) ++s->mosaic_revision;
 }
 static inline ShotAction sh_action(Shot *s, ShotButton b) {
     if (!s->selected) return SH_STAY;
     s->notice = NULL;
-    if (b>=SH_ARROW && b<=SH_TEXT) {
+    if (b>=SH_ARROW && b<=SH_MOSAIC) {
         s->tool = s->tool == b ? SH_NONE : b;
         return s->editing ? SH_CONFIRM : SH_STAY;
     }
-    if (b==SH_COLOR) s->color = (s->color+1)%6;
+    if (b==SH_COLOR) {
+        if (s->tool==SH_MOSAIC) s->mosaic_brush=!s->mosaic_brush;
+        else s->color = (s->color+1)%6;
+    }
     if (b==SH_WIDTH) {
         if (s->tool==SH_TEXT) s->font=(s->font+1)%3;
+        else if (s->tool==SH_MOSAIC) s->mosaic_size=(s->mosaic_size+1)%3;
         else s->weight = (s->weight+1)%3;
     }
     if (s->editing && (b==SH_COLOR || b==SH_WIDTH)) return SH_EDIT;
@@ -249,7 +271,10 @@ static inline ShotAction sh_action(Shot *s, ShotButton b) {
 static inline ShotAction sh_cancel(Shot *s) {
     if (s->drag!=SH_IDLE) {
         if (s->drag==SH_INK) sh_undo(s);
-        if (s->drag==SH_SELECT || s->drag==SH_MOVE || s->drag==SH_RESIZE) s->crop=s->initial;
+        if (s->drag==SH_SELECT || s->drag==SH_MOVE || s->drag==SH_RESIZE) {
+            s->crop=s->initial;
+            ++s->mosaic_revision;
+        }
         s->drag=SH_IDLE;
         return SH_STAY;
     }
@@ -291,6 +316,7 @@ static inline ShotAction shot_key(Shot *s, int key, int primary) {
     if (!primary && key=='R') return sh_action(s,SH_RECT);
     if (!primary && key=='P') return sh_action(s,SH_PEN);
     if (!primary && key=='T') return sh_action(s,SH_TEXT);
+    if (!primary && key=='M') return sh_action(s,SH_MOSAIC);
     if (key==9) s->hidden=!s->hidden;
     return SH_STAY;
 }
@@ -326,7 +352,12 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
                 return SH_EDIT;
             }
             ShotMark *m=&s->marks[s->count++];
-            *m=(ShotMark){s->tool,s->used,2,sh_color(s),sh_width(s)/s->zoom,0};
+            *m=(ShotMark){s->tool,s->used,2,sh_color(s),sh_width(s)/s->zoom,0,0};
+            if (s->tool==SH_MOSAIC) {
+                m->width=sh_mosaic_step(s);
+                m->brush=s->mosaic_brush;
+                ++s->mosaic_revision;
+            }
             s->points[s->used++]=s->anchor; s->points[s->used++]=s->anchor;
             s->drag=SH_INK;
         } else if (s->source==SH_DESKTOP) s->drag=SH_MOVE;
@@ -340,7 +371,13 @@ static inline int shot_move(Shot *s, ShotPoint p) {
     s->mouse=p;
     if (s->drag==SH_FULL_PRESS) return sh_full_hit(s,previous)!=sh_full_hit(s,p);
     if (s->drag==SH_IDLE || s->drag==SH_PRESS) {
-        if (s->selected) return sh_button(s,previous)!=sh_button(s,p);
+        if (s->selected) {
+            if (sh_button(s,previous)!=sh_button(s,p)) return 1;
+            if (s->tool!=SH_MOSAIC || !s->mosaic_brush) return 0;
+            ShotRect box=sh_display(s);
+            if (sh_in(box,p)!=sh_in(box,previous)) return 1;
+            return sh_in(box,p) && !sh_same_tile(sh_point(s,p),sh_point(s,previous),sh_mosaic_step(s));
+        }
         uintptr_t before=s->candidate;
         float width=s->crop.w;
         sh_hover(s);
@@ -354,9 +391,11 @@ static inline int shot_move(Shot *s, ShotPoint p) {
         s->candidate=0;
         s->crop=sh_span(s->anchor,q);
     } else if (s->drag==SH_MOVE) {
+        ++s->mosaic_revision;
         s->crop.x=sh_clamp(r.x+dx,0,s->iw-r.w);
         s->crop.y=sh_clamp(r.y+dy,0,s->ih-r.h);
     } else if (s->drag==SH_RESIZE) {
+        ++s->mosaic_revision;
         float x=r.x,y=r.y,endX=r.x+r.w,endY=r.y+r.h;
         if (s->edges&1) x=sh_clamp(x+dx,0,endX-2);
         if (s->edges&2) endX=sh_clamp(endX+dx,x+2,s->iw);
@@ -367,13 +406,15 @@ static inline int shot_move(Shot *s, ShotPoint p) {
         ShotMark *m=&s->marks[s->count-1];
         q.x=sh_clamp(q.x,s->crop.x,s->crop.x+s->crop.w);
         q.y=sh_clamp(q.y,s->crop.y,s->crop.y+s->crop.h);
-        if (m->tool==SH_PEN) {
+        if (m->tool==SH_PEN || m->brush) {
             ShotPoint last=s->points[s->used-1];
-            if (hypotf(q.x-last.x,q.y-last.y)*s->zoom < .7f*s->dpi) return 0;
+            if (m->brush ? sh_same_tile(q,last,(int)m->width) :
+                           hypotf(q.x-last.x,q.y-last.y)*s->zoom < .7f*s->dpi) return 0;
             if (s->used==65536) { s->notice="画笔已达上限，请先撤销"; return 1; }
             ++m->count; ++s->used;
         }
         s->points[s->used-1]=q;
+        if (m->tool==SH_MOSAIC) ++s->mosaic_revision;
     }
     return 1;
 }
@@ -396,7 +437,10 @@ static inline ShotAction shot_up(Shot *s, ShotPoint p) {
         s->selected=1;
     } else if (drag==SH_INK) {
         ShotPoint q=s->points[s->used-1];
-        if (s->tool!=SH_PEN && hypotf(q.x-s->anchor.x,q.y-s->anchor.y)*s->zoom<2*s->dpi) sh_undo(s);
+        if (s->tool==SH_MOSAIC) {
+            ShotRect area=sh_span(s->anchor,q);
+            if (!s->mosaic_brush && (area.w<2 || area.h<2)) sh_undo(s);
+        } else if (s->tool!=SH_PEN && hypotf(q.x-s->anchor.x,q.y-s->anchor.y)*s->zoom<2*s->dpi) sh_undo(s);
     }
     return SH_STAY;
 }

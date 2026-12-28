@@ -61,28 +61,41 @@ static void sh_text(ShCanvas *c, ShotPoint p, const uint16_t *text, unsigned n, 
 }
 #include "../shot_draw.h"
 
-static NSData *shotPNG(const Shot *s, CGImageRef image) {
-    if (!image || !s->selected || !shot_valid(s->crop.w,s->crop.h)) return nil;
+static int shotVectors(void *context, const Shot *s, unsigned start, unsigned end) {
+    CGContextRef ctx=context;
+    sh_marks(&(ShCanvas){ctx},s,start,end,-s->crop.x,-s->crop.y,1);
+    CGContextFlush(ctx);
+    return 1;
+}
+static CGImageRef shotImage(const Shot *s, CGImageRef image, unsigned end) {
+    if (!image || !s->selected || !shot_valid(s->crop.w,s->crop.h)) return NULL;
     CGImageRef part=CGImageCreateWithImageInRect(image,frameOf(s->crop));
-    if (!part) return nil;
-    if (s->count) {
+    if (!part) return NULL;
+    if (end) {
         size_t w=CGImageGetWidth(part), h=CGImageGetHeight(part);
+        if (w!=(size_t)s->crop.w || h!=(size_t)s->crop.h) { CGImageRelease(part); return NULL; }
         CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,kCGImageAlphaPremultipliedLast);
         CGColorSpaceRelease(space);
-        if (!ctx) { CGImageRelease(part); return nil; }
+        if (!ctx) { CGImageRelease(part); return NULL; }
         CGContextDrawImage(ctx,CGRectMake(0,0,w,h),part);
         CGImageRelease(part);
         CGContextTranslateCTM(ctx,0,h);
         CGContextScaleCTM(ctx,1,-1);
         [NSGraphicsContext saveGraphicsState];
         NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
-        sh_marks(&(ShCanvas){ctx},s,-s->crop.x,-s->crop.y,1);
+        CGContextFlush(ctx);
+        ShotRaster raster={CGBitmapContextGetData(ctx),CGBitmapContextGetBytesPerRow(ctx),1};
+        int ok=raster.data && sh_rasterize(raster,s,end,shotVectors,ctx);
         [NSGraphicsContext restoreGraphicsState];
-        part=CGBitmapContextCreateImage(ctx);
+        part=ok ? CGBitmapContextCreateImage(ctx) : NULL;
         CGContextRelease(ctx);
-        if (!part) return nil;
     }
+    return part;
+}
+static NSData *shotPNG(const Shot *s, CGImageRef image) {
+    CGImageRef part=shotImage(s,image,s->count);
+    if (!part) return nil;
     NSMutableData *png=[NSMutableData data];
     CGImageDestinationRef dest=CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png,
                                     (__bridge CFStringRef)UTTypePNG.identifier,1,NULL);
@@ -203,7 +216,8 @@ static BOOL pinShot(NSData *png, Shot *s, NSScreen *screen) {
 @interface CTShotView : NSView <NSWindowDelegate, NSTextViewDelegate> {
 @public
     Shot *state;
-    CGImageRef desktop, picture;
+    CGImageRef desktop, picture, mosaic;
+    unsigned mosaicRevision;
     NSScreen *monitor;
     NSRunningApplication *previous;
     NSArray<SCWindow *> *targets;
@@ -226,6 +240,7 @@ static CTShotWindow *shotPanel;
 - (void)dealloc {
     CGImageRelease(desktop);
     CGImageRelease(picture);
+    CGImageRelease(mosaic);
     free(state);
 }
 - (void)finish:(BOOL)restore {
@@ -260,12 +275,33 @@ static CTShotWindow *shotPanel;
     CGContextScaleCTM(ctx,1/state->dpi,1/state->dpi);
     CGContextSetRGBFillColor(ctx,.075,.09,.115,1);
     CGContextFillRect(ctx,CGRectMake(0,0,state->width,state->height));
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx,state->ox,state->oy+state->ih*state->zoom);
-    CGContextScaleCTM(ctx,state->zoom,-state->zoom);
-    CGContextDrawImage(ctx,CGRectMake(0,0,state->iw,state->ih),picture ?: desktop);
-    CGContextRestoreGState(ctx);
-    sh_overlay(&(ShCanvas){ctx},state);
+    unsigned end=sh_mosaic_end(state);
+    if (mosaicRevision!=state->mosaic_revision) {
+        CGImageRelease(mosaic);
+        mosaic=NULL;
+        mosaicRevision=state->mosaic_revision;
+    }
+    if (end && !mosaic) mosaic=shotImage(state,picture ?: desktop,end);
+    if (!end || !picture) {
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx,state->ox,state->oy+state->ih*state->zoom);
+        CGContextScaleCTM(ctx,state->zoom,-state->zoom);
+        CGContextDrawImage(ctx,CGRectMake(0,0,state->iw,state->ih),picture ?: desktop);
+        CGContextRestoreGState(ctx);
+    }
+    ShCanvas canvas={ctx};
+    if (end) {
+        ShotRect r=sh_display(state);
+        if (mosaic) {
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx,r.x,r.y+r.h);
+            CGContextScaleCTM(ctx,1,-1);
+            CGContextDrawImage(ctx,CGRectMake(0,0,r.w,r.h),mosaic);
+            CGContextRestoreGState(ctx);
+        } else sh_fill(&canvas,r,0,0xff202020);
+    }
+    sh_overlay(&canvas,state);
+    if (end && !mosaic) sh_preview_error(&canvas,state);
     CGContextRestoreGState(ctx);
 }
 - (ShotPoint)point:(NSPoint)location {
@@ -493,6 +529,10 @@ static CTShotWindow *shotPanel;
         for (SCWindow *w in targets) if (w.windowID==state->candidate) { found=w; break; }
         if (found) [self capture:[[SCContentFilter alloc] initWithDesktopIndependentWindow:found] window:YES];
         else state->notice="无法获取此窗口，请拖动框选";
+    }
+    if (action==SH_PIN || action==SH_COPY || action==SH_SAVE) {
+        CGImageRelease(mosaic);
+        mosaic=NULL;
     }
     if (action==SH_PIN) {
         NSData *png=shotPNG(state,picture ?: desktop);
