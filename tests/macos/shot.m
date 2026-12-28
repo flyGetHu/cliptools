@@ -88,6 +88,25 @@ static void repeatOverlay(NSData *input) {
     const char *runner=getenv("RUNNER_ENVIRONMENT");
     if (!runner || strcmp(runner,"github-hosted")!=0) return;
     testEarlyEscape();
+    uint32_t initial=ct_clip_sequence();
+    for (int i=0;i<12;i++) {
+        assert(ct_shot_begin(input.bytes,input.length));
+        [activeShot act:shot_key(activeShot->state,'B',0)];
+        assert(!ct_shot_active() && pins.count==(NSUInteger)i+1);
+    }
+    NSPanel *panel=pins.anyObject;
+    assert(panel.visible && panel.level==NSFloatingWindowLevel && !panel.hidesOnDeactivate);
+    CTPinView *pin=(CTPinView *)panel.contentView;
+    NSRect frame=panel.frame;
+    [pin zoomTo:1.2 at:frame.origin];
+    assert(NSWidth(panel.frame)>NSWidth(frame));
+    [pin resetSize:nil];
+    assert(fabs(NSWidth(panel.frame)-NSWidth(frame))<=1);
+    [pin closePin:nil];
+    assert(pins.count==11 && !panel.visible && pins.anyObject.visible);
+    [(CTPinView *)pins.anyObject.contentView closeAll:nil];
+    assert(!pins.count && initial==ct_clip_sequence());
+    puts("OK: 12 macOS pins, floating, zoom, independent close and close all");
     for (int i=0;i<20;i++) {
         @autoreleasepool {
             uint32_t before=ct_clip_sequence();

@@ -23,6 +23,32 @@ uint32_t test_publish_image(const uint8_t *png, uint64_t len, const uint8_t *pix
 
 static void repeat_overlay(const uint8_t *input,size_t length) {
     DWORD warm=0;
+    writes=0;
+    for (int i=0;i<12;i++) {
+        assert(ct_shot_begin(input,length));
+        HWND overlay=current->hwnd;
+        SendMessageW(overlay,WM_KEYDOWN,'B',0);
+        assert(!ct_shot_active() && pins && IsWindowVisible(pins->hwnd) && !writes);
+        assert(GetWindowLongPtrW(pins->hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST);
+        UpdateWindow(pins->hwnd);
+    }
+    HWND first=pins->hwnd, second=pins->next->hwnd;
+    RECT r;
+    GetWindowRect(first,&r);
+    SendMessageW(first,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),MAKELPARAM(r.left+5,r.top+5));
+    assert(pins->scale>1 && pins->next->scale==1);
+    SendMessageW(first,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(5,5));
+    SendMessageW(first,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(45,45));
+    SendMessageW(first,WM_LBUTTONUP,0,MAKELPARAM(5,5));
+    RECT moved;
+    GetWindowRect(first,&moved);
+    assert(moved.left>r.left && moved.right-moved.left>r.right-r.left);
+    SendMessageW(first,WM_LBUTTONDBLCLK,0,0);
+    assert(!IsWindow(first) && pins->hwnd==second && IsWindowVisible(second));
+    int remaining=0;
+    while (pins) { assert(DestroyWindow(pins->hwnd)); remaining++; }
+    assert(remaining==11 && !writes);
+    puts("OK: 12 Windows pins, topmost, drag, zoom and independent close");
     for (int i=0;i<20;i++) {
         assert(ct_shot_begin(input,length) && ct_shot_active());
         HWND h=current->hwnd;
