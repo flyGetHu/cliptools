@@ -27,6 +27,8 @@ static void testShotTextInput(CTShotView *view) {
     [view act:shot_key(s,'T',0)];
     [view act:shot_down(s,(ShotPoint){130,60},0)];
     assert(view->editor && s->editing && shotPanel.firstResponder==view->editor);
+    assert(!view->editor.drawsBackground && !view->editBox.drawsBackground &&
+           !view->editBox.contentView.drawsBackground);
     [view->editor setMarkedText:@"zhong" selectedRange:NSMakeRange(5,0) replacementRange:NSMakeRange(NSNotFound,0)];
     assert(view->editor.hasMarkedText);
     [view act:SH_CONFIRM];
@@ -107,7 +109,8 @@ int main(void) {
         for (int y=30;y<90;++y) for (int x=30;x<165;++x) {
             if (data[4*(y*200+x)]>180) { if (y<55) ++top; else ++bottom; }
         }
-        assert(top>10 && bottom>10); // both text lines, away from the rectangle
+        assert(top>10 && bottom>10);
+        assert(data[4*(40*200+155)+1]>220 && data[4*(80*200+155)+2]>220); // both text lines, away from the rectangle
         view->picture=sample(5120,128);
         shot_source(s,SH_HISTORY,5120,128);
         NSData *full=shotPNG(s,view->picture);

@@ -165,7 +165,7 @@ priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Pl
     if poll == HTTP_DONE {
         let raw = cliptools.http_take_result()
         if cliptools.http.decode_response(raw) is .Some(resp) {
-            s.api.result = if s.work.changed_in_flight { "请求已修改 · 以下为发送时的响应" }
+            s.api.result = if s.work.changed_in_flight { PREVIOUS_RESPONSE }
                 else { display_check(s.api.sent_status, s.api.sent_text, s.api.sent_json, resp) }
             s.http_pretty = response_preview(resp)
             s.http_raw = false

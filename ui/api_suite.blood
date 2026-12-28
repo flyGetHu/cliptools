@@ -6,6 +6,7 @@ pub enum CaseState { Ready, Running, Passed, Failed, Manual, Stopped }
 pub struct ApiCase {
     pub index: u64
     pub target: str
+    pub needs_expectation: bool = false
     pub selected: bool
     pub state: CaseState = .Ready
     pub detail: str = ""
@@ -113,16 +114,18 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
         if project.is_empty() { project = owner.clone(); suite.environment = env.clone() }
         else if owner != project { suite.environment = "各项目当前环境" }
         let method = item.request.method
+        let needs_expectation = method != "WS" && !(item.request.body_type is .Multipart) && !item.request.insecure &&
+            item.expect_status.is_empty() && item.expect_text.is_empty() && item.json_check.path.is_empty()
         let manual = if method == "WS" { "需手动连接" }
             else if item.request.body_type is .Multipart { "需手动选文件" }
-            else if item.expect_status.is_empty() && item.expect_text.is_empty() && item.json_check.path.is_empty() { "未设置断言" }
+            else if needs_expectation { "未设置预期结果" }
             else if item.request.insecure { "已关闭证书校验，请单独发送" }
             else { "" }
         let safe = method == "GET" || method == "HEAD" || method == "OPTIONS"
         suite.rows.push(ApiCase {
             index: i, target: case_target(item.request.url, vars)
             missing: cliptools.http.missing_variables(item.request, vars)
-            selected: safe && manual.is_empty()
+            needs_expectation, selected: safe && manual.is_empty()
             state: if manual.is_empty() { .Ready } else { .Manual }
             detail: manual
         })
@@ -238,7 +241,11 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let passed = 0u64
     let failed = 0u64
     let missing = false
+    let selectable = false
+    let needs_expectation = false
     for row in suite.rows {
+        if row.state == .Ready { selectable = true }
+        if row.needs_expectation { needs_expectation = true }
         if row.selected && !row.missing.is_empty() { missing = true }
         if row.selected { chosen += 1u64 }
         if row.state == .Passed { passed += 1u64 }
@@ -258,7 +265,10 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             if failed > 0u64 { api_button(mut v, "retry", "复测失败项", .Secondary, .Retry, s.dark_mode) }
             action_button(mut v, "again", "重新选择", .Secondary, false, .Work { action: .Repeat }, s.dark_mode)
         } else if chosen == 0u64 {
-            small_label(mut v, "select_hint", "请先选择要运行的请求", t)
+            let hint = if selectable { "请先选择要运行的请求" }
+                else if needs_expectation { "请先设置预期结果，保存后返回批测" }
+                else { "暂无可批测的请求" }
+            small_label(mut v, "select_hint", hint, t)
         } else if missing {
             small_label(mut v, "missing_hint", "已选 ${chosen} 项，补齐变量后可运行", t)
         } else {
@@ -272,7 +282,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.api.dirty { small_label(mut v, "draft", "有未保存的修改。批量运行只使用已保存的请求。", t) }
     if suite.edited && suite.started { small_label(mut v, "previous", "项目库已有更新。这里保留运行时的结果，复测会使用最新保存的版本。", t) }
     if suite.retrying && !suite.started { section_label(mut v, "retry", "复测上次失败的请求", t) }
-    if !suite.started {
+    if !suite.started && selectable {
         small_label(mut v, "note", "将依次发送勾选的请求。默认仅选 GET、HEAD 和 OPTIONS，请核对目标和写入影响。", t)
     }
     let panel = panel_style(mut v, t, 8.0)
@@ -303,6 +313,9 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 }
                 if !suite.started && row.state == .Ready {
                     api_button(mut v, "select", if row.selected { "已选" } else { "选择" }, if row.selected { .Secondary } else { .Ghost }, .SelectCase { index: i }, s.dark_mode)
+                } else if !suite.started && row.needs_expectation {
+                    action_button(mut v, "expect", "设置预期", .Secondary, false,
+                        .WorkTab { action: .Expect { path: item.path.clone() } }, s.dark_mode)
                 } else if !suite.active && !row.preview.is_empty() {
                     api_button(mut v, "inspect", "查看响应", .Secondary, .Inspect { index: i }, s.dark_mode)
                 } else if !suite.active {

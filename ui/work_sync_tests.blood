@@ -133,3 +133,27 @@ test "a cURL import never inherits the previous send or changes its project in f
         catch { cliptools.http.HttpStoreError { message } => message.contains("完成") }
     assert blocked && lib.entries.is_empty()
 }
+
+test "missing expectations open the test field over history and return without running writes" {
+    for method in ["GET", "POST"] {
+        let s = State { visible: true, workspace: true, feature: FEATURE_HTTP }
+        let item = example_case("App/order", "https://example.org/order")
+        item.request.method = method.clone()
+        item.expect_status = ""
+        s.api.library.entries.push(item.clone())
+        load_saved(mut s, item.path)
+        s.http_list_mode = HTTP_LIST_HISTORY
+        api_update(mut s, .Review { path: "App" })
+        assert s.suite.rows[0].needs_expectation && !s.suite.rows[0].selected
+        switch_editor(mut s, .Expect { path: item.path.clone() })
+        assert s.api.page == .Editor && s.http_list_mode == HTTP_LIST_RESPONSE
+        assert s.http_tab == TAB_TEST && s.work.focus_status && !s.http_pending_send
+        api_update(mut s, .Status { value: "200" })
+        s.api.library.entries[0].expect_status = "200"
+        s.api.library.revision += 1u64
+        api_update(mut s, .Results)
+        assert s.api.page == .Tests && s.suite.rows[0].state == .Ready
+        assert s.suite.rows[0].selected == (method == "GET")
+        assert !s.suite.active && !s.work.run_pending && !s.http_pending_send
+    }
+}

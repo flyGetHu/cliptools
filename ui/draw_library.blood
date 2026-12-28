@@ -10,8 +10,8 @@ priv fn project_strip(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("project_strip", ui.Box { w: .Fill, align: .Center, gap: 4.0 }, { mut v =>
         let hide = v.width() >= 900.0 && !s.work.collapsed
         action_button(mut v, "library", if hide { "收起侧栏" } else { "项目库" }, .Ghost, false, .Work { action: .ToggleTree { overlay: v.width() < 900.0 } }, s.dark_mode)
-        if s.suite.started {
-            action_button(mut v, "results", "返回结果", .Secondary, live, .Api { action: .Results }, s.dark_mode)
+        if s.suite.started || !s.suite.rows.is_empty() {
+            action_button(mut v, "results", if s.suite.started { "返回结果" } else { "返回批测" }, .Secondary, live, .Api { action: .Results }, s.dark_mode)
         }
         let limit = if compact { 24u64 } else { 46u64 }
         let label = if s.api.loaded.path.is_empty() { "未命名请求" } else { location_label(s.api.loaded.path, limit) }

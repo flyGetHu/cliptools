@@ -337,6 +337,16 @@ static void finish(WinShot *win, int restore) {
 static void act(WinShot *win, ShotAction action);
 static LRESULT CALLBACK text_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     WinShot *win=(WinShot *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
+    // EDIT owns the caret, selection and IME. Restore only its rectangle
+    // from the composited preview, including any ink underneath the text.
+    if ((msg==WM_ERASEBKGND || msg==WM_PRINTCLIENT) && wp && win->buffer) {
+        POINT origin={0};
+        RECT r;
+        MapWindowPoints(hwnd,win->hwnd,&origin,1);
+        GetClientRect(hwnd,&r);
+        BitBlt((HDC)wp,0,0,r.right,r.bottom,win->dc,origin.x,origin.y,SRCCOPY);
+        if (msg==WM_ERASEBKGND) return 1;
+    }
     if (msg==WM_IME_STARTCOMPOSITION) win->composing=1;
     if (msg==WM_IME_ENDCOMPOSITION) win->composing=0;
     if (!win->composing && msg==WM_KEYDOWN) {
@@ -377,7 +387,7 @@ static void edit_text(WinShot *win) {
     HFONT font=CreateFontW(-(int)sh_font(s),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
                            0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");
     if (font && !win->edit) {
-        win->edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_BORDER|ES_MULTILINE|ES_WANTRETURN|
+        win->edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_MULTILINE|ES_WANTRETURN|
             ES_AUTOHSCROLL|ES_AUTOVSCROLL,0,0,1,1,win->hwnd,NULL,GetModuleHandleW(NULL),NULL);
         if (win->edit) {
             SetWindowLongPtrW(win->edit,GWLP_USERDATA,(LONG_PTR)win);
@@ -489,11 +499,9 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if ((HWND)lp==win->edit) {
                 HDC dc=(HDC)wp;
                 unsigned rgb=sh_color(s);
-                COLORREF bg=s->color==5 ? RGB(240,244,252):RGB(30,37,51);
-                SetBkColor(dc,bg);
-                SetDCBrushColor(dc,bg);
+                SetBkMode(dc,TRANSPARENT);
                 SetTextColor(dc,RGB(rgb>>16,rgb>>8,rgb));
-                return (LRESULT)GetStockObject(DC_BRUSH);
+                return (LRESULT)GetStockObject(NULL_BRUSH);
             }
             break;
         case WM_COMMAND:
@@ -509,6 +517,7 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             HDC dc=BeginPaint(hwnd,&ps);
             paint(win,dc);
             EndPaint(hwnd,&ps);
+            if (win->edit) InvalidateRect(win->edit,NULL,TRUE);
             return 0;
         }
         case WM_ACTIVATE:

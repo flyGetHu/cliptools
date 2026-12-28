@@ -237,8 +237,9 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
             }
         }
         .Results => {
-            if s.suite.started && !s.suite.active && !s.http_sending && s.api.ws_state == WS_IDLE {
+            if (s.suite.started || !s.suite.rows.is_empty()) && !s.suite.active && !s.http_sending && s.api.ws_state == WS_IDLE {
                 s.suite.inspect = .None
+                if !s.suite.started { refresh_review(mut s) }
                 s.api.page = .Tests
             }
         }
@@ -461,7 +462,7 @@ priv fn proto_index(s: State) -> Option<u64> {
 
 priv fn sync_query(mut s: State) {
     let updated = cliptools.http.with_query(s.http_url, s.api.query)
-    if updated != s.http_url { invalidate_response(mut s) }
+    if updated != s.http_url && s.http_method == "WS" { invalidate_response(mut s) }
     s.http_url = updated
     mark_http_draft(mut s)
 }
