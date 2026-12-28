@@ -70,12 +70,14 @@ static void check_text_background(WinShot *win) {
     HDC dc=CreateCompatibleDC(NULL);
     HGDIOBJ old=SelectObject(dc,image);
     assert(image && dc && old && !(GetWindowLongW(win->edit,GWL_STYLE)&WS_BORDER));
-    assert(SendMessageW(win->hwnd,WM_CTLCOLOREDIT,(WPARAM)dc,(LPARAM)win->edit)==
-           (LRESULT)GetStockObject(NULL_BRUSH) && GetBkMode(dc)==TRANSPARENT);
+    assert(GetWindowLongW(win->edit,GWL_EXSTYLE)&WS_EX_TRANSPARENT);
+    assert(SendMessageW(win->edit,EM_GETTEXTMODE,0,0)&TM_PLAINTEXT);
     COLORREF sample=RGB(17,133,219);
     assert(SetPixel(win->dc,pos.x+1,pos.y+1,sample)==sample);
+    assert(SetPixel(win->dc,pos.x+r.right-9,pos.y+9,sample)==sample);
     SendMessageW(win->edit,WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT|PRF_ERASEBKGND);
     assert(GetPixel(dc,1,1)==sample);
+    assert(GetPixel(dc,r.right-9,9)==sample);
     SelectObject(dc,old);
     DeleteObject(image);
     DeleteDC(dc);
@@ -113,7 +115,7 @@ int main(int argc,char **argv) {
     assert(!GdiplusStartup(&token,&start,NULL));
     WinShot *win=calloc(1,sizeof(*win));
     Shot *s=&win->ui;
-    // Use a hidden parent so the actual EDIT control and keyboard path run.
+    // Use a hidden parent so the actual Rich Edit control and keyboard path run.
     WNDCLASSW wc={0};
     wc.lpfnWndProc=shot_proc;
     wc.hInstance=GetModuleHandleW(NULL);

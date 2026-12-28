@@ -1,6 +1,7 @@
 #include "win_shot.h"
 #include "../shot.h"
 #include <windowsx.h>
+#include <richedit.h>
 #include <dwmapi.h>
 #include <commdlg.h>
 #include <stdio.h>
@@ -156,6 +157,7 @@ typedef struct {
     DWORD owners[256];
     WindowFrame *pending;
     int saving;
+    HMODULE rich_edit;
     HWND edit;
     WNDPROC edit_proc;
     HFONT edit_font;
@@ -321,6 +323,7 @@ static void dispose(WinShot *win) {
     if (win->buffer) DeleteObject(win->buffer);
     if (win->desktop) DeleteObject(win->desktop);
     free(win->picture);
+    if (win->rich_edit) FreeLibrary(win->rich_edit);
     if (win->token) GdiplusShutdown(win->token);
     free(win);
 }
@@ -337,8 +340,8 @@ static void finish(WinShot *win, int restore) {
 static void act(WinShot *win, ShotAction action);
 static LRESULT CALLBACK text_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     WinShot *win=(WinShot *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
-    // EDIT owns the caret, selection and IME. Restore only its rectangle
-    // from the composited preview, including any ink underneath the text.
+    // Transparent Rich Edit owns the caret, selection and IME. Restore only
+    // its rectangle from the composited preview, including the ink below it.
     if ((msg==WM_ERASEBKGND || msg==WM_PRINTCLIENT) && wp && win->buffer) {
         POINT origin={0};
         RECT r;
@@ -346,6 +349,10 @@ static LRESULT CALLBACK text_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetClientRect(hwnd,&r);
         BitBlt((HDC)wp,0,0,r.right,r.bottom,win->dc,origin.x,origin.y,SRCCOPY);
         if (msg==WM_ERASEBKGND) return 1;
+        int saved=SaveDC((HDC)wp);
+        LRESULT result=CallWindowProcW(win->edit_proc,hwnd,msg,wp,PRF_CLIENT);
+        if (saved) RestoreDC((HDC)wp,saved);
+        return result;
     }
     if (msg==WM_IME_STARTCOMPOSITION) win->composing=1;
     if (msg==WM_IME_ENDCOMPOSITION) win->composing=0;
@@ -386,12 +393,17 @@ static void edit_text(WinShot *win) {
     Shot *s=&win->ui;
     HFONT font=CreateFontW(-(int)sh_font(s),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,
                            0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");
-    if (font && !win->edit) {
-        win->edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_MULTILINE|ES_WANTRETURN|
+    if (!win->rich_edit) win->rich_edit=LoadLibraryExW(L"Msftedit.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (font && win->rich_edit && !win->edit) {
+        // Classic EDIT can erase the preview even with a hollow background
+        // brush. Rich Edit supports a transparent client area in plain text mode.
+        win->edit=CreateWindowExW(WS_EX_TRANSPARENT,MSFTEDIT_CLASS,L"",WS_CHILD|ES_MULTILINE|ES_WANTRETURN|
             ES_AUTOHSCROLL|ES_AUTOVSCROLL,0,0,1,1,win->hwnd,NULL,GetModuleHandleW(NULL),NULL);
         if (win->edit) {
             SetWindowLongPtrW(win->edit,GWLP_USERDATA,(LONG_PTR)win);
             win->edit_proc=(WNDPROC)SetWindowLongPtrW(win->edit,GWLP_WNDPROC,(LONG_PTR)text_proc);
+            SendMessageW(win->edit,EM_SETTEXTMODE,TM_PLAINTEXT,0);
+            SendMessageW(win->edit,EM_SETEVENTMASK,0,ENM_CHANGE);
             // Keep an extra unit so a truncated paste cannot silently be accepted.
             SendMessageW(win->edit,EM_SETLIMITTEXT,SH_TEXT_LIMIT+1,0);
         }
@@ -405,6 +417,9 @@ static void edit_text(WinShot *win) {
     SendMessageW(win->edit,WM_SETFONT,(WPARAM)font,FALSE);
     if (win->edit_font) DeleteObject(win->edit_font);
     win->edit_font=font;
+    unsigned rgb=sh_color(s);
+    CHARFORMAT2W format={.cbSize=sizeof format,.dwMask=CFM_COLOR,.crTextColor=RGB(rgb>>16,rgb>>8,rgb)};
+    SendMessageW(win->edit,EM_SETCHARFORMAT,SCF_ALL,(LPARAM)&format);
     size_editor(win);
     ShowWindow(win->edit,SW_SHOW);
     SetFocus(win->edit);
@@ -495,15 +510,6 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Shot *s=&win->ui;
     ShotPoint p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     switch (msg) {
-        case WM_CTLCOLOREDIT:
-            if ((HWND)lp==win->edit) {
-                HDC dc=(HDC)wp;
-                unsigned rgb=sh_color(s);
-                SetBkMode(dc,TRANSPARENT);
-                SetTextColor(dc,RGB(rgb>>16,rgb>>8,rgb));
-                return (LRESULT)GetStockObject(NULL_BRUSH);
-            }
-            break;
         case WM_COMMAND:
             if (win->edit && (HWND)lp==win->edit && HIWORD(wp)==EN_CHANGE) {
                 if (s->notice) { s->notice=NULL; InvalidateRect(hwnd,NULL,FALSE); }
