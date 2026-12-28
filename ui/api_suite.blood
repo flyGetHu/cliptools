@@ -11,6 +11,7 @@ pub struct ApiCase {
     pub state: CaseState = .Ready
     pub detail: str = ""
     pub preview: str = ""
+    pub preview_headers: str = ""
     pub missing: Vec<str> = []
 }
 
@@ -27,6 +28,7 @@ pub struct Suite {
     pub failed_only: bool = false
     pub next: u64 = 0u64
     pub inspect: Option<u64> = .None
+    pub show_headers: bool = false
     pub expanded: Option<u64> = .None
     pub request_summary: str = ""
     pub retained: u64 = 0u64
@@ -151,10 +153,6 @@ pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
     let text = if response.is_binary { "二进制响应，无法预览" }
         else if response.body.is_empty() { "响应正文为空" }
         else { response_preview(response) ?? response.body.clone() }
-    if text.len < limit && !response.headers.is_empty() {
-        text.push("\n\n—— 响应头 ——\n")
-        text.push(response_headers(response))
-    }
     if text.len > limit || response.truncated {
         let end = text.floor_char_boundary(std.num.min(text.len, limit))
         let excerpt = text[0u64..end].clone()
@@ -162,6 +160,25 @@ pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
         return excerpt
     }
     text
+}
+
+// The native viewer detects JSON from the document. Keep headers outside
+// the body, sharing the same per-response and per-run memory allowance.
+pub fn retain_preview(mut suite: Suite, i: u64, response: cliptools.http.HttpResponse) {
+    let budget = 8388608u64
+    if suite.retained >= budget { return }
+    let limit = std.num.min(budget - suite.retained, 65536u64)
+    let body = case_preview(response, limit)
+    if body.len < limit && !response.headers.is_empty() {
+        let headers = response_headers(response)
+        let end = headers.floor_char_boundary(std.num.min(headers.len, limit - body.len))
+        let part = headers[0u64..end].clone()
+        if end < headers.len { part.push("\n… 仅显示部分内容") }
+        suite.retained += part.len
+        suite.rows[i].preview_headers = part
+    }
+    suite.retained += body.len
+    suite.rows[i].preview = body
 }
 
 priv fn suite_effects(mut s: State) -> bool needs { cliptools.Platform } {
@@ -179,12 +196,7 @@ priv fn suite_effects(mut s: State) -> bool needs { cliptools.Platform } {
             let raw = cliptools.http_take_result()
             if cliptools.http.decode_response(raw) is .Some(r) {
                 let result = display_check(item.expect_status, item.expect_text, item.json_check, r)
-                let budget = 8388608u64
-                if s.suite.retained < budget {
-                    let preview = case_preview(r, std.num.min(budget - s.suite.retained, 65536u64))
-                    s.suite.retained += preview.len
-                    s.suite.rows[i].preview = preview
-                }
+                retain_preview(mut s.suite, i, r)
                 s.suite.rows[i].state = if result.starts_with("通过") { .Passed } else { .Failed }
                 s.suite.rows[i].detail = "${r.status} · ${r.duration_ms} ms   ${result}"
             } else {
@@ -225,6 +237,9 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.row("current", ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
             section_label(mut v, "name", fit_line(item.path, if v.width() < COMPACT_WIDTH { 27u64 } else { 56u64 }), t)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            if !row.preview_headers.is_empty() {
+                api_button(mut v, "headers", if suite.show_headers { "正文" } else if item.request.method == "GRPC" { "元数据" } else { "响应头" }, .Ghost, .CaseHeaders, s.dark_mode)
+            }
             api_button(mut v, "edit", if suite.edited { "打开当前请求" } else { "编辑请求" }, .Secondary, .Open { path: item.path.clone() }, s.dark_mode)
         })
         let ink = status_ink(s.dark_mode, row.state == .Failed, false)
@@ -233,7 +248,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         small_label(mut v, "target", "${item.request.method}    ${row.target}", t)
         let panel = panel_style(mut v, t, 10.0)
         v.col("snapshot", ui.Box { w: .Fill, h: .Fill, style: panel }, { mut v =>
-            editor_area(mut v, s, t, "response", cliptools.PREVIEW_EDITOR, row.preview)
+            editor_area(mut v, s, t, "response", cliptools.PREVIEW_EDITOR, if suite.show_headers { row.preview_headers } else { row.preview })
         })
         return
     }
@@ -253,7 +268,8 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     }
     v.row("summary", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
         let env = if suite.environment.is_empty() { "无环境" } else { suite.environment.clone() }
-        let width = ((v.width() - (if suite.started { 390.0 } else { 170.0 })) / 7.5).to_u64()
+        let reserve = if suite.started { 390.0 } else if chosen == 0u64 || missing { 274.0 } else { 170.0 }
+        let width = (std.num.max(0.0f32, v.width() - reserve) / 7.5).to_u64()
         section_label(mut v, "folder", fit_line("${suite.folder}   ·   ${env}", width), t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
         if suite.active {

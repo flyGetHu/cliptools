@@ -478,7 +478,7 @@ static void act(WinShot *win, ShotAction action) {
 }
 
 static LPCWSTR cursor_for(const Shot *s) {
-    if (sh_button(s,s->mouse)) return IDC_HAND;
+    if (sh_button(s,s->mouse) || sh_full_hit(s,s->mouse)) return IDC_HAND;
     if (s->tool==SH_TEXT && sh_in(sh_display(s),s->mouse)) return IDC_IBEAM;
     switch (sh_edges(s,s->mouse)) {
         case 1: case 2: return IDC_SIZEWE;

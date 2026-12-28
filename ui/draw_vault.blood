@@ -277,6 +277,8 @@ priv fn vault_form(mut v: ui.View<Msg>, a: VaultState, dark: bool, t: ui.Theme) 
         vault_field(mut v, "user", "账号", .User, "选填", item.user, t)
         vault_field(mut v, "purpose", "用途", .Notes, "请勿在这里填写密钥值", item.notes, t)
         mac_switch(mut v, "private", "仅本人使用", item.personal, .Vault { action: .Personal }, dark)
+        small_label(mut v, "scope", if item.personal { "仅可在桌面查看，项目和 Agent 均无法读取。" }
+            else { "可供项目引用，已授权的密钥 MCP 可读取明文。" }, t)
         let fresh = item.id.is_empty()
         if fresh && !a.variable.is_empty() {
             vault_button(mut v, "save", "导入选定的变量", .Primary, .Import, dark)

@@ -4,7 +4,7 @@ namespace cliptools.ui
 pub enum ClipTool {
     None
     Annotate { path: str }
-    Json
+    Json { check: bool }
     Curl { command: str }
 }
 
@@ -21,9 +21,12 @@ pub fn clip_tool(entry: cliptools.ClipboardEntry) -> ClipTool {
     if (text.starts_with("{") && text.ends_with("}")) || (text.starts_with("[") && text.ends_with("]")) {
         // Small snippets get exact classification. Never expand indentation
         // while browsing, or parse a large document on each selection.
-        if text.len > 64u64 * 1024u64 { return .Json }
-        return try { let _ = cliptools.json.parse(text)?; ClipTool.Json }
-            catch { cliptools.json.Error { .. } => .None }
+        if text.len > 64u64 * 1024u64 { return .Json { check: false } }
+        return try { let _ = cliptools.json.parse(text)?; ClipTool.Json { check: false } }
+            catch { cliptools.json.Error { .. } => {
+                if (text.starts_with("{") && text.contains("\"") && text.contains(":")) ||
+                    (text.starts_with("[") && text.contains(",")) { .Json { check: true } } else { .None }
+            } }
     }
     if cliptools.http.starts_curl_command(text) {
         return try { let _ = cliptools.http.import_curl(text)?; ClipTool.Curl { command: text.clone() } }
@@ -145,15 +148,17 @@ priv fn open_clip_tool(mut s: State) {
     match s.clip_tool.clone() {
         .None => return
         .Annotate { path } => request_shot(mut s, .Image { path: path.clone() })
-        .Json => {
+        .Json { check } => {
             let entry = s.clip_detail ?? return
             let raw = entry.text ?? return
-            let formatted = try { cliptools.json.format(raw.trim(), false)? }
+            let formatted = if check { raw.clone() } else {
+                try { cliptools.json.format(raw.trim(), false)? }
                 catch { cliptools.json.Error { .. } => {
                     s.clip_status = ""
                     s.clip_error = "无法打开 JSON，请查看全文检查格式"
                     return
                 } }
+            }
             s.clip_error = ""
             if std.mem.take(mut s.json_visit) is .Some(visit) {
                 // A second visit after switching tabs keeps the original
@@ -173,6 +178,7 @@ priv fn open_clip_tool(mut s: State) {
             s.json_message = ""
             s.finding = false
             s.feature = FEATURE_JSON
+            if check { validate_json_live(mut s) }
         }
         .Curl { command } => s.work.launch = .Some(command)
     }

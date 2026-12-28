@@ -13,7 +13,7 @@ typedef enum { SH_STAY, SH_OPEN_WINDOW, SH_BACK, SH_COPY, SH_SAVE, SH_CANCEL,
 typedef enum { SH_DESKTOP, SH_WINDOW, SH_HISTORY } ShotSource;
 typedef enum { SH_NONE, SH_ARROW, SH_RECT, SH_PEN, SH_TEXT, SH_COLOR, SH_WIDTH,
                SH_UNDO, SH_DISK, SH_EXIT, SH_DONE } ShotButton;
-typedef enum { SH_IDLE, SH_SELECT, SH_MOVE, SH_RESIZE, SH_INK, SH_PRESS } ShotDrag;
+typedef enum { SH_IDLE, SH_SELECT, SH_MOVE, SH_RESIZE, SH_INK, SH_PRESS, SH_FULL_PRESS } ShotDrag;
 enum { SH_TEXT_LIMIT=1024, SH_TEXT_CAPACITY=16384 };
 typedef struct {
     ShotButton tool;
@@ -122,6 +122,17 @@ static inline void sh_hover(Shot *s) {
     }
 }
 static inline float sh_unit(const Shot *s) { return fminf(s->dpi, s->width/(32.f+36*SH_DONE)); }
+static inline ShotRect sh_full_button(const Shot *s) {
+    float u=sh_unit(s);
+    return (ShotRect){s->width*.5f+96*u,18*u,76*u,33*u};
+}
+static inline int sh_full_visible(const Shot *s) {
+    return s->source==SH_DESKTOP && !s->selected && !s->notice &&
+           (s->drag==SH_IDLE || s->drag==SH_FULL_PRESS);
+}
+static inline int sh_full_hit(const Shot *s, ShotPoint p) {
+    return sh_full_visible(s) && sh_in(sh_full_button(s),p);
+}
 static inline ShotRect sh_bar(const Shot *s) {
     ShotRect r = sh_display(s);
     float u = sh_unit(s), w = (8+36*SH_DONE)*u, h = 44*u, gap = 10*u;
@@ -283,9 +294,13 @@ static inline ShotAction shot_key(Shot *s, int key, int primary) {
 }
 static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
     if (s->drag!=SH_IDLE) return SH_STAY;
+    s->mouse=p;
+    if (sh_full_hit(s,p)) { s->drag=SH_FULL_PRESS; return SH_STAY; }
+    // The second click of a double click on Full Screen must not copy the screen.
+    if (twice && s->source==SH_DESKTOP && s->selected && s->crop.w==s->width &&
+        s->crop.h==s->height && sh_in(sh_full_button(s),p)) return SH_STAY;
     s->discard_pending=0;
     s->notice=NULL;
-    s->mouse=p;
     s->pressed=sh_button(s,p);
     if (s->pressed) { s->drag=SH_PRESS; return SH_STAY; }
     if (s->editing) return SH_CONFIRM;
@@ -321,12 +336,13 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
 static inline int shot_move(Shot *s, ShotPoint p) {
     ShotPoint previous=s->mouse;
     s->mouse=p;
+    if (s->drag==SH_FULL_PRESS) return sh_full_hit(s,previous)!=sh_full_hit(s,p);
     if (s->drag==SH_IDLE || s->drag==SH_PRESS) {
         if (s->selected) return sh_button(s,previous)!=sh_button(s,p);
         uintptr_t before=s->candidate;
         float width=s->crop.w;
         sh_hover(s);
-        return before!=s->candidate || !width;
+        return before!=s->candidate || !width || sh_full_hit(s,previous)!=sh_full_hit(s,p);
     }
     ShotPoint q=sh_point(s,p);
     ShotRect r=s->initial;
@@ -364,6 +380,11 @@ static inline ShotAction shot_up(Shot *s, ShotPoint p) {
     if (drag==SH_IDLE) return SH_STAY;
     shot_move(s,p);
     s->drag=SH_IDLE;
+    if (drag==SH_FULL_PRESS) {
+        if (sh_full_hit(s,p)) return shot_key(s,'F',0);
+        sh_hover(s);
+        return SH_STAY;
+    }
     if (drag==SH_PRESS && sh_button(s,p)==s->pressed) return sh_action(s,s->pressed);
     if (drag==SH_SELECT) {
         if (s->candidate) return SH_OPEN_WINDOW;

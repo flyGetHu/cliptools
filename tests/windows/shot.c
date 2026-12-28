@@ -89,6 +89,10 @@ static void type_text(WinShot *win) {
     SendMessageW(win->edit,WM_CHAR,'T',0);
     assert(s->tool==SH_TEXT && GetWindowTextLengthW(win->edit)==1);
     check_text_background(win);
+    SetWindowTextW(win->edit,L"First\r\nSecond");
+    check_text_background(win);
+    SetWindowTextW(win->edit,L"T");
+    check_text_background(win);
     win->composing=1;
     act(win,SH_CONFIRM);
     assert(s->count==1 && s->editing && s->notice);

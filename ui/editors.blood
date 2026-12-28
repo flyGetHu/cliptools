@@ -321,7 +321,8 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             if s.feature == FEATURE_HTTP && s.api.page == .Tests && s.suite.inspect is .Some(index) {
                 let slot = workspace_root().child("api_page").child("snapshot").child("response")
                 let box = lw.session.scene.rect_of(slot)
-                let _ = show_editor(cliptools.PREVIEW_EDITOR, box, s.suite.rows[index].preview, mut panes.preview, show_preview)
+                let row = s.suite.rows[index]
+                let _ = show_editor(cliptools.PREVIEW_EDITOR, box, if s.suite.show_headers { row.preview_headers } else { row.preview }, mut panes.preview, show_preview)
             } else if s.feature == FEATURE_HTTP && s.http_response is .Some(response) {
                 let slot = http.child("http_response_card").child("http_resp_body")
                 let box = lw.session.scene.rect_of(slot)

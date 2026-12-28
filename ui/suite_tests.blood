@@ -54,9 +54,17 @@ test "suite only JSON check and bounded failure inspection do not enqueue anothe
     let r = cliptools.http.HttpResponse { body: "状态不符，无法完成请求" }
     let preview = cliptools.ui.case_preview(r, 7u64)
     assert preview.starts_with("状态\n") && preview.contains("部分内容")
-    s.suite.rows[0].preview = preview
+    r.body = r#"{"id":1}"#
+    r.headers = [cliptools.http.Pair.new("Content-Type", "application/json")]
+    cliptools.ui.retain_preview(mut s.suite, 0u64, r)
+    let row = s.suite.rows[0]
+    assert row.preview.trim().ends_with("}") && row.preview_headers.contains("Content-Type")
+    assert s.suite.retained == row.preview.len + row.preview_headers.len
     dispatch(mut s, .Api { action: .Inspect { index: 0u64 } })
-    assert s.suite.inspect == .Some(0u64) && !s.suite.active && !s.http_pending_send
+    dispatch(mut s, .Api { action: .CaseHeaders })
+    assert s.suite.inspect == .Some(0u64) && s.suite.show_headers && !s.suite.active && !s.http_pending_send
+    dispatch(mut s, .Api { action: .Inspect { index: 0u64 } })
+    assert !s.suite.show_headers
     dispatch(mut s, .Escape)
     assert s.suite.inspect is .None && s.api.page == .Tests
     dispatch(mut s, .Escape)

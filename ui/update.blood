@@ -543,8 +543,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         } else if s.feature == FEATURE_JSON && s.finding && !s.json_diff_open {
             ui.key("root").child("json_view").child("find_bar").child("query")
         } else if s.feature == FEATURE_HTTP && s.http_tab == TAB_TEST && s.work.focus_status {
-            s.work.focus_status = false
-            s.focus_field_ticks = 1u64
+            if s.focus_field_ticks == 1u64 { s.work.focus_status = false }
             http_view_id().child("http_request_card").child("http_request_scroll_${TAB_TEST}").child("code").child("value")
         } else if body_visible(s) && s.body_finding && !(s.resp_finding && s.focus_resp_find) {
             http_view_id().child("http_request_card").child("body_editor").child("find_bar").child("query")

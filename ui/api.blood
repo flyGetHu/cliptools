@@ -18,6 +18,7 @@ pub enum ApiMsg {
     Review { path: str }
     SelectCase { index: u64 }
     Inspect { index: u64 }
+    CaseHeaders
     Preview { index: u64 }
     Run, Stop, Failures, Retry, Results, QuickSave
     CopySetup { codex: bool }
@@ -245,7 +246,15 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         }
         .Preview { index } => toggle_case_preview(mut s.suite, index)
         .Inspect { index } => {
-            if index < s.suite.rows.len() && !s.suite.active { s.suite.inspect = .Some(index) }
+            if index < s.suite.rows.len() && !s.suite.active {
+                s.suite.inspect = .Some(index)
+                s.suite.show_headers = false
+            }
+        }
+        .CaseHeaders => {
+            if s.suite.inspect is .Some(i) && !s.suite.rows[i].preview_headers.is_empty() {
+                s.suite.show_headers = !s.suite.show_headers
+            }
         }
         .SelectCase { index } => {
             if !s.suite.started && index < s.suite.rows.len() && s.suite.rows[index].state == .Ready {

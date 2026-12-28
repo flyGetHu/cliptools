@@ -57,7 +57,7 @@ priv fn edit_address(mut s: State, move value: str) {
         if s.http_url.trim() != input { s.work.curl_error = "" }
         // Keep the last receipt in this tab only. A protocol change still
         // goes through choose_method and drops incompatible response state.
-        if s.http_method == "WS" || s.http_url.is_empty() { invalidate_response(mut s) }
+        if s.http_method == "WS" { invalidate_response(mut s) }
         s.api.upload = .None
     }
     s.http_url = value

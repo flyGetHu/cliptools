@@ -339,6 +339,21 @@ test "history tools are offered only for usable text and never overwrite a draft
     assert s.json_draft_dirty && s.json_visit is .None
 }
 
+test "checking malformed JSON shows its location without touching the draft or history" {
+    for raw in [r#"{"color":1,}"#, "[1,2,]"] {
+        let entry = cliptools.ClipboardEntry { id: 10i64, kind: .Text, text: .Some(raw.clone()) }
+        let s = cliptools.ui.State { clip_detail: .Some(entry.clone()), clip_tool: cliptools.ui.clip_tool(entry),
+            clip_selected: 10i64, clip_query: "1", json_text: "keep", json_error: "prior" }
+        assert s.clip_tool is .Json { check } && check
+        dispatch(mut s, .OpenClipTool)
+        assert s.json_visit is .Some(_) && s.json_text == raw && s.json_error.contains("行")
+        dispatch(mut s, .JsonTextChanged { value: "[]" })
+        dispatch(mut s, .Escape)
+        assert !s.json_draft_dirty && s.json_text == "keep" && s.json_error == "prior"
+        assert s.clip_query == "1" && s.clip_selected == 10i64
+    }
+}
+
 test "clipboard curl passes the whole command to the dedicated workspace without clipboard writes or sending" {
     let entry = cliptools.ClipboardEntry { text: .Some("curl https://example.org --data-raw 'sample'") }
     let s = cliptools.ui.State {

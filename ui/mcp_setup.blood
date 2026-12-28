@@ -43,6 +43,6 @@ priv fn draw_mcp_setup(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         if !s.http_error.is_empty() { small_label(mut v, "error", s.http_error, t) }
         section_label(mut v, "example", "可以这样交代任务", t)
         small_label(mut v, "prompt", "按当前接口代码，用 cliptools 给订单项目建成功和异常用例。地址用 {{baseUrl}}。", t)
-        small_label(mut v, "manual", key_hint(s.macos, "在「Agent 更新」核对本次用例，点「批测」或打开单条请求按 Ctrl+Enter 发送。"), t)
+        small_label(mut v, "manual", key_hint(s.macos, "在「用例变更」核对本次用例，点「批测」或打开单条请求按 Ctrl+Enter 发送。"), t)
     })
 }

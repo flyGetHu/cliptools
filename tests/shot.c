@@ -233,10 +233,32 @@ static void hidden_feedback(Shot *s) {
     sh_overlay(&warning,s);
     assert(warning.label==s->notice && s->count==1);
 }
+static void full_button(Shot *s, float dpi) {
+    shot_init(s,1600,1000,dpi);
+    ShotRect r=sh_full_button(s);
+    ShotPoint p={r.x+r.w/2,r.y+r.h/2};
+    ShCanvas c={0};
+    sh_overlay(&c,s);
+    assert(sh_full_hit(s,p) && strstr(c.label,"全屏"));
+    drag(s,p.x,p.y,10,400);
+    assert(!s->selected);
+    shot_down(s,p,0);
+    assert(shot_key(s,27,0)==SH_STAY && shot_up(s,p)==SH_STAY && !s->selected);
+    drag(s,p.x,p.y,p.x,p.y);
+    assert(s->selected && s->crop.w==1600 && s->crop.h==1000 && !sh_full_hit(s,p));
+    assert(shot_down(s,p,1)==SH_STAY && shot_up(s,p)==SH_STAY);
+    assert(shot_key(s,13,0)==SH_COPY);
+    shot_init(s,1600,1000,dpi);
+    drag(s,30,300,600,500);
+    assert(!sh_full_hit(s,p));
+    drag(s,p.x,p.y,p.x,p.y);
+    assert(s->crop.w==570 && s->crop.h==200);
+}
 int main(void) {
     Shot *s=calloc(1,sizeof(*s));
     assert(s);
     window_and_region(s,1); window_and_region(s,1.25f); window_and_region(s,2);
+    full_button(s,1); full_button(s,1.25f); full_button(s,2);
     annotate(s); history(s); text_marks(s);
     protect_annotations(s,SH_DESKTOP);
     protect_annotations(s,SH_HISTORY);

@@ -47,7 +47,10 @@ test "changing an API destination clears stale verdicts and retains incomplete q
     s.api.result = "通过"
     s.api.query = [cliptools.http.Pair.new("", "draft"), cliptools.http.Pair { name: "debug", enabled: false }]
     dispatch(mut s, .HttpUrlChanged { value: "https://example.org?q=one" })
-    assert s.http_response is .None && s.api.result.is_empty()
+    assert s.http_response is .Some(_) && s.api.result == cliptools.ui.PREVIOUS_RESPONSE
+    dispatch(mut s, .HttpUrlChanged { value: "" })
+    dispatch(mut s, .HttpUrlChanged { value: "https://example.org?q=one" })
+    assert s.http_response is .Some(_) && s.api.result == cliptools.ui.PREVIOUS_RESPONSE
     assert s.api.query.len() == 3u64 && s.api.query[1].value == "draft" && !s.api.query[2].enabled
     dispatch(mut s, .HttpUrlChanged { value: "ws:/" })
     dispatch(mut s, .HttpUrlChanged { value: "ws://" })
