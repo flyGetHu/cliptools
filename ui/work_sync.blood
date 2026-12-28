@@ -15,6 +15,7 @@ pub struct Workbench {
     pub curl_error: str = ""
     pub minimize: bool = false
     pub focus_tree: bool = false
+    pub focus_status: bool = false
     pub collapsed: bool = false
     pub sidebar: f32 = 244.0
     pub split: Option<f32> = .None
@@ -179,7 +180,7 @@ priv fn refresh_review(mut s: State) {
         let index = by_path.lookup(item.path) ?? continue
         let old = s.suite.rows[index]
         let prev = s.suite.snapshot.entries[old.index]
-        if !old.selected { row.selected = false; continue }
+        if old.state == .Ready && !old.selected { row.selected = false; continue }
         if item != prev || row.state != .Ready || old.state != .Ready { continue }
         let owner = project_name(item.path)
         if same_environment(s.suite.snapshot, review.snapshot, owner) { row.selected = true }

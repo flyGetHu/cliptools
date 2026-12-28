@@ -93,6 +93,10 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             } else {
                 action_button(mut v, "pause", if saved.paused { "已暂停 · 恢复" } else { "暂停记录" }, if saved.paused { .Secondary } else { .Ghost }, false, .ToggleCapture, s.dark_mode)
             }
+            if !s.linux && !s.workspace && (!s.store.entries.is_empty() || !s.clip_query.is_empty() ||
+                saved.paused || s.capture_blocked || !s.history_load_error.is_empty() || !s.settings.load_error.is_empty()) {
+                action_button(mut v, "capture", "截图", .Secondary, s.shot_running, .CaptureScreen, s.dark_mode)
+            }
         })
         v.row("filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let labels = [
@@ -254,9 +258,10 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                     }
                 }
                 if can_open_clip_tool(s) {
-                    let json = s.clip_tool is .Json
+                    let json = s.clip_tool is .Json { .. }
+                    let check = if s.clip_tool is .Json { check } { check } else { false }
                     let image = s.clip_tool is .Annotate { .. }
-                    let label = if json { "打开 JSON" } else if image { "标注" } else { "导入 API" }
+                    let label = if check { "检查 JSON" } else if json { "打开 JSON" } else if image { "标注" } else { "导入 API" }
                     let title = if v.width() >= 780.0 { key_hint(s.macos, "${label}  Ctrl+Enter") } else { label }
                     action_button(mut v, if json { "open_json" } else if image { "annotate" } else { "open_http" }, title, .Secondary, false, .OpenClipTool, s.dark_mode)
                 }

@@ -133,3 +133,42 @@ test "a cURL import never inherits the previous send or changes its project in f
         catch { cliptools.http.HttpStoreError { message } => message.contains("完成") }
     assert blocked && lib.entries.is_empty()
 }
+
+test "missing expectations open the test field over history and return without running writes" {
+    for method in ["GET", "POST"] {
+        let s = State { visible: true, workspace: true, feature: FEATURE_HTTP }
+        let item = example_case("App/order", "https://example.org/order")
+        item.request.method = method.clone()
+        item.expect_status = ""
+        s.api.library.entries.push(item.clone())
+        load_saved(mut s, item.path)
+        s.http_list_mode = HTTP_LIST_HISTORY
+        api_update(mut s, .Review { path: "App" })
+        assert s.suite.rows[0].needs_expectation && !s.suite.rows[0].selected
+        let scene = ui.Scene.new<Msg>(740.0, 500.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let page = workspace_root().child("api_page")
+        assert scene.rect_of(page.child("summary").child("start")).is_none()
+        let button = scene.rect_of(page.child("cases").index(0u64).child("expect")) ?? ui.Rect.zero()
+        assert button.w > 0.0 && button.x + button.w <= 740.0
+        click_test_button(mut scene, mut s, button)
+        assert apply_work_tab(mut s)
+        assert s.api.page == .Editor && s.http_list_mode == HTTP_LIST_RESPONSE
+        assert s.http_tab == TAB_TEST && s.work.focus_status && !s.http_pending_send
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let input = http_view_id().child("http_request_card").child("http_request_scroll_${TAB_TEST}").child("code").child("value")
+        let field = scene.rect_of(input) ?? ui.Rect.zero()
+        assert field.w > 0.0 && field.y + field.h <= 500.0
+        let back = scene.rect_of(http_view_id().child("request_header").child("project_strip").child("results")) ?? ui.Rect.zero()
+        assert back.w > 0.0
+        api_update(mut s, .Status { value: "200" })
+        s.api.library.entries[0].expect_status = "200"
+        s.api.library.revision += 1u64
+        click_test_button(mut scene, mut s, back)
+        assert s.api.page == .Tests && s.suite.rows[0].state == .Ready
+        assert s.suite.rows[0].selected == (method == "GET")
+        assert !s.suite.active && !s.work.run_pending && !s.http_pending_send
+    }
+}

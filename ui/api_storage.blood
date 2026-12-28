@@ -263,7 +263,11 @@ priv fn commit_api(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails 
     }
     if page == .EditEnv || page == .Environment || (page == .Remove && s.api.page == .Environment) ||
         (page == .Save && old_project != s.api.project) {
-        invalidate_response(mut s)
+        // Filing a standalone request does not change the sender. A new
+        // environment or a move out of a project still invalidates its data.
+        if page != .Save || !old_project.is_empty() || env_index(s.api).is_some() {
+            invalidate_response(mut s)
+        }
         s.api.upload = .None
     }
     if inline_edit {

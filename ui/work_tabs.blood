@@ -2,6 +2,7 @@ namespace cliptools.ui
 
 pub enum TabMsg {
     Open { path: str }
+    Expect { path: str }
     New { folder: str }
     Select { index: u64 }
     Next
@@ -274,6 +275,19 @@ pub fn apply_work_tab(mut s: State) -> bool {
     let last = s.tabs.others.len()
     match action {
         .Open { path } => open_request(mut s, path, .None)
+        .Expect { path } => {
+            if s.api.page != .Tests || s.suite.started { return false }
+            open_request(mut s, path, .None)
+            if s.api.page == .Editor && s.api.loaded.path == path {
+                s.http_list_mode = HTTP_LIST_RESPONSE
+                s.http_request_expanded = s.http_response.is_some()
+                s.http_tab = TAB_TEST
+                s.focus_body = false
+                s.resp_finding = false
+                s.work.focus_status = true
+                s.focus_field_ticks = 2u64
+            }
+        }
         .New { folder } => open_request(mut s, "", .Some(folder.clone()))
         .Select { index } => select_tab(mut s, index)
         .Next => select_tab(mut s, if active == last { 0u64 } else { active + 1u64 })

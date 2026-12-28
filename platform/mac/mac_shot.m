@@ -294,7 +294,9 @@ static CTShotWindow *shotPanel;
         typingUndo=[NSUndoManager new];
         editBox=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,96,38)];
         editBox.drawsBackground=NO;
+        editBox.contentView.drawsBackground=NO;
         editor=[[NSTextView alloc] initWithFrame:editBox.bounds];
+        editor.drawsBackground=NO;
         editor.richText=NO;
         editor.allowsUndo=YES;
         editor.automaticQuoteSubstitutionEnabled=NO;
@@ -315,8 +317,6 @@ static CTShotWindow *shotPanel;
     editor.font=[NSFont systemFontOfSize:sh_font(state)/state->dpi];
     editor.textColor=shotColor(sh_color(state));
     editor.insertionPointColor=editor.textColor;
-    editBox.backgroundColor=editor.backgroundColor=shotColor(state->color==5 ? 0xf0f4fc:0x1e2533);
-    editBox.drawsBackground=YES;
     [self sizeEditor];
     [self.window makeFirstResponder:editor];
 }

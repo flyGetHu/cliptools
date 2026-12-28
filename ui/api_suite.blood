@@ -6,10 +6,12 @@ pub enum CaseState { Ready, Running, Passed, Failed, Manual, Stopped }
 pub struct ApiCase {
     pub index: u64
     pub target: str
+    pub needs_expectation: bool = false
     pub selected: bool
     pub state: CaseState = .Ready
     pub detail: str = ""
     pub preview: str = ""
+    pub preview_headers: str = ""
     pub missing: Vec<str> = []
 }
 
@@ -26,6 +28,7 @@ pub struct Suite {
     pub failed_only: bool = false
     pub next: u64 = 0u64
     pub inspect: Option<u64> = .None
+    pub show_headers: bool = false
     pub expanded: Option<u64> = .None
     pub request_summary: str = ""
     pub retained: u64 = 0u64
@@ -113,16 +116,18 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
         if project.is_empty() { project = owner.clone(); suite.environment = env.clone() }
         else if owner != project { suite.environment = "各项目当前环境" }
         let method = item.request.method
+        let needs_expectation = method != "WS" && !(item.request.body_type is .Multipart) && !item.request.insecure &&
+            item.expect_status.is_empty() && item.expect_text.is_empty() && item.json_check.path.is_empty()
         let manual = if method == "WS" { "需手动连接" }
             else if item.request.body_type is .Multipart { "需手动选文件" }
-            else if item.expect_status.is_empty() && item.expect_text.is_empty() && item.json_check.path.is_empty() { "未设置断言" }
+            else if needs_expectation { "未设置预期结果" }
             else if item.request.insecure { "已关闭证书校验，请单独发送" }
             else { "" }
         let safe = method == "GET" || method == "HEAD" || method == "OPTIONS"
         suite.rows.push(ApiCase {
             index: i, target: case_target(item.request.url, vars)
             missing: cliptools.http.missing_variables(item.request, vars)
-            selected: safe && manual.is_empty()
+            needs_expectation, selected: safe && manual.is_empty()
             state: if manual.is_empty() { .Ready } else { .Manual }
             detail: manual
         })
@@ -148,10 +153,6 @@ pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
     let text = if response.is_binary { "二进制响应，无法预览" }
         else if response.body.is_empty() { "响应正文为空" }
         else { response_preview(response) ?? response.body.clone() }
-    if text.len < limit && !response.headers.is_empty() {
-        text.push("\n\n—— 响应头 ——\n")
-        text.push(response_headers(response))
-    }
     if text.len > limit || response.truncated {
         let end = text.floor_char_boundary(std.num.min(text.len, limit))
         let excerpt = text[0u64..end].clone()
@@ -159,6 +160,25 @@ pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
         return excerpt
     }
     text
+}
+
+// The native viewer detects JSON from the document. Keep headers outside
+// the body, sharing the same per-response and per-run memory allowance.
+pub fn retain_preview(mut suite: Suite, i: u64, response: cliptools.http.HttpResponse) {
+    let budget = 8388608u64
+    if suite.retained >= budget { return }
+    let limit = std.num.min(budget - suite.retained, 65536u64)
+    let body = case_preview(response, limit)
+    if body.len < limit && !response.headers.is_empty() {
+        let headers = response_headers(response)
+        let end = headers.floor_char_boundary(std.num.min(headers.len, limit - body.len))
+        let part = headers[0u64..end].clone()
+        if end < headers.len { part.push("\n… 仅显示部分内容") }
+        suite.retained += part.len
+        suite.rows[i].preview_headers = part
+    }
+    suite.retained += body.len
+    suite.rows[i].preview = body
 }
 
 priv fn suite_effects(mut s: State) -> bool needs { cliptools.Platform } {
@@ -176,12 +196,7 @@ priv fn suite_effects(mut s: State) -> bool needs { cliptools.Platform } {
             let raw = cliptools.http_take_result()
             if cliptools.http.decode_response(raw) is .Some(r) {
                 let result = display_check(item.expect_status, item.expect_text, item.json_check, r)
-                let budget = 8388608u64
-                if s.suite.retained < budget {
-                    let preview = case_preview(r, std.num.min(budget - s.suite.retained, 65536u64))
-                    s.suite.retained += preview.len
-                    s.suite.rows[i].preview = preview
-                }
+                retain_preview(mut s.suite, i, r)
                 s.suite.rows[i].state = if result.starts_with("通过") { .Passed } else { .Failed }
                 s.suite.rows[i].detail = "${r.status} · ${r.duration_ms} ms   ${result}"
             } else {
@@ -222,6 +237,9 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.row("current", ui.Box { w: .Fill, gap: 10.0, align: .Center }, { mut v =>
             section_label(mut v, "name", fit_line(item.path, if v.width() < COMPACT_WIDTH { 27u64 } else { 56u64 }), t)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            if !row.preview_headers.is_empty() {
+                api_button(mut v, "headers", if suite.show_headers { "正文" } else if item.request.method == "GRPC" { "元数据" } else { "响应头" }, .Ghost, .CaseHeaders, s.dark_mode)
+            }
             api_button(mut v, "edit", if suite.edited { "打开当前请求" } else { "编辑请求" }, .Secondary, .Open { path: item.path.clone() }, s.dark_mode)
         })
         let ink = status_ink(s.dark_mode, row.state == .Failed, false)
@@ -230,7 +248,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         small_label(mut v, "target", "${item.request.method}    ${row.target}", t)
         let panel = panel_style(mut v, t, 10.0)
         v.col("snapshot", ui.Box { w: .Fill, h: .Fill, style: panel }, { mut v =>
-            editor_area(mut v, s, t, "response", cliptools.PREVIEW_EDITOR, row.preview)
+            editor_area(mut v, s, t, "response", cliptools.PREVIEW_EDITOR, if suite.show_headers { row.preview_headers } else { row.preview })
         })
         return
     }
@@ -238,7 +256,11 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let passed = 0u64
     let failed = 0u64
     let missing = false
+    let selectable = false
+    let needs_expectation = false
     for row in suite.rows {
+        if row.state == .Ready { selectable = true }
+        if row.needs_expectation { needs_expectation = true }
         if row.selected && !row.missing.is_empty() { missing = true }
         if row.selected { chosen += 1u64 }
         if row.state == .Passed { passed += 1u64 }
@@ -246,7 +268,8 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     }
     v.row("summary", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
         let env = if suite.environment.is_empty() { "无环境" } else { suite.environment.clone() }
-        let width = ((v.width() - (if suite.started { 390.0 } else { 170.0 })) / 7.5).to_u64()
+        let reserve = if suite.started { 390.0 } else if chosen == 0u64 || missing { 274.0 } else { 170.0 }
+        let width = (std.num.max(0.0f32, v.width() - reserve) / 7.5).to_u64()
         section_label(mut v, "folder", fit_line("${suite.folder}   ·   ${env}", width), t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
         if suite.active {
@@ -258,7 +281,10 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             if failed > 0u64 { api_button(mut v, "retry", "复测失败项", .Secondary, .Retry, s.dark_mode) }
             action_button(mut v, "again", "重新选择", .Secondary, false, .Work { action: .Repeat }, s.dark_mode)
         } else if chosen == 0u64 {
-            small_label(mut v, "select_hint", "请先选择要运行的请求", t)
+            let hint = if selectable { "请先选择要运行的请求" }
+                else if needs_expectation { "请先设置预期结果，保存后返回批测" }
+                else { "暂无可批测的请求" }
+            small_label(mut v, "select_hint", hint, t)
         } else if missing {
             small_label(mut v, "missing_hint", "已选 ${chosen} 项，补齐变量后可运行", t)
         } else {
@@ -272,7 +298,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.api.dirty { small_label(mut v, "draft", "有未保存的修改。批量运行只使用已保存的请求。", t) }
     if suite.edited && suite.started { small_label(mut v, "previous", "项目库已有更新。这里保留运行时的结果，复测会使用最新保存的版本。", t) }
     if suite.retrying && !suite.started { section_label(mut v, "retry", "复测上次失败的请求", t) }
-    if !suite.started {
+    if !suite.started && selectable {
         small_label(mut v, "note", "将依次发送勾选的请求。默认仅选 GET、HEAD 和 OPTIONS，请核对目标和写入影响。", t)
     }
     let panel = panel_style(mut v, t, 8.0)
@@ -303,6 +329,9 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 }
                 if !suite.started && row.state == .Ready {
                     api_button(mut v, "select", if row.selected { "已选" } else { "选择" }, if row.selected { .Secondary } else { .Ghost }, .SelectCase { index: i }, s.dark_mode)
+                } else if !suite.started && row.needs_expectation {
+                    action_button(mut v, "expect", "设置预期", .Secondary, false,
+                        .WorkTab { action: .Expect { path: item.path.clone() } }, s.dark_mode)
                 } else if !suite.active && !row.preview.is_empty() {
                     api_button(mut v, "inspect", "查看响应", .Secondary, .Inspect { index: i }, s.dark_mode)
                 } else if !suite.active {

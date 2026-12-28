@@ -542,6 +542,9 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             ui.key("viewer_root").child("text_viewer").child("text_viewer_sheet").child("text_find_bar").child("query")
         } else if s.feature == FEATURE_JSON && s.finding && !s.json_diff_open {
             ui.key("root").child("json_view").child("find_bar").child("query")
+        } else if s.feature == FEATURE_HTTP && s.http_tab == TAB_TEST && s.work.focus_status {
+            if s.focus_field_ticks == 1u64 { s.work.focus_status = false }
+            http_view_id().child("http_request_card").child("http_request_scroll_${TAB_TEST}").child("code").child("value")
         } else if body_visible(s) && s.body_finding && !(s.resp_finding && s.focus_resp_find) {
             http_view_id().child("http_request_card").child("body_editor").child("find_bar").child("query")
         } else if s.feature == FEATURE_HTTP && s.resp_finding && s.http_response is .Some(_) {
@@ -560,7 +563,9 @@ priv fn mark_http_draft(mut s: State) {
     s.tabs.confirm_close = .None
     s.api.dirty = true
     if s.http_sending { s.work.changed_in_flight = true }
-    if !s.api.result.is_empty() { s.api.result = "已修改 · 请重新发送" }
+    if s.http_response.is_some() && s.api.ws_state == WS_IDLE {
+        s.api.result = PREVIOUS_RESPONSE
+    }
     s.http_message = ""
     schedule_http_draft(mut s)
 }

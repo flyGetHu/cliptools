@@ -35,6 +35,9 @@ test "one save creates the project, folder and request together, cancellation le
         defer std.r#test.TempDir.close_quiet(move tmp)
         let s = State { workspace: true, feature: FEATURE_HTTP, http_url: "https://example.test/items" }
         s.data_dir = std.r#test.TempDir.path(tmp).clone()
+        s.http_method = "POST"
+        s.http_response = .Some(cliptools.http.HttpResponse { status: 201u32, body: "receipt" })
+        s.http_pretty = .Some("pretty")
         for cancel in [true, false] {
             api_update(mut s, .QuickSave)
             api_update(mut s, .SaveProject { value: " 商城 " })
@@ -58,6 +61,20 @@ test "one save creates the project, folder and request together, cancellation le
                 assert saved.entries.len() == 1u64 && saved.entries[0].path == "商城/订单/查询"
                 assert s.api.folder == "商城/订单" && s.api.loaded.path == saved.entries[0].path
                 assert location_matches(saved, "") == ["商城", "商城/订单"]
+                assert s.http_response is .Some(r) && r.status == 201u32 && s.http_pretty == .Some("pretty")
+                edit_address(mut s, "https://example.test/items2")
+                edit_address(mut s, "https://example.test/items")
+                switch_editor(mut s, .New { folder: "" })
+                assert s.http_response.is_none()
+                switch_editor(mut s, .Select { index: 0u64 })
+                assert s.api.result == PREVIOUS_RESPONSE && s.http_response is .Some(back) && back.body == "receipt"
+                assert !s.http_pending_send && !s.http_sending
+                api_update(mut s, .Save)
+                api_update(mut s, .SaveProject { value: "其他" })
+                s.api.save_to = ""
+                s.api.path = "其他/副本"
+                commit_api(mut s)?
+                assert s.http_response.is_none() && s.api.result.is_empty()
             }
         }
     }

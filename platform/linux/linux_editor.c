@@ -22,6 +22,7 @@ typedef struct {
     GtkTextBuffer *buffer;
     GtkTextTag *error, *removed;
     int x, y, w, h;
+    int match_start, match_end;
     bool dirty, setting;
 } Pane;
 static Pane panes[SLOTS];
@@ -147,6 +148,7 @@ static gboolean key_pressed(GtkWidget *, GdkEventKey *event, gpointer data) {
 
 static void changed(GObject *, gpointer data) {
     Pane *p = data;
+    p->match_end = 0;
     if (!p->setting) p->dirty = true;
 }
 
@@ -335,7 +337,10 @@ uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
     if (index >= SLOTS || !panes[index].buffer || !len || !data || len > G_MAXINT) return 0;
     Pane *p = &panes[index];
     GtkTextIter from, start, end;
-    if (!gtk_text_buffer_get_selection_bounds(p->buffer, &start, &from))
+    bool selected = gtk_text_buffer_get_selection_bounds(p->buffer, &start, &from);
+    bool previous = selected && gtk_text_iter_get_offset(&start) == p->match_start &&
+                    gtk_text_iter_get_offset(&from) == p->match_end;
+    if (!selected)
         gtk_text_buffer_get_iter_at_mark(p->buffer, &from, gtk_text_buffer_get_insert(p->buffer));
     char *query = g_strndup((const char *)data, len);
     bool found = gtk_text_iter_forward_search(&from, query, GTK_TEXT_SEARCH_CASE_INSENSITIVE, &start, &end, NULL);
@@ -346,8 +351,16 @@ uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
     g_free(query);
     if (found) {
         if (!parent) { gtk_widget_show_all(p->window); focus(p); }
+        p->match_start = gtk_text_iter_get_offset(&start);
+        p->match_end = gtk_text_iter_get_offset(&end);
         gtk_text_buffer_select_range(p->buffer, &end, &start);
         gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(p->view), &start, .1, FALSE, 0, 0);
+    } else {
+        if (previous) {
+            gtk_text_buffer_get_iter_at_mark(p->buffer, &end, gtk_text_buffer_get_insert(p->buffer));
+            gtk_text_buffer_place_cursor(p->buffer, &end);
+        }
+        p->match_end = 0;
     }
     return found;
 }

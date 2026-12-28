@@ -6,7 +6,7 @@ priv const TREE_UPDATES: u64 = 1u64
 priv const TREE_ACTION_WIDTH: f32 = 40.0
 
 priv fn updates_label(count: u64, narrow: bool) -> str {
-    let title = if narrow { "更新" } else { "Agent 更新" }
+    let title = if narrow { "变更" } else { "用例变更" }
     if count == 0u64 { return title }
     if count > 99u64 { "${title} 99+" } else { "${title} ${count}" }
 }
@@ -220,7 +220,7 @@ priv fn draw_changes(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
     let busy = tree_busy(s)
     v.scroll("changes", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }, { mut v =>
         if rows.is_empty() {
-            section_label(mut v, "empty", "暂无 Agent 更新", t)
+            section_label(mut v, "empty", "暂无用例变更", t)
             small_label(mut v, "hint", "接入后可在这里打开用例。", t)
         }
         for i in 0u64..rows.len() {

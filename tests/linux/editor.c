@@ -105,7 +105,13 @@ int main(void) {
     XFree(children);
     assert(ct_editor_find(BODY, STR("SECOND")));
     assert(ct_editor_find(BODY, STR("第二")) == 0);
+    assert(!gtk_text_buffer_get_has_selection(p->buffer));
     assert(ct_editor_find(BODY, STR("第一行")));
+    GtkTextIter begin, second;
+    gtk_text_buffer_get_start_iter(p->buffer, &begin);
+    gtk_text_buffer_get_iter_at_offset(p->buffer, &second, 2);
+    gtk_text_buffer_select_range(p->buffer, &second, &begin);
+    assert(!ct_editor_find(BODY, STR("missing")) && gtk_text_buffer_get_has_selection(p->buffer));
     ct_editor_hide(BODY);
     assert(ct_editor_show(BODY, 20, 20, 500, 170, 1));
     pump();

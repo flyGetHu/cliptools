@@ -166,9 +166,13 @@ static inline void sh_overlay(ShCanvas *c, const Shot *s) {
     }
     // Tab hides the tools, never a failure or a pending discard.
     if (!s->hidden) sh_controls(c,s,r,u);
-    if (s->notice || s->editing || (!s->selected && s->drag==SH_IDLE)) {
-        const char *text=s->notice?s->notice:s->editing?"Enter 确认　·　Shift+Enter 换行　·　Esc 取消":
-            "单击窗口　·　拖动框选　·　F 全屏　·　Esc 取消";
+    if (sh_full_visible(s)) {
+        ShotRect full=sh_full_button(s);
+        sh_pill(c,(ShotRect){full.x-268*u,full.y,260*u,full.h},"单击窗口 · 拖动框选 · Esc 取消",u);
+        sh_fill(c,full,7*u,sh_full_hit(s,s->mouse)?0xff1263bf:0xff244c79);
+        sh_label(c,full,"全屏  F",13*u);
+    } else if (s->notice || s->editing) {
+        const char *text=s->notice?s->notice:"Enter 确认，再按复制 · Shift+Enter 换行 · Esc 取消";
         float y=s->editing && s->anchor.y*s->zoom+s->oy<65*u ? s->height-96*u:18*u;
         if (s->editing && sh_bar(s).y<56*u) y=66*u;
         sh_pill(c,(ShotRect){(s->width-344*u)/2,y,344*u,33*u},text,u);

@@ -60,6 +60,29 @@ static uint8_t *render_png(Shot *s, uint8_t *src, size_t *length) {
     return png;
 }
 
+static void check_text_background(WinShot *win) {
+    RECT r;
+    POINT pos={0};
+    GetClientRect(win->edit,&r);
+    MapWindowPoints(win->edit,win->hwnd,&pos,1);
+    uint8_t *bits=NULL;
+    HBITMAP image=bitmap(r.right,r.bottom,&bits);
+    HDC dc=CreateCompatibleDC(NULL);
+    HGDIOBJ old=SelectObject(dc,image);
+    assert(image && dc && old && !(GetWindowLongW(win->edit,GWL_STYLE)&WS_BORDER));
+    assert(GetWindowLongW(win->edit,GWL_EXSTYLE)&WS_EX_TRANSPARENT);
+    assert(SendMessageW(win->edit,EM_GETTEXTMODE,0,0)&TM_PLAINTEXT);
+    COLORREF sample=RGB(17,133,219);
+    assert(SetPixel(win->dc,pos.x+1,pos.y+1,sample)==sample);
+    assert(SetPixel(win->dc,pos.x+r.right-9,pos.y+9,sample)==sample);
+    SendMessageW(win->edit,WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT|PRF_ERASEBKGND);
+    assert(GetPixel(dc,1,1)==sample);
+    assert(GetPixel(dc,r.right-9,9)==sample);
+    SelectObject(dc,old);
+    DeleteObject(image);
+    DeleteDC(dc);
+}
+
 static void type_text(WinShot *win) {
     Shot *s=&win->ui;
     act(win,shot_key(s,'T',0));
@@ -67,6 +90,11 @@ static void type_text(WinShot *win) {
     assert(win->edit && s->editing);
     SendMessageW(win->edit,WM_CHAR,'T',0);
     assert(s->tool==SH_TEXT && GetWindowTextLengthW(win->edit)==1);
+    check_text_background(win);
+    SetWindowTextW(win->edit,L"First\r\nSecond");
+    check_text_background(win);
+    SetWindowTextW(win->edit,L"T");
+    check_text_background(win);
     win->composing=1;
     act(win,SH_CONFIRM);
     assert(s->count==1 && s->editing && s->notice);
@@ -87,7 +115,7 @@ int main(int argc,char **argv) {
     assert(!GdiplusStartup(&token,&start,NULL));
     WinShot *win=calloc(1,sizeof(*win));
     Shot *s=&win->ui;
-    // Use a hidden parent so the actual EDIT control and keyboard path run.
+    // Use a hidden parent so the actual Rich Edit control and keyboard path run.
     WNDCLASSW wc={0};
     wc.lpfnWndProc=shot_proc;
     wc.hInstance=GetModuleHandleW(NULL);
@@ -96,6 +124,10 @@ int main(int argc,char **argv) {
     win->hwnd=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,800,600,NULL,NULL,wc.hInstance,NULL);
     win->dc=CreateCompatibleDC(NULL);
     assert(win->hwnd && win->dc);
+    uint8_t *preview=NULL;
+    win->buffer=bitmap(800,600,&preview);
+    assert(win->buffer);
+    win->old=SelectObject(win->dc,win->buffer);
     SetWindowLongPtrW(win->hwnd,GWLP_USERDATA,(LONG_PTR)win);
     shot_init(s,800,600,1);
     uint8_t *src=calloc(800*600,4);
@@ -122,6 +154,7 @@ int main(int argc,char **argv) {
         if (data[4*(y*200+x)+2]>180) { if (y<55) ++top; else ++bottom; }
     }
     assert(top>10 && bottom>10);
+    assert(data[4*(40*200+155)+1]>220 && data[4*(80*200+155)+0]>220);
     assert(data[3]==255 && !src[3]);
     if (overlay) repeat_overlay(png,length);
     free(data); free(png); free(src);

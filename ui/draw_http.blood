@@ -419,6 +419,8 @@ priv fn draw_options(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     })
 }
 
+pub const PREVIOUS_RESPONSE: str = "请求已修改"
+
 priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.http_response is .Some(r) {
         let cut = if r.truncated { " · 已截断" } else { "" }
@@ -431,8 +433,12 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.row("http_resp_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
             let ink = status_ink(s.dark_mode, (grpc && r.status != 0u32) || r.status >= 400u32, r.status >= 300u32)
             let st = text_style(mut v, ink, 13.0, ui.FACE_SEMIBOLD)
-            v.text("http_status", status_line, st)
-            small_label(mut v, "metrics", "${r.duration_ms} ms   ·   ${r.size} 字节${cut}", t)
+            if s.api.result == PREVIOUS_RESPONSE {
+                small_label(mut v, "http_status", "上次响应 ${r.status} · 已修改", t)
+            } else { v.text("http_status", status_line, st) }
+            let metrics = if compact && s.api.result == PREVIOUS_RESPONSE { "${r.duration_ms} ms${cut}" }
+                else { "${r.duration_ms} ms   ·   ${r.size} 字节${cut}" }
+            small_label(mut v, "metrics", metrics, t)
             v.spacer("http_resp_head_gap", .Fill, .Fixed { pt: 1.0 })
             if !s.http_show_headers && s.http_pretty is .Some(_) {
                 action_button(mut v, "raw", if s.http_raw { "格式化" } else { "查看原文" }, .Ghost, false, .HttpRawToggle, s.dark_mode)
@@ -448,7 +454,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 action_button(mut v, "http_resp_copy", if s.http_show_headers { "复制响应头" } else if compact { "复制" } else { "复制原文" }, .Secondary, false, .HttpCopyResponse, s.dark_mode)
             }
         })
-        draw_verdict(mut v, s, t)
+        if s.api.result != PREVIOUS_RESPONSE { draw_verdict(mut v, s, t) }
         draw_socket_input(mut v, s, t)
         if s.resp_finding && (s.http_show_headers || (!r.is_binary && r.body.len > 0u64)) {
             v.row("resp_find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
@@ -459,7 +465,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 find_actions(mut v, s.resp_find_text, s.resp_find_miss, .RespFindNext, .RespFind, s.dark_mode)
             })
         }
-        if r.url != s.http_url {
+        if r.url != s.http_url && s.api.result != PREVIOUS_RESPONSE {
             let url_st = text_style(mut v, t.muted, 11.5, s.mono_face)
             v.scroll("url_scroll", ui.Box { w: .Fill, max_h: 42.0 }, { mut v =>
                 v.text("http_resp_url", r.url, url_st)
