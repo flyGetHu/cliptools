@@ -91,6 +91,30 @@ static void checkMosaic(NSData *png) {
     assert(!memcmp(p,data+4*(5*200+25),4));
     assert(data[4*(10*200+150)]>220);
 }
+// This executable has no AppKit event loop. Render the view into a bitmap
+// synchronously instead of waiting for a deferred window display transaction.
+static void checkMosaicPreview(CTShotView *view) {
+    Shot *s=view->state;
+    assert(s->count==1 && s->marks[0].tool==SH_MOSAIC && s->marks[0].brush);
+    [view act:shot_key(s,'M',0)];
+    [view act:shot_key(s,9,0)];
+    ShotRect r=sh_display(s);
+    uint8_t data[120*200*4];
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx=CGBitmapContextCreate(data,200,120,8,200*4,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    assert(ctx);
+    CGContextTranslateCTM(ctx,-r.x,120+r.y);
+    CGContextScaleCTM(ctx,s->dpi,-s->dpi);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+    [view drawRect:view.bounds];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(ctx);
+    assert(view->mosaic);
+    const uint8_t *p=data+4*(10*200+25);
+    assert(p[0]>5 && p[0]<200 && !memcmp(p,data+4*(5*200+25),4));
+}
 // Show real windows only on hosted desktops. All images are synthetic.
 static void repeatOverlay(NSData *input) {
     const char *runner=getenv("RUNNER_ENVIRONMENT");
@@ -107,8 +131,7 @@ static void repeatOverlay(NSData *input) {
             ShotPoint pt={box.x+25,box.y+10};
             [activeShot act:shot_down(s,pt,0)];
             [activeShot act:shot_up(s,pt)];
-            [shotPanel display];
-            assert(activeShot->mosaic);
+            checkMosaicPreview(activeShot);
         }
         [activeShot act:shot_key(activeShot->state,'B',0)];
         if (!i) {
