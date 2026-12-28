@@ -1,7 +1,7 @@
 // Both native canvases implement sh_fill, sh_path, sh_label, sh_text, sh_push_clip
-// and sh_pop_clip. Only sh_marks is used when writing the original pixels.
+// and sh_pop_clip. The bitmap passes in shot_mosaic.h interleave vector runs and mosaics.
 #pragma once
-#include "shot.h"
+#include "shot_mosaic.h"
 #include <stdio.h>
 
 static inline void sh_stroke(ShCanvas *c, const ShotPoint *points, unsigned n, float width, unsigned color,
@@ -21,8 +21,8 @@ static inline void sh_box(ShCanvas *c, ShotRect r, float line, unsigned color) {
     ShotPoint box[]={{r.x,r.y},{r.x+r.w,r.y},{r.x+r.w,r.y+r.h},{r.x,r.y+r.h},{r.x,r.y}};
     sh_path(c,box,5,line,color,0);
 }
-static inline void sh_marks(ShCanvas *c, const Shot *s, float x, float y, float k) {
-    for (unsigned i=0; i<s->count; ++i) {
+static inline void sh_marks(ShCanvas *c, const Shot *s, unsigned start, unsigned end, float x, float y, float k) {
+    for (unsigned i=start; i<end; ++i) {
         const ShotMark *m=&s->marks[i];
         const ShotPoint *p=&s->points[m->first];
         unsigned color=0xff000000 | m->rgb;
@@ -70,11 +70,28 @@ static inline void sh_icon(ShCanvas *c, const Shot *s, ShotButton b, float x, fl
             sh_stroke(c,type+4,2,d,fg,x,y,u,0);
             sh_stroke(c,type+6,2,d,fg,x,y,u,0);
             break;
+        case SH_MOSAIC: {
+            static const unsigned tiles[]={0xff97a7bd,0xfff0f4fc,0xff7289a6,
+                                           0xfff0f4fc,0xff7289a6,0xffc8d7ec,
+                                           0xff7289a6,0xffc8d7ec,0xfff0f4fc};
+            for (int i=0;i<9;++i)
+                sh_fill(c,(ShotRect){x+((i%3)*6-8.5f)*u,y+((i/3)*6-8.5f)*u,5*u,5*u},0,tiles[i]);
+            break;
+        }
         case SH_COLOR:
+            if (s->tool==SH_MOSAIC) {
+                sh_label(c,(ShotRect){x-17*u,y-15*u,34*u,30*u},s->mosaic_brush?"涂抹":"框选",12*u);
+                break;
+            }
             sh_fill(c,(ShotRect){x-9*u,y-9*u,18*u,18*u},9*u,0xffffffff);
             sh_fill(c,(ShotRect){x-8*u,y-8*u,16*u,16*u},8*u,0xff000000|sh_color(s));
             break;
         case SH_WIDTH: {
+            if (s->tool==SH_MOSAIC) {
+                static const char *const sizes[]={"小","中","大"};
+                sh_label(c,(ShotRect){x-15*u,y-15*u,30*u,30*u},sizes[s->mosaic_size],14*u);
+                break;
+            }
             if (s->tool==SH_TEXT) {
                 static const char *const sizes[]={"14","20","28"};
                 sh_label(c,(ShotRect){x-15*u,y-15*u,30*u,30*u},sizes[s->font],14*u);
@@ -143,9 +160,11 @@ static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) 
             sh_icon(c,s,b,x,y,u);
         }
         if (hover) {
-            static const char *const tips[]={"","箭头  A","矩形  R","画笔  P","文字  T","切换颜色","切换粗细",
+            static const char *const tips[]={"","箭头  A","矩形  R","画笔  P","文字  T","马赛克  M","切换颜色","切换粗细",
                 "撤销","保存 PNG","钉住  B","取消","复制  Enter"};
             const char *tip=tips[hover];
+            if (hover==SH_COLOR && s->tool==SH_MOSAIC) tip=s->mosaic_brush?"切换到框选":"切换到涂抹";
+            if (hover==SH_WIDTH && s->tool==SH_MOSAIC) tip="切换颗粒大小";
             if (hover==SH_WIDTH && s->tool==SH_TEXT) tip="切换字号";
             if (hover==SH_UNDO && s->editing) tip="取消文字";
             if (hover==SH_TACK && s->editing) tip="确认并钉住";
@@ -155,6 +174,25 @@ static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) 
             sh_pill(c,(ShotRect){x,y,104*u,27*u},tip,u);
         }
     }
+}
+static inline void sh_mosaic_outline(ShCanvas *c, const Shot *s, float u) {
+    ShotRect area;
+    if (s->mosaic_brush) {
+        if (s->drag!=SH_IDLE || sh_button(s,s->mouse) || !sh_in(sh_display(s),s->mouse)) return;
+        ShotPoint p=sh_point(s,s->mouse);
+        int step=sh_mosaic_step(s);
+        area=(ShotRect){((int)p.x/step-1)*step,((int)p.y/step-1)*step,3*step,3*step};
+    } else {
+        if (s->drag!=SH_INK) return;
+        area=sh_span(s->anchor,s->points[s->used-1]);
+    }
+    ShotRect box={s->ox+s->zoom*area.x,s->oy+s->zoom*area.y,s->zoom*area.w,s->zoom*area.h};
+    sh_box(c,box,3*u,0xff233047);
+    sh_box(c,box,u,0xffffffff);
+}
+static inline void sh_preview_error(ShCanvas *c, const Shot *s) {
+    float u=sh_unit(s);
+    sh_pill(c,(ShotRect){(s->width-300*u)/2,18*u,300*u,33*u},"马赛克预览失败，请撤销后重试",u);
 }
 static inline void sh_overlay(ShCanvas *c, const Shot *s) {
     ShotRect r=sh_display(s);
@@ -166,9 +204,10 @@ static inline void sh_overlay(ShCanvas *c, const Shot *s) {
         sh_fill(c,(ShotRect){0,r.y,r.x,r.h},0,shade);
         sh_fill(c,(ShotRect){r.x+r.w,r.y,s->width-r.x-r.w,r.h},0,shade);
     }
-    if (s->count) {
+    if (s->count || s->tool==SH_MOSAIC) {
         sh_push_clip(c,r);
-        sh_marks(c,s,s->ox,s->oy,s->zoom);
+        sh_marks(c,s,sh_mosaic_end(s),s->count,s->ox,s->oy,s->zoom);
+        if (s->tool==SH_MOSAIC) sh_mosaic_outline(c,s,u);
         sh_pop_clip(c);
     }
     // Tab hides the tools, never a failure or a pending discard.

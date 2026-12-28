@@ -153,7 +153,8 @@ typedef struct {
     HBITMAP desktop, buffer;
     HDC dc;
     HGDIOBJ old;
-    uint8_t *screen, *picture;
+    uint8_t *screen, *picture, *mosaic;
+    unsigned mosaic_revision;
     DWORD owners[256];
     WindowFrame *pending;
     int saving;
@@ -244,8 +245,52 @@ static int freeze(WinShot *win) {
     if (ok) EnumWindows(enum_target,(LPARAM)win);
     return ok;
 }
+// Export never samples the overlay, toolbar or the scaled preview.
+static int render_vectors(void *pixels, const Shot *s, unsigned start, unsigned end) {
+    int w=s->crop.w, h=s->crop.h;
+    GpBitmap *image=NULL;
+    ShCanvas c={0};
+    if (GdipCreateBitmapFromScan0(w,h,w*4,SH_ARGB,pixels,&image)) return 0;
+    int ok=!GdipGetImageGraphicsContext(image,&c.g);
+    if (ok) {
+        GdipSetSmoothingMode(c.g,SH_SMOOTH);
+        sh_marks(&c,s,start,end,-s->crop.x,-s->crop.y,1);
+        GdipDeleteGraphics(c.g);
+        ok=!c.failed;
+    }
+    GdipDisposeImage(image);
+    return ok;
+}
+static uint8_t *render_layers(const Shot *s, const uint8_t *src, unsigned end) {
+    int w=s->crop.w,h=s->crop.h;
+    if (!s->selected || !src || !shot_valid(w,h) || s->crop.x<0 || s->crop.y<0 ||
+        s->crop.x+w>s->iw || s->crop.y+h>s->ih) return NULL;
+    uint8_t *pixels=malloc((size_t)w*h*4);
+    if (!pixels) return NULL;
+    for (int y=0;y<h;y++) {
+        uint8_t *row=pixels+(size_t)y*w*4;
+        const uint8_t *start=src+((size_t)(y+(int)s->crop.y)*s->iw+(int)s->crop.x)*4;
+        memcpy(row,start,w*4);
+        if (s->source==SH_DESKTOP) for (int i=3;i<w*4;i+=4) row[i]=255;
+    }
+    ShotRaster raster={pixels,(size_t)w*4,0};
+    if (!sh_rasterize(raster,s,end,render_vectors,pixels)) { free(pixels); return NULL; }
+    return pixels;
+}
+static uint8_t *render_pixels(const Shot *s, const uint8_t *src) {
+    return render_layers(s,src,s->count);
+}
+
 static void paint(WinShot *win, HDC dest) {
     Shot *s=&win->ui;
+    unsigned end=sh_mosaic_end(s);
+    if (win->mosaic_revision!=s->mosaic_revision) {
+        free(win->mosaic);
+        win->mosaic=NULL;
+        win->mosaic_revision=s->mosaic_revision;
+    }
+    if (end && !win->mosaic)
+        win->mosaic=render_layers(s,win->picture ? win->picture : win->screen,end);
     if (!win->picture) {
         HDC temp=CreateCompatibleDC(dest);
         HGDIOBJ old=SelectObject(temp,win->desktop);
@@ -259,48 +304,24 @@ static void paint(WinShot *win, HDC dest) {
     }
     ShCanvas c={0};
     if (!GdipCreateFromHDC(win->dc,&c.g)) {
-        if (win->picture) {
+        int failed=end && !win->mosaic;
+        uint8_t *pixels=end ? win->mosaic : win->picture;
+        if (pixels) {
             GpBitmap *image=NULL;
-            if (!GdipCreateBitmapFromScan0(s->iw,s->ih,s->iw*4,SH_ARGB,win->picture,&image)) {
-                GdipDrawImageRect(c.g,image,s->ox,s->oy,s->iw*s->zoom,s->ih*s->zoom);
+            ShotRect r=sh_display(s);
+            int w=s->crop.w, h=s->crop.h;
+            if (!GdipCreateBitmapFromScan0(w,h,w*4,SH_ARGB,pixels,&image)) {
+                failed=GdipDrawImageRect(c.g,image,r.x,r.y,r.w,r.h);
                 GdipDisposeImage(image);
-            }
+            } else failed=1;
         }
         GdipSetSmoothingMode(c.g,SH_SMOOTH);
+        if (failed && end) sh_fill(&c,sh_display(s),0,0xff202020);
         sh_overlay(&c,s);
+        if (failed && end) sh_preview_error(&c,s);
         GdipDeleteGraphics(c.g);
     }
     BitBlt(dest,0,0,s->width,s->height,win->dc,0,0,SRCCOPY);
-}
-
-// Export never samples the overlay, toolbar or the scaled preview.
-static uint8_t *render_pixels(const Shot *s, const uint8_t *src) {
-    int w=s->crop.w,h=s->crop.h;
-    if (!s->selected || !src || !shot_valid(w,h) || s->crop.x<0 || s->crop.y<0 ||
-        s->crop.x+w>s->iw || s->crop.y+h>s->ih) return NULL;
-    uint8_t *pixels=malloc((size_t)w*h*4);
-    if (!pixels) return NULL;
-    for (int y=0;y<h;y++) {
-        uint8_t *row=pixels+(size_t)y*w*4;
-        const uint8_t *start=src+((size_t)(y+(int)s->crop.y)*s->iw+(int)s->crop.x)*4;
-        memcpy(row,start,w*4);
-        if (s->source==SH_DESKTOP) for (int i=3;i<w*4;i+=4) row[i]=255;
-    }
-    int ok=1;
-    if (s->count) {
-        GpBitmap *image=NULL;
-        ShCanvas c={0};
-        ok=!GdipCreateBitmapFromScan0(w,h,w*4,SH_ARGB,pixels,&image) && !GdipGetImageGraphicsContext(image,&c.g);
-        if (ok) {
-            GdipSetSmoothingMode(c.g,SH_SMOOTH);
-            sh_marks(&c,s,-s->crop.x,-s->crop.y,1);
-            GdipDeleteGraphics(c.g);
-            ok=!c.failed;
-        }
-        if (image) GdipDisposeImage(image);
-    }
-    if (!ok) { free(pixels); return NULL; }
-    return pixels;
 }
 
 // Each popup owns only the annotated crop. No capture DC or GDI+ session survives.
@@ -453,6 +474,7 @@ static void dispose(WinShot *win) {
     if (win->buffer) DeleteObject(win->buffer);
     if (win->desktop) DeleteObject(win->desktop);
     free(win->picture);
+    free(win->mosaic);
     if (win->rich_edit) FreeLibrary(win->rich_edit);
     if (win->token) GdiplusShutdown(win->token);
     free(win);
@@ -594,6 +616,10 @@ static void act(WinShot *win, ShotAction action) {
     }
     if (action==SH_BACK) { free(win->picture); win->picture=NULL; }
     if (action==SH_OPEN_WINDOW) request_window(win);
+    if (action==SH_PIN || action==SH_COPY || action==SH_SAVE) {
+        free(win->mosaic);
+        win->mosaic=NULL;
+    }
     if (action==SH_PIN) {
         uint8_t *pixels=render_pixels(s,win->picture ? win->picture : win->screen);
         if (pixels && pin_shot(win,pixels)) { finish(win,1); return; }

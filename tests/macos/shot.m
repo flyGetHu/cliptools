@@ -83,6 +83,38 @@ static void testEarlyEscape(void) {
     assert(ct_clip_sequence()==before);
     puts("OK: macOS Escape before and after the first frame, stale frame ignored");
 }
+static void checkMosaic(NSData *png) {
+    uint8_t data[120*200*4];
+    assert(ct_decode_image_rgba(png.bytes,png.length,200,120,data,sizeof data)==sizeof data);
+    const uint8_t *p=data+4*(10*200+25);
+    assert(p[0]>5 && p[0]<200 && p[3]==255);
+    assert(!memcmp(p,data+4*(5*200+25),4));
+    assert(data[4*(10*200+150)]>220);
+}
+// This executable has no AppKit event loop. Render the view into a bitmap
+// synchronously instead of waiting for a deferred window display transaction.
+static void checkMosaicPreview(CTShotView *view) {
+    Shot *s=view->state;
+    assert(s->count==1 && s->marks[0].tool==SH_MOSAIC && s->marks[0].brush);
+    [view act:shot_key(s,'M',0)];
+    [view act:shot_key(s,9,0)];
+    ShotRect r=sh_display(s);
+    uint8_t data[120*200*4];
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx=CGBitmapContextCreate(data,200,120,8,200*4,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    assert(ctx);
+    CGContextTranslateCTM(ctx,-r.x,120+r.y);
+    CGContextScaleCTM(ctx,s->dpi,-s->dpi);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+    [view drawRect:view.bounds];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(ctx);
+    assert(view->mosaic);
+    const uint8_t *p=data+4*(10*200+25);
+    assert(p[0]>5 && p[0]<200 && !memcmp(p,data+4*(5*200+25),4));
+}
 // Show real windows only on hosted desktops. All images are synthetic.
 static void repeatOverlay(NSData *input) {
     const char *runner=getenv("RUNNER_ENVIRONMENT");
@@ -91,7 +123,21 @@ static void repeatOverlay(NSData *input) {
     uint32_t initial=ct_clip_sequence();
     for (int i=0;i<12;i++) {
         assert(ct_shot_begin(input.bytes,input.length));
+        if (!i) {
+            Shot *s=activeShot->state;
+            ShotRect box=sh_display(s);
+            [activeShot act:shot_key(s,'M',0)];
+            [activeShot act:sh_action(s,SH_COLOR)];
+            ShotPoint pt={box.x+25,box.y+10};
+            [activeShot act:shot_down(s,pt,0)];
+            [activeShot act:shot_up(s,pt)];
+            checkMosaicPreview(activeShot);
+        }
         [activeShot act:shot_key(activeShot->state,'B',0)];
+        if (!i) {
+            checkMosaic(((CTPinView *)pins.anyObject.contentView).png);
+            puts("OK: macOS mosaic preview and pin");
+        }
         assert(!ct_shot_active() && pins.count==(NSUInteger)i+1);
     }
     NSPanel *panel=pins.anyObject;
@@ -165,6 +211,16 @@ int main(void) {
         }
         assert(top>10 && bottom>10);
         assert(data[4*(40*200+155)+1]>220 && data[4*(80*200+155)+2]>220); // both text lines, away from the rectangle
+        [view act:shot_key(s,'M',0)];
+        [view act:shot_down(s,(ShotPoint){120,34},0)];
+        [view act:shot_up(s,(ShotPoint){163,58})];
+        checkMosaic(shotPNG(s,view->desktop));
+        [view act:shot_key(s,'Z',1)];
+        NSData *restored=shotPNG(s,view->desktop);
+        uint8_t unmasked[sizeof data];
+        assert(ct_decode_image_rgba(restored.bytes,restored.length,200,120,unmasked,sizeof data)==sizeof data);
+        assert(!memcmp(unmasked,data,sizeof data));
+        puts("OK: macOS mosaic on annotations, PNG and undo");
         view->picture=sample(5120,128);
         shot_source(s,SH_HISTORY,5120,128);
         NSData *full=shotPNG(s,view->picture);

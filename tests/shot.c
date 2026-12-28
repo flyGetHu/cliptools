@@ -91,7 +91,7 @@ static void annotate(Shot *s) {
     shot_up(s,(ShotPoint){700,504});
     assert(s->count==3 && s->marks[2].count>600);
     ShCanvas out={0};
-    sh_marks(&out,s,-s->crop.x,-s->crop.y,1);
+    sh_marks(&out,s,0,s->count,-s->crop.x,-s->crop.y,1);
     assert(out.paths==6 && out.b.x==660 && out.b.y==444 && !out.labels);
     ShCanvas overlay={0};
     sh_overlay(&overlay,s);
@@ -153,7 +153,7 @@ static void text_marks(Shot *s) {
     assert(sh_commit_text(s,sample,7,90,76));
     assert(!s->editing && s->count==1 && s->used==1 && s->chars==6);
     ShCanvas c={0};
-    sh_marks(&c,s,-s->crop.x,-s->crop.y,1);
+    sh_marks(&c,s,0,s->count,-s->crop.x,-s->crop.y,1);
     assert(c.blocks==1 && c.length==6 && c.text[2]=='\n' && c.text[5]==0xde03);
     assert(c.origin.x==80 && c.origin.y==90 && c.size==28 && c.color==(0xff000000|sh_color(s)));
     assert(shot_down(s,(ShotPoint){599,399},1)==SH_EDIT);
@@ -188,7 +188,7 @@ static void text_marks(Shot *s) {
     assert(shot_down(s,(ShotPoint){20,30},0)==SH_CONFIRM && sh_commit_text(s,sample,7,90,76));
     ShCanvas preview={0},png={0};
     sh_overlay(&preview,s);
-    sh_marks(&png,s,0,0,1);
+    sh_marks(&png,s,0,s->count,0,0,1);
     assert(preview.blocks==1 && preview.origin.x==800 && preview.origin.y==500);
     assert(png.origin.x==2560 && png.origin.y==1440 && fabsf(png.size*s->zoom-40)<.001f);
     assert(shot_down(s,(ShotPoint){800,500},0)==SH_EDIT);
@@ -260,6 +260,96 @@ static void full_button(Shot *s, float dpi) {
     drag(s,p.x,p.y,p.x,p.y);
     assert(s->crop.w==570 && s->crop.h==200);
 }
+static void mosaic(Shot *s) {
+    shot_init(s,800,600,1);
+    assert(shot_key(s,'M',0)==SH_STAY && !s->tool);
+    drag(s,30,50,330,230);
+    assert(shot_key(s,'M',1)==SH_STAY && !s->tool);
+    assert(press(s,SH_MOSAIC)==SH_STAY && s->tool==SH_MOSAIC);
+    assert(!s->mosaic_brush && sh_mosaic_step(s)==14);
+    int original_color=s->color;
+    drag(s,77,100,77,100);
+    assert(!s->count && !s->used);
+    drag(s,80,90,51,62); // reverse drag, with a one-pixel remainder
+    assert(sh_mosaic_end(s)==1 && !s->marks[0].brush);
+    enum { stride=304*4 };
+    uint8_t *data=malloc(180*stride);
+    assert(data);
+    ShotRaster raster={data,stride,0};
+    for (int y=0;y<180;++y) for (int x=0;x<304;++x) {
+        uint8_t *p=data+y*stride+4*x;
+        p[0]=x; p[1]=y; p[2]=17; p[3]=255;
+    }
+    assert(sh_rasterize(raster,s,1,NULL,NULL));
+    for (int y=0;y<180;++y) for (int x=0;x<304;++x) {
+        uint8_t *p=data+y*stride+4*x;
+        if (x>=21 && x<50 && y>=12 && y<40) {
+            assert(p[0]==(x<35?28:42) && p[1]==(y<26?19:33));
+        } else assert(p[0]==(uint8_t)x && p[1]==y);
+        assert(p[2]==17 && p[3]==255);
+    }
+    press(s,SH_COLOR);
+    press(s,SH_WIDTH);
+    assert(s->mosaic_brush && sh_mosaic_step(s)==24 && s->color==original_color && s->weight==1);
+    assert(s->marks[0].width==14 && !s->marks[0].brush);
+    press(s,SH_WIDTH);
+    assert(sh_mosaic_step(s)==8);
+    shot_down(s,(ShotPoint){50,130},0);
+    assert(!shot_move(s,(ShotPoint){51,131})); // same brush cell
+    shot_move(s,(ShotPoint){315,130});
+    assert(shot_key(s,27,0)==SH_STAY && s->count==1 && s->used==2);
+    drag(s,50,130,315,130);
+    assert(s->count==2 && s->marks[1].brush && s->marks[1].width==8);
+    assert(sh_rasterize(raster,s,s->count,NULL,NULL));
+    // Even one long pointer jump must paint a continuous strip. Points are
+    // absolute, including when the crop doesn't start on a grid line.
+    for (int x=20;x<285;++x) {
+        assert(data[80*stride+x*4+1]==82);
+        assert(data[68*stride+x*4+1]==68);
+    }
+    drag(s,31,51,31,51);
+    assert(sh_rasterize(raster,s,s->count,NULL,NULL) && data[1]==3);
+    drag(s,300,200,500,300);
+    assert(sh_rasterize(raster,s,s->count,NULL,NULL));
+    assert(data[179*stride+299*4+1]!=179 && data[179*stride+300*4+1]==179);
+    free(data);
+    unsigned rev=s->mosaic_revision;
+    shot_key(s,'Z',1);
+    assert(rev!=s->mosaic_revision && s->count==3);
+    shot_key(s,'A',0);
+    drag(s,60,80,110,80);
+    assert(s->count==4 && sh_mosaic_end(s)==3);
+    press(s,SH_UNDO);
+    assert(sh_mosaic_end(s)==s->count);
+    shot_key(s,'M',0);
+    shot_key(s,'M',0);
+    assert(!s->tool);
+    rev=s->mosaic_revision;
+    drag(s,180,135,430,330);
+    assert(s->crop.x>100 && rev!=s->mosaic_revision);
+    shot_source(s,SH_HISTORY,5120,2880);
+    assert(!s->count && !sh_mosaic_end(s));
+    shot_key(s,'T',0);
+    assert(shot_down(s,(ShotPoint){400,300},0)==SH_EDIT);
+    assert(shot_key(s,'M',0)==SH_STAY && s->tool==SH_TEXT);
+    assert(press(s,SH_MOSAIC)==SH_CONFIRM && sh_commit_text(s,NULL,0,0,0));
+    assert(s->tool==SH_MOSAIC && !s->editing);
+    drag(s,400,300,450,330);
+    assert(s->points[0].x==2560 && s->points[0].y==1440);
+    assert(fabsf(s->marks[0].width*s->zoom-8)<.5f);
+    shot_init(s,800,600,2);
+    shot_source(s,SH_WINDOW,3200,1800);
+    shot_key(s,'M',0);
+    drag(s,400,300,380,310);
+    assert(fabsf(s->marks[0].width*s->zoom-28)<.5f);
+    // Per-pixel transparency and hidden RGB must not carry through a tile.
+    uint8_t straight[]={250,10,80,0, 220,60,40,255};
+    uint8_t premul[]={0,0,0,0, 220,60,40,255};
+    sh_tile((ShotRaster){straight,8,0},0,0,2,1);
+    sh_tile((ShotRaster){premul,8,1},0,0,2,1);
+    assert(!memcmp(straight,premul,8) && !memcmp(straight,straight+4,4));
+    assert(straight[0]==126 && straight[1]==46 && straight[2]==36 && straight[3]==255);
+}
 int main(void) {
     Shot *s=calloc(1,sizeof(*s));
     assert(s);
@@ -270,6 +360,7 @@ int main(void) {
     protect_annotations(s,SH_HISTORY);
     protect_annotations(s,SH_WINDOW);
     hidden_feedback(s);
+    mosaic(s);
     free(s);
     return 0;
 }
