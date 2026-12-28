@@ -247,7 +247,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings_message = ""
         }
         .OpenPermission { permission } => {
-            if permission_panel_active(s) && !s.help_open && s.permissions.pending.is_none() {
+            if permission_panel_active(s) && !s.help_open && s.permissions.pending.is_none() &&
+                (permission != .RevealApp || permission_missing(s.permissions)) {
                 s.permissions.pending = .Some(permission)
                 s.permissions.failed = .None
             }

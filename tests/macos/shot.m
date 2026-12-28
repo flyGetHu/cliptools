@@ -48,11 +48,46 @@ static void rightClick(CTShotView *view) {
                                        context:nil eventNumber:1 clickCount:1 pressure:1];
     [view rightMouseDown:event];
 }
-// Show the overlay only on an isolated hosted desktop. Use the
-// history entry point so this never requests recording access or captures a screen.
+static CTShotView *openPendingOverlay(void) {
+    NSScreen *screen=NSScreen.mainScreen;
+    CTShotView *view=[[CTShotView alloc] initWithFrame:NSMakeRect(0,0,800,600)];
+    view->state=calloc(1,sizeof(Shot));
+    shot_init(view->state,800,600,1);
+    view->monitor=screen;
+    activeShot=view;
+    [view awaitDesktop];
+    assert(shotPanel.isVisible && shotPanel.isKeyWindow && shotPanel.firstResponder==view);
+    assert(view->waiting && !view->desktop);
+    return view;
+}
+static void escapeWithoutClick(NSEventModifierFlags flags) {
+    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                               modifierFlags:flags timestamp:0 windowNumber:shotPanel.windowNumber
+                                     context:nil characters:@"\033" charactersIgnoringModifiers:flags ? @"" : @"\033"
+                                   isARepeat:NO keyCode:kVK_Escape];
+    [shotPanel sendEvent:event];
+    assert(!ct_shot_active() && !shotPanel);
+}
+static void testEarlyEscape(void) {
+    uint32_t before=ct_clip_sequence();
+    CTShotView *old=openPendingOverlay();
+    escapeWithoutClick(NSEventModifierFlagControl|NSEventModifierFlagShift);
+    CTShotView *current=openPendingOverlay();
+    CGImageRef frame=sample(800,600);
+    [old showDesktop:frame];
+    assert(!old->desktop && current->waiting && activeShot==current);
+    [current showDesktop:frame];
+    CGImageRelease(frame);
+    assert(!current->waiting && shotPanel.firstResponder==current && !current->state->selected);
+    escapeWithoutClick(0);
+    assert(ct_clip_sequence()==before);
+    puts("OK: macOS Escape before and after the first frame, stale frame ignored");
+}
+// Show real windows only on hosted desktops. All images are synthetic.
 static void repeatOverlay(NSData *input) {
     const char *runner=getenv("RUNNER_ENVIRONMENT");
     if (!runner || strcmp(runner,"github-hosted")!=0) return;
+    testEarlyEscape();
     for (int i=0;i<20;i++) {
         @autoreleasepool {
             uint32_t before=ct_clip_sequence();

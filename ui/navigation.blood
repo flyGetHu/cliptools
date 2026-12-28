@@ -31,6 +31,10 @@ priv fn clear_query(mut s: State) {
 }
 
 priv fn handle_escape(mut s: State) {
+    if s.macos && s.pending_shot is .Some(.Desktop) {
+        s.pending_shot = .None
+        return
+    }
     if s.help_open {
         s.help_open = false
         s.focus_field_ticks = 2u64

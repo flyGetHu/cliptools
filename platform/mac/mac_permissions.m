@@ -10,10 +10,17 @@ uint32_t ct_permission_granted(uint32_t permission) {
     }
 }
 
+static BOOL revealCurrentApp(NSURL *app) {
+    if (!app.isFileURL || ![app.pathExtension.lowercaseString isEqualToString:@"app"]) return NO;
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[app]];
+    return YES;
+}
+
 uint32_t ct_permission_open(uint32_t permission) {
     @autoreleasepool {
         NSString *page;
         switch (permission) {
+            case CTPermissionRevealApp: return revealCurrentApp(NSBundle.mainBundle.bundleURL);
             case CTPermissionPaste:
                 page = @"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
                 break;

@@ -3,7 +3,7 @@ namespace cliptools.ui
 test "Mac permission rows show independent states and only open the chosen pane" {
     for width in [560.0f32, 840.0f32] {
         for paste in [true, false] {
-            for permission in [MacPermission.Paste, MacPermission.Screen] {
+            for permission in [PermissionTarget.Paste, PermissionTarget.Screen] {
                 let s = State { macos: true, dark_mode: paste, feature: FEATURE_JSON, json_text: "draft" }
                 dispatch(mut s, .OpenSettings)
                 assert s.permissions.pending.is_none() && s.permissions.paste.is_none()
@@ -55,7 +55,7 @@ test "permission links are Mac settings only and never run behind hidden panels 
 }
 
 test "Tab and Enter can manage either permission without starting paste or capture" {
-    for permission in [MacPermission.Paste, MacPermission.Screen] {
+    for permission in [PermissionTarget.Paste, PermissionTarget.Screen] {
         let s = State { macos: true, feature: FEATURE_SETTINGS }
         s.permissions.paste = .Some(true)
         s.permissions.screen = .Some(false)
@@ -73,5 +73,32 @@ test "Tab and Enter can manage either permission without starting paste or captu
         w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
         assert s.permissions.pending == .Some(permission) && !s.releases.pending
         assert s.pending_shot.is_none() && s.pending_paste_entry == 0i64
+    }
+}
+
+test "Mac permission repair locates only the running app and disappears after authorization" {
+    for width in [560.0f32, 840.0f32] {
+        let s = State { macos: true, feature: FEATURE_SETTINGS }
+        let w = ui.Scene.new<Msg>(width, 480.0)
+        let shell = ui.FakeShell {}
+        let view = ui.key("root").child("settings_view")
+        let row = view.child("permissions").child("repair")
+        for state in [PermissionState {}, PermissionState { paste: .Some(true), screen: .Some(true) }] {
+            s.permissions = state
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            assert w.rect_of(row).is_none()
+            dispatch(mut s, .OpenPermission { permission: .RevealApp })
+            assert s.permissions.pending.is_none()
+        }
+        s.permissions.screen = .Some(false)
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let button = tab_button_rect(w, row.child("reveal"))
+        let hint = tab_button_rect(w, row.child("hint"))
+        let area = tab_button_rect(w, view)
+        assert hint.x + hint.w <= button.x && button.x + button.w <= width && button.y + button.h <= area.y + area.h
+        click_test_button(mut w, mut s, button)
+        assert s.permissions.pending == .Some(.RevealApp) && s.pending_shot.is_none() && s.pending_paste_entry == 0i64
     }
 }
