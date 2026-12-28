@@ -49,7 +49,10 @@ static void window_and_region(Shot *s, float dpi) {
     assert(shot_move(s,p));
     assert(!shot_move(s,(ShotPoint){301,302}));
     assert(s->candidate==1 && s->crop.w==400 && s->crop.h==500);
-    assert(shot_key(s,13,0)==SH_STAY);
+    assert(shot_key(s,13,0)==SH_STAY && shot_key(s,'B',0)==SH_STAY);
+    ShotRect scaled=sh_pin_frame((ShotRect){-400,100,200,80},(ShotPoint){200,80},(ShotPoint){-350,120},2);
+    assert(scaled.x==-450 && scaled.y==80 && scaled.w==400 && scaled.h==160);
+    assert(sh_pin_scale(4,1)==4 && sh_pin_scale(.1f,-1)==.1f);
     shot_down(s,p,0);
     assert(shot_up(s,p)==SH_OPEN_WINDOW);
     assert(!s->selected && s->candidate==1);
@@ -102,6 +105,8 @@ static void annotate(Shot *s) {
     assert(s->count==1 && s->used==2);
     assert(press(s,SH_DISK)==SH_SAVE && shot_key(s,'S',1)==SH_SAVE);
     assert(press(s,SH_DONE)==SH_COPY && shot_key(s,13,0)==SH_COPY);
+    assert(press(s,SH_TACK)==SH_PIN && shot_key(s,'B',0)==SH_PIN);
+    assert(shot_key(s,'B',1)==SH_STAY);
     assert(press(s,SH_EXIT)==SH_CANCEL);
     assert(shot_key(s,27,0)==SH_STAY && s->count==1 && !s->tool && s->notice);
     assert(shot_key(s,27,0)==SH_BACK && !s->count && !s->selected);
@@ -156,6 +161,7 @@ static void text_marks(Shot *s) {
     assert(empty.y+empty.h<sh_bar(s).y && longDraft.y+longDraft.h<sh_bar(s).y);
     ShotRect box=sh_edit_box(s,90,76);
     assert(box.x+box.w<=s->width && box.y+box.h<=s->height);
+    assert(shot_key(s,'B',0)==SH_STAY && press(s,SH_TACK)==SH_PIN && sh_end_edit(SH_PIN));
     assert(press(s,SH_DISK)==SH_SAVE);
     assert(!sh_commit_text(s,sample,7,800,76) && s->notice && s->editing && s->count==1);
     assert(!sh_commit_text(s,sample,SH_TEXT_LIMIT+1,90,76) && s->editing);

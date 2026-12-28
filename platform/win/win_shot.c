@@ -303,6 +303,136 @@ static uint8_t *render_pixels(const Shot *s, const uint8_t *src) {
     return pixels;
 }
 
+// Each popup owns only the annotated crop. No capture DC or GDI+ session survives.
+typedef struct WinPin {
+    struct WinPin *next;
+    HWND hwnd;
+    uint8_t *pixels;
+    int w,h,wheel;
+    float scale;
+    ShotPoint base;
+    POINT drag;
+} WinPin;
+static WinPin *pins;
+
+static void pin_zoom(WinPin *pin, float scale, POINT point) {
+    RECT r;
+    if (!GetWindowRect(pin->hwnd,&r)) return;
+    ShotRect f=sh_pin_frame((ShotRect){r.left,r.top,r.right-r.left,r.bottom-r.top},
+                            pin->base,(ShotPoint){point.x,point.y},scale);
+    pin->scale=scale;
+    SetWindowPos(pin->hwnd,HWND_TOPMOST,f.x,f.y,f.w,f.h,SWP_NOACTIVATE);
+}
+static void pin_menu(WinPin *pin, POINT point) {
+    HWND hwnd=pin->hwnd;
+    HMENU menu=CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu,MF_STRING,1,L"复制图片");
+    AppendMenuW(menu,MF_STRING,2,L"恢复初始大小");
+    AppendMenuW(menu,MF_SEPARATOR,0,NULL);
+    AppendMenuW(menu,MF_STRING,3,L"关闭贴图");
+    if (pins && pins->next) AppendMenuW(menu,MF_STRING,4,L"关闭全部贴图");
+    int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,NULL);
+    DestroyMenu(menu);
+    if ((WinPin *)GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=pin) return;
+    if (cmd==1) {
+        size_t length=0;
+        uint8_t *png=win_shot_encode(pin->pixels,pin->w,pin->h,&length);
+        if (!png || !win_publish_image(png,length,pin->pixels,pin->w,pin->h)) MessageBeep(MB_ICONWARNING);
+        free(png);
+    } else if (cmd==2) {
+        RECT r;
+        GetWindowRect(hwnd,&r);
+        pin_zoom(pin,1,(POINT){(r.left+r.right)/2,(r.top+r.bottom)/2});
+    } else if (cmd==3) DestroyWindow(hwnd);
+    else if (cmd==4) {
+        while (pins && DestroyWindow(pins->hwnd)) {}
+    }
+}
+static LRESULT CALLBACK pin_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+    WinPin *pin=(WinPin *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
+    if (!pin) return DefWindowProcW(hwnd,msg,wp,lp);
+    POINT p={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+    switch (msg) {
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC dc=BeginPaint(hwnd,&ps);
+            RECT r;
+            GetClientRect(hwnd,&r);
+            BITMAPINFO info={0};
+            info.bmiHeader=(BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER),pin->w,-pin->h,1,32,BI_RGB,0,0,0,0,0};
+            SetStretchBltMode(dc,HALFTONE);
+            SetBrushOrgEx(dc,0,0,NULL);
+            StretchDIBits(dc,0,0,r.right,r.bottom,0,0,pin->w,pin->h,pin->pixels,&info,DIB_RGB_COLORS,SRCCOPY);
+            FrameRect(dc,&r,(HBRUSH)GetStockObject(GRAY_BRUSH));
+            EndPaint(hwnd,&ps);
+            return 0;
+        }
+        case WM_LBUTTONDOWN:
+            pin->drag=p;
+            SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+            SetCapture(hwnd);
+            return 0;
+        case WM_MOUSEMOVE:
+            if (GetCapture()==hwnd && (wp&MK_LBUTTON)) {
+                ClientToScreen(hwnd,&p);
+                SetWindowPos(hwnd,NULL,p.x-pin->drag.x,p.y-pin->drag.y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+            }
+            return 0;
+        case WM_LBUTTONUP:
+            if (GetCapture()==hwnd) ReleaseCapture();
+            return 0;
+        case WM_LBUTTONDBLCLK: DestroyWindow(hwnd); return 0;
+        case WM_MOUSEWHEEL:
+            pin->wheel+=GET_WHEEL_DELTA_WPARAM(wp);
+            if (abs(pin->wheel)>=WHEEL_DELTA) {
+                float scale=sh_pin_scale(pin->scale,pin->wheel);
+                pin->wheel%=WHEEL_DELTA;
+                pin_zoom(pin,scale,p);
+            }
+            return 0;
+        case WM_RBUTTONUP:
+            ClientToScreen(hwnd,&p);
+            pin_menu(pin,p);
+            return 0;
+        case WM_NCDESTROY: {
+            WinPin **link=&pins;
+            while (*link && *link!=pin) link=&(*link)->next;
+            if (*link) *link=pin->next;
+            SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+            free(pin->pixels);
+            free(pin);
+            break;
+        }
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static int pin_shot(WinShot *win, uint8_t *pixels) {
+    WNDCLASSW wc={0};
+    wc.style=CS_DBLCLKS|CS_HREDRAW|CS_VREDRAW;
+    wc.lpfnWndProc=pin_proc;
+    wc.hInstance=GetModuleHandleW(NULL);
+    wc.hCursor=LoadCursorW(NULL,IDC_SIZEALL);
+    wc.lpszClassName=L"CliptoolsPin";
+    if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return 0;
+    WinPin *pin=calloc(1,sizeof(*pin));
+    if (!pin) return 0;
+    ShotRect r=sh_display(&win->ui);
+    pin->base=(ShotPoint){fmaxf(1,roundf(r.w)),fmaxf(1,roundf(r.h))};
+    pin->hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"贴图",WS_POPUP,
+        win->monitor.left+r.x,win->monitor.top+r.y,pin->base.x,pin->base.y,NULL,NULL,wc.hInstance,NULL);
+    if (!pin->hwnd) { free(pin); return 0; }
+    pin->pixels=pixels;
+    pin->w=win->ui.crop.w;
+    pin->h=win->ui.crop.h;
+    pin->scale=1;
+    pin->next=pins;
+    pins=pin;
+    SetWindowLongPtrW(pin->hwnd,GWLP_USERDATA,(LONG_PTR)pin);
+    ShowWindow(pin->hwnd,SW_SHOWNOACTIVATE);
+    return 1;
+}
+
 static int save_png(const wchar_t *path, const uint8_t *bytes, size_t length) {
     wchar_t temp[32768];
     if (swprintf(temp,32768,L"%ls.%lu.%llu.tmp",path,GetCurrentProcessId(),GetTickCount64())<0) return 0;
@@ -464,6 +594,12 @@ static void act(WinShot *win, ShotAction action) {
     }
     if (action==SH_BACK) { free(win->picture); win->picture=NULL; }
     if (action==SH_OPEN_WINDOW) request_window(win);
+    if (action==SH_PIN) {
+        uint8_t *pixels=render_pixels(s,win->picture ? win->picture : win->screen);
+        if (pixels && pin_shot(win,pixels)) { finish(win,1); return; }
+        free(pixels);
+        s->notice="钉住失败，请重试或保存文件";
+    }
     if (action==SH_COPY || action==SH_SAVE) {
         wchar_t path[32768]=L"截图.png";
         if (action==SH_SAVE) {

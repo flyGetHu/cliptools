@@ -89,6 +89,12 @@ static inline void sh_icon(ShCanvas *c, const Shot *s, ShotButton b, float x, fl
             sh_stroke(c,disk,5,d,fg,x,y-u,u,0);
             sh_fill(c,(ShotRect){x-8*u,y+7*u,16*u,2*u},u,fg);
             break;
+        case SH_TACK: {
+            ShotPoint pin[]={{-5,-8},{5,-8},{4,-7},{4,-2},{7,2},{-7,2},{-4,-2},{-4,-7},{-5,-8},{0,2},{0,9}};
+            sh_stroke(c,pin,9,d,fg,x,y,u,0);
+            sh_stroke(c,pin+9,2,d,fg,x,y,u,0);
+            break;
+        }
         case SH_EXIT:
             sh_stroke(c,cross,2,d,fg,x,y,u,0);
             sh_stroke(c,cross+2,2,d,fg,x,y,u,0);
@@ -138,10 +144,11 @@ static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) 
         }
         if (hover) {
             static const char *const tips[]={"","箭头  A","矩形  R","画笔  P","文字  T","切换颜色","切换粗细",
-                "撤销","保存 PNG","取消","复制  Enter"};
+                "撤销","保存 PNG","钉住  B","取消","复制  Enter"};
             const char *tip=tips[hover];
             if (hover==SH_WIDTH && s->tool==SH_TEXT) tip="切换字号";
             if (hover==SH_UNDO && s->editing) tip="取消文字";
+            if (hover==SH_TACK && s->editing) tip="确认并钉住";
             if (hover==SH_DONE && s->editing) tip="确认并复制";
             float x=sh_clamp(bar.x+(22+36*(hover-1)-52)*u,4*u,s->width-108*u);
             float y=bar.y>38*u ? bar.y-34*u : bar.y+bar.h+6*u;

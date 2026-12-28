@@ -8,11 +8,11 @@
 
 typedef struct { float x, y; } ShotPoint;
 typedef struct { float x, y, w, h; } ShotRect;
-typedef enum { SH_STAY, SH_OPEN_WINDOW, SH_BACK, SH_COPY, SH_SAVE, SH_CANCEL,
+typedef enum { SH_STAY, SH_OPEN_WINDOW, SH_BACK, SH_COPY, SH_SAVE, SH_PIN, SH_CANCEL,
                SH_EDIT, SH_CONFIRM, SH_DISCARD } ShotAction;
 typedef enum { SH_DESKTOP, SH_WINDOW, SH_HISTORY } ShotSource;
 typedef enum { SH_NONE, SH_ARROW, SH_RECT, SH_PEN, SH_TEXT, SH_COLOR, SH_WIDTH,
-               SH_UNDO, SH_DISK, SH_EXIT, SH_DONE } ShotButton;
+               SH_UNDO, SH_DISK, SH_TACK, SH_EXIT, SH_DONE } ShotButton;
 typedef enum { SH_IDLE, SH_SELECT, SH_MOVE, SH_RESIZE, SH_INK, SH_PRESS, SH_FULL_PRESS } ShotDrag;
 enum { SH_TEXT_LIMIT=1024, SH_TEXT_CAPACITY=16384 };
 typedef struct {
@@ -169,7 +169,7 @@ static inline ShotRect sh_edit_box(const Shot *s, float w, float h) {
     return (ShotRect){sh_clamp(p.x-pad,0,s->width-w),sh_clamp(p.y-pad,0,s->height-h),w,h};
 }
 static inline int sh_end_edit(ShotAction a) {
-    return a==SH_CONFIRM || a==SH_DISCARD || a==SH_SAVE || a==SH_COPY;
+    return a==SH_CONFIRM || a==SH_DISCARD || a==SH_PIN || a==SH_SAVE || a==SH_COPY;
 }
 static inline int sh_text_error(Shot *s, const char *notice) {
     s->tool=SH_TEXT;
@@ -239,6 +239,7 @@ static inline ShotAction sh_action(Shot *s, ShotButton b) {
     if (s->editing && b==SH_UNDO) return SH_DISCARD;
     if (b==SH_UNDO) sh_undo(s);
     if (b==SH_DISK) return SH_SAVE;
+    if (b==SH_TACK) return SH_PIN;
     if (b==SH_EXIT) return SH_CANCEL;
     if (b==SH_DONE) return SH_COPY;
     return SH_STAY;
@@ -285,6 +286,7 @@ static inline ShotAction shot_key(Shot *s, int key, int primary) {
     if (key==13 || (primary && key=='C')) return SH_COPY;
     if (primary && key=='Z') return sh_action(s,SH_UNDO);
     if (primary && key=='S') return SH_SAVE;
+    if (!primary && key=='B') return SH_PIN;
     if (!primary && key=='A') return sh_action(s,SH_ARROW);
     if (!primary && key=='R') return sh_action(s,SH_RECT);
     if (!primary && key=='P') return sh_action(s,SH_PEN);
@@ -397,4 +399,15 @@ static inline ShotAction shot_up(Shot *s, ShotPoint p) {
         if (s->tool!=SH_PEN && hypotf(q.x-s->anchor.x,q.y-s->anchor.y)*s->zoom<2*s->dpi) sh_undo(s);
     }
     return SH_STAY;
+}
+
+// Scale from the initial preview on every step to avoid cumulative rounding.
+// Keep the point under the pointer fixed, in either native coordinate system.
+static inline ShotRect sh_pin_frame(ShotRect frame, ShotPoint base, ShotPoint cursor, float scale) {
+    float w=fmaxf(1,roundf(base.x*scale)), h=fmaxf(1,roundf(base.y*scale));
+    return (ShotRect){roundf(cursor.x+(frame.x-cursor.x)*w/frame.w),
+                      roundf(cursor.y+(frame.y-cursor.y)*h/frame.h),w,h};
+}
+static inline float sh_pin_scale(float scale, int direction) {
+    return sh_clamp(scale*(direction>0 ? 1.2f : 1/1.2f),.1f,4);
 }

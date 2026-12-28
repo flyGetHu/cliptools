@@ -93,6 +93,107 @@ static NSData *shotPNG(const Shot *s, CGImageRef image) {
     return ok ? png : nil;
 }
 
+// Pins outlive the capture session. Retain only the exported crop.
+@interface CTPinView : NSView
+@property(nonatomic,strong) NSData *png;
+@property(nonatomic,strong) NSImage *image;
+@property(nonatomic) ShotPoint base;
+@property(nonatomic) float scale;
+@property(nonatomic) CGFloat scroll;
+@end
+static NSMutableSet<NSPanel *> *pins;
+
+@implementation CTPinView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (void)drawRect:(NSRect)dirty {
+    (void)dirty;
+    [self.image drawInRect:self.bounds];
+    [[NSColor colorWithWhite:0 alpha:.25] setStroke];
+    NSFrameRect(self.bounds);
+}
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
+- (void)closePin:(id)sender {
+    (void)sender;
+    NSWindow *panel=self.window;
+    [panel close];
+    [pins removeObject:panel];
+}
+- (void)closeAll:(id)sender {
+    (void)sender;
+    for (NSPanel *panel in pins.allObjects) [panel close];
+    [pins removeAllObjects];
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (event.clickCount==2) { [self closePin:nil]; return; }
+    [self.window orderFront:nil];
+    [self.window performWindowDragWithEvent:event];
+}
+- (void)zoomTo:(float)scale at:(NSPoint)p {
+    NSRect f=self.window.frame;
+    ShotRect r=sh_pin_frame((ShotRect){f.origin.x,f.origin.y,f.size.width,f.size.height},
+                            self.base,(ShotPoint){p.x,p.y},scale);
+    self.scale=scale;
+    [self.window setFrame:frameOf(r) display:YES];
+}
+- (void)scrollWheel:(NSEvent *)event {
+    if (event.momentumPhase!=NSEventPhaseNone) return;
+    self.scroll+=event.scrollingDeltaY;
+    CGFloat threshold=event.hasPreciseScrollingDeltas ? 16 : 1;
+    if (fabs(self.scroll)<threshold) return;
+    [self zoomTo:sh_pin_scale(self.scale,self.scroll>0 ? 1:-1)
+              at:[self.window convertPointToScreen:event.locationInWindow]];
+    self.scroll=0;
+}
+- (void)resetSize:(id)sender {
+    (void)sender;
+    NSRect f=self.window.frame;
+    [self zoomTo:1 at:NSMakePoint(NSMidX(f),NSMidY(f))];
+}
+- (void)copyPin:(id)sender {
+    (void)sender;
+    if (!ct_clip_write_png(self.png.bytes,self.png.length)) NSBeep();
+}
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    (void)event;
+    NSMenu *menu=[[NSMenu alloc] initWithTitle:@"贴图"];
+    [menu addItemWithTitle:@"复制图片" action:@selector(copyPin:) keyEquivalent:@""].target=self;
+    [menu addItemWithTitle:@"恢复初始大小" action:@selector(resetSize:) keyEquivalent:@""].target=self;
+    [menu addItem:NSMenuItem.separatorItem];
+    [menu addItemWithTitle:@"关闭贴图" action:@selector(closePin:) keyEquivalent:@""].target=self;
+    if (pins.count>1)
+        [menu addItemWithTitle:@"关闭全部贴图" action:@selector(closeAll:) keyEquivalent:@""].target=self;
+    return menu;
+}
+@end
+
+static BOOL pinShot(NSData *png, Shot *s, NSScreen *screen) {
+    NSImage *image=[[NSImage alloc] initWithData:png];
+    if (!image || !screen) return NO;
+    ShotRect r=sh_display(s);
+    NSRect frame=NSMakeRect(NSMinX(screen.frame)+r.x/s->dpi,NSMaxY(screen.frame)-(r.y+r.h)/s->dpi,
+                            MAX(1,r.w/s->dpi),MAX(1,r.h/s->dpi));
+    NSPanel *panel=[[NSPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    if (!panel) return NO;
+    panel.releasedWhenClosed=NO;
+    panel.hidesOnDeactivate=NO;
+    panel.level=NSFloatingWindowLevel;
+    panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
+    panel.animationBehavior=NSWindowAnimationBehaviorNone;
+    panel.hasShadow=YES;
+    CTPinView *view=[[CTPinView alloc] initWithFrame:NSMakeRect(0,0,frame.size.width,frame.size.height)];
+    view.png=png;
+    view.image=image;
+    view.scale=1;
+    view.base=(ShotPoint){frame.size.width,frame.size.height};
+    panel.contentView=view;
+    if (!pins) pins=[NSMutableSet set];
+    [pins addObject:panel];
+    [panel orderFrontRegardless];
+    return YES;
+}
+
 @interface CTShotWindow : NSPanel
 @end
 @implementation CTShotWindow
@@ -392,6 +493,11 @@ static CTShotWindow *shotPanel;
         for (SCWindow *w in targets) if (w.windowID==state->candidate) { found=w; break; }
         if (found) [self capture:[[SCContentFilter alloc] initWithDesktopIndependentWindow:found] window:YES];
         else state->notice="无法获取此窗口，请拖动框选";
+    }
+    if (action==SH_PIN) {
+        NSData *png=shotPNG(state,picture ?: desktop);
+        if (png && pinShot(png,state,monitor)) { [self finish:YES]; return; }
+        state->notice="钉住失败，请重试或保存文件";
     }
     if (action==SH_SAVE || action==SH_COPY) {
         NSURL *dest=nil;
