@@ -85,6 +85,8 @@ pub extern service Platform {
     fn workspace_minimize() = "ct_workspace_minimize"
     fn workspace_close() = "ct_workspace_close"
     fn has_arg(arg: [u8]) -> u32 = "ct_has_arg"
+    fn permission_granted(permission: u32) -> u32 = "ct_permission_granted"
+    fn permission_open(permission: u32) -> u32 = "ct_permission_open"
     fn autostart_enabled() -> u32 = "ct_autostart_enabled"
     fn autostart_set(enabled: u32) -> u32 = "ct_autostart_set"
     fn system_dark() -> u32 = "ct_system_dark"

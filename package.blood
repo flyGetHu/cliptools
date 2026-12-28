@@ -1,13 +1,13 @@
 Package {
     name: "cliptools"
-    version: "0.2.34"
+    version: "0.2.35"
     entry: "cliptools.main"
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }]
     ffi: Ffi {
         symbols: ["ct_*"]
         macos: Link {
             c_sources: [
-                "platform/mac/mac_system.m", "platform/mac/mac_panel.m", "platform/mac/mac_paste.m",
+                "platform/mac/mac_system.m", "platform/mac/mac_panel.m", "platform/mac/mac_paste.m", "platform/mac/mac_permissions.m",
                 "platform/mac/mac_clipboard.m", "platform/mac/mac_image.m", "platform/mac/mac_shot.m", "platform/mac/mac_editor.m",
                 "platform/mac/mac_workspace.m", "platform/mac/mac_library.m", "platform/mac/mac_transfer.m", "platform/mac/mac_vault.m",
                 "platform/mac/mac_http.m", "platform/mac/mac_ws.m", "platform/mac/mac_grpc.m", "platform/mac/mac_update.m"

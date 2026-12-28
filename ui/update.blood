@@ -241,9 +241,16 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.http_clear_confirm = false
             s.feature = FEATURE_SETTINGS
+            s.permissions = PermissionState {}
             s.confirm_clear = false
             s.settings_error = ""
             s.settings_message = ""
+        }
+        .OpenPermission { permission } => {
+            if permission_panel_active(s) && !s.help_open && s.permissions.pending.is_none() {
+                s.permissions.pending = .Some(permission)
+                s.permissions.failed = .None
+            }
         }
         .LeaveSettings => {
             s.feature = s.settings_back_feature

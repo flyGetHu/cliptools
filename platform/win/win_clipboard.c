@@ -893,6 +893,10 @@ static int autostart_approval_disabled(void) {
     return (data[0] & 1u) != 0u ? 1 : 0;
 }
 
+// macOS privacy panes are unavailable on this platform.
+uint32_t ct_permission_granted(uint32_t) { return 0; }
+uint32_t ct_permission_open(uint32_t) { return 0; }
+
 uint32_t ct_autostart_enabled(void) {
     HKEY key = NULL;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, CT_RUN_KEY, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return 0u;

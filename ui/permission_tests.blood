@@ -1,0 +1,77 @@
+namespace cliptools.ui
+
+test "Mac permission rows show independent states and only open the chosen pane" {
+    for width in [560.0f32, 840.0f32] {
+        for paste in [true, false] {
+            for permission in [MacPermission.Paste, MacPermission.Screen] {
+                let s = State { macos: true, dark_mode: paste, feature: FEATURE_JSON, json_text: "draft" }
+                dispatch(mut s, .OpenSettings)
+                assert s.permissions.pending.is_none() && s.permissions.paste.is_none()
+                s.permissions.paste = .Some(paste)
+                s.permissions.screen = .Some(!paste)
+                let w = ui.Scene.new<Msg>(width, if width < 600.0 { 480.0 } else { 680.0 })
+                let shell = ui.FakeShell {}
+                let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+                let view = ui.key("root").child("settings_view")
+                let card = view.child("permissions")
+                assert w.rect_of(card.child("paste").child("granted")).is_some() == paste
+                assert w.rect_of(card.child("screen").child("granted")).is_some() == !paste
+                let id = card.child(if permission == .Paste { "paste" } else { "screen" }).child("open")
+                let button = tab_button_rect(w, id)
+                let area = tab_button_rect(w, view)
+                assert button.x + button.w <= width && button.y >= area.y && button.y + button.h <= area.y + area.h
+                click_test_button(mut w, mut s, button)
+                assert s.permissions.pending == .Some(permission) && s.pending_shot.is_none()
+                assert s.pending_paste_entry == 0i64 && !s.releases.pending
+                s.permissions.pending = .None
+                s.permissions.failed = .Some(permission)
+                w.invalidate()
+                let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+                assert w.rect_of(card.child("manual")).is_some()
+                click_test_button(mut w, mut s, tab_button_rect(w, id))
+                assert s.permissions.pending == .Some(permission) && s.permissions.failed.is_none()
+                dispatch(mut s, .Escape)
+                assert s.feature == FEATURE_JSON && s.json_text == "draft"
+                dispatch(mut s, .OpenSettings)
+                assert s.permissions.pending.is_none() && s.permissions.paste.is_none() && s.permissions.screen.is_none()
+            }
+        }
+    }
+}
+
+test "permission links are Mac settings only and never run behind hidden panels or help" {
+    let s = State { feature: FEATURE_SETTINGS }
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert w.rect_of(ui.key("root").child("settings_view").child("permissions")).is_none()
+    for mode in 0u64..6u64 {
+        let state = State { macos: mode != 0u64, visible: mode != 1u64, workspace: mode == 2u64,
+            help_open: mode == 3u64, feature: if mode == 4u64 { FEATURE_CLIPBOARD } else { FEATURE_SETTINGS } }
+        if mode == 5u64 { state.settings.load_error = "load failed" }
+        dispatch(mut state, .OpenPermission { permission: .Screen })
+        assert state.permissions.pending.is_none()
+    }
+}
+
+test "Tab and Enter can manage either permission without starting paste or capture" {
+    for permission in [MacPermission.Paste, MacPermission.Screen] {
+        let s = State { macos: true, feature: FEATURE_SETTINGS }
+        s.permissions.paste = .Some(true)
+        s.permissions.screen = .Some(false)
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let card = ui.key("root").child("settings_view").child("permissions")
+        let target = card.child(if permission == .Paste { "paste" } else { "screen" }).child("open")
+        for _ in 0u64..32u64 {
+            w.input_with(mut s, .Key { key: .Tab }, root_test_draw, root_test_update)
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+            if w.focused() == target { break }
+        }
+        assert w.focused() == target && s.permissions.pending.is_none()
+        w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        assert s.permissions.pending == .Some(permission) && !s.releases.pending
+        assert s.pending_shot.is_none() && s.pending_paste_entry == 0i64
+    }
+}
