@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -26,9 +27,34 @@ def run(*args, cwd=ROOT, env=None):
     subprocess.run(args, cwd=cwd, env=env, check=True)
 
 
+def mac_sign_identity():
+    identity = os.environ.get("CLIPTOOLS_MAC_SIGN_IDENTITY")
+    if identity is None:
+        return "-"
+    if not re.fullmatch(r"[0-9A-Fa-f]{40}", identity):
+        raise ValueError("CLIPTOOLS_MAC_SIGN_IDENTITY must be a Developer ID Application certificate fingerprint")
+    return identity.upper()
+
+
+def sign_mac_app(app, identity):
+    flags = []
+    if identity != "-":
+        keychain = os.environ.get("CLIPTOOLS_MAC_KEYCHAIN")
+        identities = output("security", "find-identity", "-v", "-p", "codesigning", *([keychain] if keychain else []))
+        if not re.search(rf'^\s*\d+\) {identity} "Developer ID Application: ', identities, re.MULTILINE):
+            raise ValueError("Expected a valid Developer ID Application identity in the signing keychain")
+        flags = ["--options", "runtime", "--timestamp"]
+        if keychain:
+            flags += ["--keychain", keychain]
+    for path in (app / "Contents/Helpers/cliptools-grpc", app):
+        run("codesign", "--force", "--sign", identity, *flags, path)
+
+
 def toolchain(system):
     tools = {"blood": output("blood", "--version"), "go": output("go", "version"),
              "python": platform.python_version()}
+    if system == "Darwin":
+        tools["mac_sign_identity"] = mac_sign_identity()
     cc = os.environ.get("BLOOD_CC") or shutil.which("clang")
     if cc:
         tools["cc"] = output(cc, "--version").splitlines()[0]
@@ -195,6 +221,8 @@ def assemble(out, host, kind=None, skip=False):
             build_id = previous["build_id"]
         else:
             build_id = compile_runtime(stage, host, source)
+            if host["system"] == "Darwin":
+                sign_mac_app(stage / "cliptools.app", tools["mac_sign_identity"])
         validate_runtime(stage, host, source["version"])
         package = None
         if kind:

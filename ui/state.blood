@@ -109,7 +109,7 @@ pub enum Msg {
     ConfirmClear
     CancelClear
     OpenSettings
-    OpenPermission { permission: MacPermission }
+    OpenPermission { permission: PermissionTarget }
     LeaveSettings
     GesturePicked { index: u64 }
     ResetPanelSize

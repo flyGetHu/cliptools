@@ -148,3 +148,12 @@ test "capture stays reachable with history and while filtering, without annotati
         }
     }
 }
+
+test "Mac Escape cancels a queued screenshot before the native window opens" {
+    let s = State { macos: true, feature: FEATURE_JSON, json_text: "draft" }
+    dispatch(mut s, .CaptureScreen)
+    assert s.pending_shot is .Some(.Desktop)
+    dispatch(mut s, .Escape)
+    assert s.pending_shot.is_none() && !s.shot_running
+    assert s.visible && s.feature == FEATURE_JSON && s.json_text == "draft"
+}

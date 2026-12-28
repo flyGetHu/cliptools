@@ -1,23 +1,24 @@
 namespace cliptools.ui
 
 @derive(Copy, Eq)
-pub enum MacPermission { Paste, Screen }
+pub enum PermissionTarget { Paste, Screen, RevealApp }
 
 // These values belong to the current settings visit only.
+@derive(Copy)
 pub struct PermissionState {
     pub paste: Option<bool> = .None
     pub screen: Option<bool> = .None
-    pub pending: Option<MacPermission> = .None
-    pub failed: Option<MacPermission> = .None
+    pub pending: Option<PermissionTarget> = .None
+    pub failed: Option<PermissionTarget> = .None
 }
 
 priv fn permission_panel_active(s: State) -> bool {
     s.macos && !s.workspace && s.visible && s.feature == FEATURE_SETTINGS && s.settings.load_error.is_empty()
 }
 
-// Keep in sync with CTPermissionPaste and CTPermissionScreen in mac_common.h.
-priv fn permission_id(permission: MacPermission) -> u32 {
-    match permission { .Paste => 1u32, .Screen => 2u32 }
+// Keep in sync with the destinations in mac_common.h.
+priv fn permission_id(permission: PermissionTarget) -> u32 {
+    match permission { .Paste => 1u32, .Screen => 2u32, .RevealApp => 3u32 }
 }
 
 priv fn permission_effects(mut s: State) -> bool needs { cliptools.Platform } {
@@ -30,7 +31,7 @@ priv fn permission_effects(mut s: State) -> bool needs { cliptools.Platform } {
         if cliptools.Platform.permission_open(permission_id(permission)) == 0u32 {
             s.permissions.failed = .Some(permission)
         } else {
-            // Let System Settings take focus without reactivating the paste target.
+            // Let System Settings or Finder take focus without reactivating the paste target.
             cliptools.clear_foreground()
             s.focus_pending = false
             s.visible = false
@@ -43,7 +44,7 @@ priv fn permission_effects(mut s: State) -> bool needs { cliptools.Platform } {
     true
 }
 
-priv fn permission_row(mut v: ui.View<Msg>, s: State, t: ui.Theme, permission: MacPermission) {
+priv fn permission_row(mut v: ui.View<Msg>, s: State, t: ui.Theme, permission: PermissionTarget) {
     let paste = permission == .Paste
     let system = if paste { "辅助功能" } else { "屏幕录制" }
     let status = if paste { s.permissions.paste } else { s.permissions.screen }
@@ -64,5 +65,22 @@ priv fn permission_row(mut v: ui.View<Msg>, s: State, t: ui.Theme, permission: M
     })
     if s.permissions.failed == .Some(permission) {
         small_label(mut v, "manual", "请手动打开「系统设置 → 隐私与安全性 → ${system}」。", t)
+    }
+}
+
+priv fn permission_missing(state: PermissionState) -> bool {
+    state.paste == .Some(false) || state.screen == .Some(false)
+}
+
+priv fn permission_repair(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    if !permission_missing(s.permissions) { return }
+    v.row("repair", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+        small_label(mut v, "hint", "更新后已勾选仍无效？请移除旧条目，重新添加当前应用。", t)
+        v.spacer("space", .Fill, .Fixed { pt: 1.0 })
+        action_button(mut v, "reveal", "定位应用", .Ghost, s.permissions.pending.is_some(),
+            .OpenPermission { permission: .RevealApp }, s.dark_mode)
+    })
+    if s.permissions.failed == .Some(.RevealApp) {
+        small_label(mut v, "location", "请从「应用程序」打开 cliptools.app 后重试。", t)
     }
 }

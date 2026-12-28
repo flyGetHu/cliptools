@@ -20,6 +20,7 @@ static TestApp *panelApp, *target;
 static id focused;
 static BOOL trusted, canPost, canCapture, canOpen, switchDuringLookup, failKeyUp;
 static NSString *opened;
+static NSURL *revealed;
 static unsigned opens;
 static NSInteger written, current;
 static NSEventModifierFlags modifiers;
@@ -46,6 +47,10 @@ static NSMutableArray<dispatch_block_t> *pending;
 + (instancetype)sharedWorkspace { return [self new]; }
 + (instancetype)generalPasteboard { return [self new]; }
 + (NSEventModifierFlags)modifierFlags { return modifiers; }
+- (void)activateFileViewerSelectingURLs:(NSArray<NSURL *> *)urls {
+    assert(urls.count == 1);
+    revealed = urls.firstObject;
+}
 - (BOOL)openURL:(NSURL *)url {
     opened = url.absoluteString;
     opens++;
@@ -141,7 +146,11 @@ static void checkPermissionSettings(void) {
         assert(ct_permission_granted(1) == (trusted && canPost));
         assert(ct_permission_granted(2) == canCapture);
     }
-    assert(!ct_permission_granted(0) && !ct_permission_open(3));
+    assert(!ct_permission_granted(0) && !ct_permission_open(99));
+    assert(!ct_permission_granted(3) && !ct_permission_open(3) && !revealed);
+    NSURL *app = [NSURL fileURLWithPath:@"/Applications/cliptools.app"];
+    assert(!revealCurrentApp([NSURL URLWithString:@"https://example.invalid/cliptools.app"]));
+    assert(revealCurrentApp(app) && [revealed isEqual:app]);
     assert(!opens && !notices && !posts && !pending.count);
     canOpen = NO;
     assert(!ct_permission_open(1) && opens == 1);

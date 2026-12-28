@@ -1,5 +1,6 @@
 // A single, on-demand capture. No stream, event tap, background screen polling or scratch files.
 #import "mac_common.h"
+#import <Carbon/Carbon.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -92,7 +93,7 @@ static NSData *shotPNG(const Shot *s, CGImageRef image) {
     return ok ? png : nil;
 }
 
-@interface CTShotWindow : NSWindow
+@interface CTShotWindow : NSPanel
 @end
 @implementation CTShotWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
@@ -152,6 +153,7 @@ static CTShotWindow *shotPanel;
 }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
+    if (!desktop && !picture) return;
     CGContextRef ctx=NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(ctx);
     CGContextScaleCTM(ctx,1/state->dpi,1/state->dpi);
@@ -171,9 +173,16 @@ static CTShotWindow *shotPanel;
 }
 - (void)present {
     if (activeShot!=self) return;
-    shotPanel=[[CTShotWindow alloc] initWithContentRect:monitor.frame styleMask:NSWindowStyleMaskBorderless
+    // A nonactivating panel can take keyboard focus even while the previous
+    // app is frontmost. Do not wait for an application activation handshake.
+    NSWindowStyleMask style=NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel;
+    shotPanel=[[CTShotWindow alloc] initWithContentRect:monitor.frame styleMask:style
                                                backing:NSBackingStoreBuffered defer:NO screen:monitor];
     shotPanel.releasedWhenClosed=NO;
+    shotPanel.becomesKeyOnlyIfNeeded=NO;
+    shotPanel.hidesOnDeactivate=NO;
+    shotPanel.opaque=NO;
+    shotPanel.backgroundColor=NSColor.clearColor;
     shotPanel.level=NSScreenSaverWindowLevel;
     shotPanel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
     shotPanel.animationBehavior=NSWindowAnimationBehaviorNone;
@@ -182,10 +191,22 @@ static CTShotWindow *shotPanel;
     [shotPanel setFrame:monitor.frame display:NO];
     shotPanel.contentView=self;
     shotPanel.delegate=self;
-    [shotPanel makeFirstResponder:self];
-    shot_move(state,[self point:shotPanel.mouseLocationOutsideOfEventStream]);
-    [NSApp activate];
+    shotPanel.initialFirstResponder=self;
     [shotPanel makeKeyAndOrderFront:nil];
+    [shotPanel makeFirstResponder:self];
+}
+- (void)awaitDesktop {
+    // Own Esc before either ScreenCaptureKit callback. The panel stays clear
+    // and ignores selection gestures until the first frame is ready.
+    waiting=YES;
+    [self present];
+}
+- (void)showDesktop:(CGImageRef)frame {
+    if (activeShot!=self) return;
+    desktop=CGImageRetain(frame);
+    waiting=NO;
+    shot_move(state,[self point:shotPanel.mouseLocationOutsideOfEventStream]);
+    self.needsDisplay=YES;
 }
 - (void)capture:(SCContentFilter *)filter window:(BOOL)single {
     SCStreamConfiguration *config=[SCStreamConfiguration new];
@@ -222,8 +243,8 @@ static CTShotWindow *shotPanel;
                 shot_source(s,SH_WINDOW,width,height);
                 self.needsDisplay=YES;
             } else {
-                self->desktop=frame;
-                [self present];
+                [self showDesktop:frame];
+                CGImageRelease(frame);
             }
         });
     }];
@@ -235,6 +256,7 @@ static CTShotWindow *shotPanel;
         ct_mac_notice(@"请在系统设置 → 隐私与安全性 → 屏幕与系统录音中允许 cliptools 后重试");
         return;
     }
+    [self awaitDesktop];
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
       completionHandler:^(SCShareableContent *content, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -258,7 +280,11 @@ static CTShotWindow *shotPanel;
                     (r.origin.x-bounds.origin.x)*s->dpi,(r.origin.y-bounds.origin.y)*s->dpi,
                     r.size.width*s->dpi,r.size.height*s->dpi});
             }
-            SCContentFilter *filter=[[SCContentFilter alloc] initWithDisplay:screen excludingWindows:@[]];
+            NSArray<SCWindow *> *excluded=@[];
+            for (SCWindow *window in content.windows) {
+                if (window.windowID==(CGWindowID)shotPanel.windowNumber) { excluded=@[window]; break; }
+            }
+            SCContentFilter *filter=[[SCContentFilter alloc] initWithDisplay:screen excludingWindows:excluded];
             filter.includeMenuBar=YES;
             [self capture:filter window:NO];
         });
@@ -405,13 +431,19 @@ static CTShotWindow *shotPanel;
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
 - (void)keyDown:(NSEvent *)e {
     if (e.isARepeat) return;
+    if (e.keyCode==kVK_Escape) { [self cancelOperation:nil]; return; }
     NSString *chars=e.charactersIgnoringModifiers.uppercaseString;
     int key=chars.length==1 ? [chars characterAtIndex:0] : 0;
     if (key==NSEnterCharacter) key=13;
     if (!waiting) [self act:shot_key(state,key,(e.modifierFlags & NSEventModifierFlagCommand)!=0)];
     else if (key==27) [self finish:YES];
 }
+- (void)cancelOperation:(id)sender {
+    (void)sender;
+    if (!editor && !saving) [self act:waiting ? SH_CANCEL : shot_key(state,27,0)];
+}
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
+    if (!editor && !saving && e.keyCode==kVK_Escape) { [self keyDown:e]; return YES; }
     // This window has no Edit menu. While typing, the editor owns its usual
     // shortcuts, including copy and undo. Only Save commits and exports.
     if (editor && (e.modifierFlags & NSEventModifierFlagCommand)) {

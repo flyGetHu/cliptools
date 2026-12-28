@@ -59,6 +59,4 @@ iconutil -c icns "$icons" -o "$resources/cliptools.icns"
 helper="$contents/Helpers/cliptools-grpc"
 mv "$out/cliptools-grpc" "$helper"
 mv "$out/grpc-notices.txt" "$resources/grpc-notices.txt"
-# The driver verifies the entire bundle, including nested code, before publication.
-codesign --force --sign - "$helper"
-codesign --force --sign - "$app"
+# The driver signs the nested helper and then the complete bundle before verification.

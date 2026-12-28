@@ -16,7 +16,7 @@ static inline uint64_t ct_copy(NSData *data, uint8_t *out, uint64_t capacity) {
     return data.length;
 }
 
-enum { CTPermissionPaste = 1, CTPermissionScreen = 2 };
+enum { CTPermissionPaste = 1, CTPermissionScreen = 2, CTPermissionRevealApp = 3 };
 uint32_t ct_permission_granted(uint32_t permission);
 
 NSWindow *ct_mac_window(void);

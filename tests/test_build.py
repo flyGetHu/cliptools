@@ -20,6 +20,33 @@ def write(path, data):
     path.chmod(0o700)
 
 
+class MacSigningTest(unittest.TestCase):
+    def test_explicit_signing_never_falls_back_to_ad_hoc(self):
+        identity = "AB" * 20
+        with patch.dict(os.environ, {}, clear=True), patch.object(build, "run") as run, patch.object(build, "output") as output:
+            self.assertEqual(build.mac_sign_identity(), "-")
+            for invalid in ("", "-", "Developer ID Application", identity[:-1]):
+                os.environ["CLIPTOOLS_MAC_SIGN_IDENTITY"] = invalid
+                with self.assertRaises(ValueError):
+                    build.mac_sign_identity()
+            os.environ["CLIPTOOLS_MAC_SIGN_IDENTITY"] = identity.lower()
+            self.assertEqual(build.mac_sign_identity(), identity)
+            app = Path("stage with spaces/cliptools.app")
+            for bad in ("", f'1) {identity} "Apple Development: Test"', '1) ' + 'CC'*20 + ' "Developer ID Application: Other"'):
+                output.return_value = bad
+                with self.assertRaises(ValueError):
+                    build.sign_mac_app(app, identity)
+            run.assert_not_called()
+            os.environ["CLIPTOOLS_MAC_KEYCHAIN"] = "temporary.keychain-db"
+            output.return_value = f'  1) {identity} "Developer ID Application: Test (AB12345678)"'
+            build.sign_mac_app(app, identity)
+            output.assert_called_with("security", "find-identity", "-v", "-p", "codesigning", "temporary.keychain-db")
+            self.assertEqual([c.args[-1] for c in run.call_args_list], [app / "Contents/Helpers/cliptools-grpc", app])
+            for call in run.call_args_list:
+                self.assertEqual(call.args[:-1], ("codesign", "--force", "--sign", identity, "--options",
+                                                 "runtime", "--timestamp", "--keychain", "temporary.keychain-db"))
+
+
 class BuildTest(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
