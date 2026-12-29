@@ -64,8 +64,8 @@ static BOOL launch_client(const wchar_t *filename, const wchar_t *dir, HANDLE jo
     if (info.lpAttributeList && InitializeProcThreadAttributeList(info.lpAttributeList, 2, 0, &len)) {
         if (UpdateProcThreadAttribute(info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                       allowed, sizeof(allowed), NULL, NULL) &&
-            UpdateProcThreadAttribute(info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                                      &job, sizeof(job), NULL, NULL)) {
+            (!job || UpdateProcThreadAttribute(info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                      &job, sizeof(job), NULL, NULL))) {
             started = CreateProcessW(filename, args, NULL, NULL, TRUE,
                                      CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
                                      NULL, dir, &info.StartupInfo, child);
@@ -221,7 +221,7 @@ void ct_vault_close(void) {
     vault = (VaultProcess){0};
 }
 
-static BOOL vault_image(void) {
+static BOOL helper_image(VaultProcess *child) {
     HRSRC info = FindResourceW(NULL, MAKEINTRESOURCEW(GRPC_RESOURCE_ID), RT_RCDATA);
     HGLOBAL resource = info ? LoadResource(NULL, info) : NULL;
     const uint8_t *image = resource ? LockResource(resource) : NULL;
@@ -231,11 +231,11 @@ static BOOL vault_image(void) {
     DWORD n = GetTempPathW(MAX_PATH, tmp);
     if (!image || !size || !n || n >= MAX_PATH || FAILED(CoCreateGuid(&guid)) ||
         !StringFromGUID2(&guid, name, 40) || swprintf_s(dir, MAX_PATH, L"%lscliptools-%ls", tmp, name) < 0 ||
-        swprintf_s(vault.filename, MAX_PATH, L"%ls\\helper.exe", dir) < 0 || !CreateDirectoryW(dir, NULL)) return FALSE;
-    wcscpy_s(vault.dir, MAX_PATH, dir);
-    vault.image = extract_client(image, size, vault.filename);
-    if (!vault.image) DeleteFileW(vault.filename);
-    return vault.image != NULL;
+        swprintf_s(child->filename, MAX_PATH, L"%ls\\helper.exe", dir) < 0 || !CreateDirectoryW(dir, NULL)) return FALSE;
+    wcscpy_s(child->dir, MAX_PATH, dir);
+    child->image = extract_client(image, size, child->filename);
+    if (!child->image) DeleteFileW(child->filename);
+    return child->image != NULL;
 }
 
 int32_t ct_vault_cli(void) {
@@ -246,7 +246,7 @@ int32_t ct_vault_cli(void) {
     LocalFree(argv);
     if (!supported) return -1;
     DWORD status = 1;
-    if (vault_image()) {
+    if (helper_image(&vault)) {
         // Keep original quoting, cwd and the CLI's standard streams.
         STARTUPINFOW startup = {0};
         startup.cb = sizeof(startup);
@@ -274,7 +274,7 @@ static BOOL vault_open(void) {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     wchar_t args[] = L"cliptools --vault-host";
     vault.job = CreateJobObjectW(NULL, NULL);
-    BOOL ok = vault.job && vault_image() &&
+    BOOL ok = vault.job && helper_image(&vault) &&
         SetInformationJobObject(vault.job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
         CreatePipe(&input, &vault.input, &sa, 0) && CreatePipe(&vault.output, &output, &sa, 0) &&
         SetHandleInformation(vault.input, HANDLE_FLAG_INHERIT, 0) &&
@@ -305,4 +305,45 @@ uint64_t ct_vault_call(const uint8_t *request, uint64_t length, uint8_t *out, ui
         send_all(vault.input, "\n", 1) && vault_read(&n, sizeof(n)) && n && n <= capacity && vault_read(out, n)) return n;
     ct_vault_close();
     return 0;
+}
+
+// Extract the embedded helper off the UI thread. Unlike a request helper,
+// the updater must survive the parent after an acknowledged handoff.
+static volatile LONG update_state;
+static VaultProcess updater;
+static DWORD WINAPI update_worker(void *unused) {
+    (void)unused;
+    HANDLE input=NULL,output=NULL;
+    SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};
+    wchar_t args[]=L"cliptools --desktop-update";
+    BOOL ok=helper_image(&updater) &&
+        CreatePipe(&input,&updater.input,&sa,0) && CreatePipe(&updater.output,&output,&sa,0) &&
+        SetHandleInformation(updater.input,HANDLE_FLAG_INHERIT,0) &&
+        SetHandleInformation(updater.output,HANDLE_FLAG_INHERIT,0) &&
+        launch_client(updater.filename,updater.dir,NULL,input,output,&updater.process,args);
+    release(&input); release(&output);
+    if (ok) {
+        DWORD n=0;
+        char byte;
+        if (ReadFile(updater.output,&byte,1,&n,NULL) && n==1 && byte=='R')
+            InterlockedExchange(&update_state,2);
+        WaitForSingleObject(updater.process.hProcess,INFINITE);
+    }
+    release(&updater.input); release(&updater.output);
+    release(&updater.process.hThread); release(&updater.process.hProcess);
+    release(&updater.image);
+    if (updater.dir[0]) { DeleteFileW(updater.filename); RemoveDirectoryW(updater.dir); }
+    updater=(VaultProcess){0};
+    InterlockedExchange(&update_state,0);
+    return 0;
+}
+uint32_t ct_update_step(uint32_t action) {
+    if (action==1 && !InterlockedCompareExchange(&update_state,1,0)) {
+        HANDLE worker=CreateThread(NULL,0,update_worker,NULL,0,NULL);
+        if (worker) CloseHandle(worker);
+        else InterlockedExchange(&update_state,0);
+    }
+    LONG state=InterlockedCompareExchange(&update_state,0,0);
+    if (action==3 && state==2 && !send_all(updater.input,"Y",1)) return 0;
+    return (uint32_t)state;
 }

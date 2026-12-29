@@ -21,7 +21,7 @@ static const char *helper_path(void) {
     return file.path.fileSystemRepresentation;
 }
 
-static pid_t launch_helper(int channel, bool vault) {
+static pid_t launch_helper(int channel, char *mode) {
     const char *path = helper_path();
     if (!path || access(path, X_OK)) return -1;
     posix_spawn_file_actions_t actions;
@@ -29,12 +29,12 @@ static pid_t launch_helper(int channel, bool vault) {
     posix_spawnattr_t attrs;
     pid_t pid = -1;
     if (posix_spawnattr_init(&attrs) == 0) {
-        char *argv[] = { (char *)path, vault ? "--vault-host" : NULL, NULL };
+        char *argv[] = { (char *)path, mode, NULL };
         if (!posix_spawnattr_setflags(&attrs, POSIX_SPAWN_CLOEXEC_DEFAULT) &&
             !posix_spawn_file_actions_adddup2(&actions, channel, STDIN_FILENO) &&
             !posix_spawn_file_actions_adddup2(&actions, channel, STDOUT_FILENO) &&
             !posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)) {
-            if (posix_spawn(&pid, path, &actions, &attrs, argv, vault ? *_NSGetEnviron() : NULL)) pid = -1;
+            if (posix_spawn(&pid, path, &actions, &attrs, argv, mode ? *_NSGetEnviron() : NULL)) pid = -1;
         }
         posix_spawnattr_destroy(&attrs);
     }
@@ -92,7 +92,7 @@ void ct_mac_grpc(CTRequest *request) {
     }
     pid_t pid = -1;
     if (!fcntl(pair[0], F_SETNOSIGPIPE, 1) && !fcntl(pair[0], F_SETFL, O_NONBLOCK) &&
-        !atomic_load(&request->cancelled)) pid = launch_helper(pair[1], false);
+        !atomic_load(&request->cancelled)) pid = launch_helper(pair[1], NULL);
     close(pair[1]);
     if (pid <= 0) {
         close(pair[0]);
@@ -157,7 +157,7 @@ static bool vault_start(void) {
     if (!fcntl(pair[0], F_SETNOSIGPIPE, 1) && !fcntl(pair[0], F_SETFD, FD_CLOEXEC) &&
         !setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) &&
         !setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout))) {
-        vault_pid = launch_helper(pair[1], true);
+        vault_pid = launch_helper(pair[1], "--vault-host");
     }
     close(pair[1]);
     if (vault_pid <= 0) { close(pair[0]); return false; }
@@ -188,4 +188,20 @@ uint64_t ct_vault_call(const uint8_t *request, uint64_t length, uint8_t *out, ui
         ct_vault_close();
         return 0;
     }
+}
+
+#include "../update_channel.h"
+uint32_t ct_update_step(uint32_t action) {
+    if (action==1 && update_socket<0) {
+        int pair[2];
+        if (socketpair(AF_UNIX,SOCK_STREAM,0,pair)) return 0;
+        if (fcntl(pair[0],F_SETFD,FD_CLOEXEC) || fcntl(pair[1],F_SETFD,FD_CLOEXEC)) {
+            close(pair[0]); close(pair[1]); return 0;
+        }
+        update_child=launch_helper(pair[1],"--desktop-update");
+        close(pair[1]);
+        if (update_child<0) { close(pair[0]); return 0; }
+        update_socket=pair[0];
+    }
+    return update_channel(action);
 }

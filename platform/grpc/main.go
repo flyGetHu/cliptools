@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cliptools/grpc/updater"
 	"cliptools/grpc/vault"
 	"encoding/base64"
 	"encoding/binary"
@@ -104,6 +105,9 @@ func (r response) encode(url string, elapsed time.Duration, err error) []byte {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--desktop-update" {
+		os.Exit(updater.Run())
+	}
 	if len(os.Args) > 1 {
 		// The Linux helper only serves a single framed gRPC request.
 		if runtime.GOOS == "linux" {

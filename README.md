@@ -39,13 +39,11 @@ python3 scripts/sync_skills.py --check
 
 [GitHub Actions](.github/workflows/ci.yml) 在发往 `main` 的 PR、手动运行和推送 `vX.Y.Z` 标签时执行三端验收。通过后可在运行页的 Artifacts 下载 Windows x64 便携包和安装器、macOS arm64 DMG、Linux x86_64 压缩包及校验清单。版本标签的三端任务全部通过后，还会自动[发布 GitHub Release](.github/workflows/release.yml)，在[发布页](https://github.com/flyGetHu/cliptools/releases)保留四个分发包、同名构建清单和 `SHA256SUMS.txt`。详见[标签发布流程](docs/playbook/build.md#标签发布流程)。
 
-### 手动更新
+### 自动更新
 
-从 0.2.31 开始，在任一桌面窗口按 `F1`，核对当前版本，点「打开发布页」。macOS 和 Windows 也可从主面板设置进入。系统默认浏览器会打开[最新正式版](https://github.com/flyGetHu/cliptools/releases/latest)。使用 `v0.2.30` 的用户可直接访问这个链接。
+从 **0.2.40** 起，桌面正式版启动约 20 秒后检查[最新正式版](https://github.com/flyGetHu/cliptools/releases/latest)，之后每 4 小时检查一次。无需登录 GitHub，没有关闭、跳过或延后选项。发现更高的正式版本后，程序自动下载本平台的分发包，核对文件大小及 GitHub API 返回的 SHA-256。更新就绪后等待截图结束，按正常退出流程保存草稿，再替换程序并重启。请留意重启会中断正在运行的请求和连接。网络异常、包校验失败或安装目录不可写时保留现有版本。
 
-这是私有仓库。请在浏览器登录有仓库读取权限的 GitHub 账号。如果看到 404，先核对当前账号和仓库权限。应用无需 GitHub CLI，不会定时检查、下载或安装更新。
-
-在发布页的 **Assets** 中选择适合自己的文件。macOS（Apple Silicon）下载 `.dmg`，Windows x64 按原安装方式选择 `-setup.exe` 或 `-windows-x64.zip`，Linux x86_64 下载 `-linux-x86_64.tar.gz`。核对 `SHA256SUMS.txt` 后，保存工作并退出旧版，再手动安装或替换程序。
+**0.2.39 及更早版本需要先手动升级一次。** 按 `F1` 查看版本并打开发布页，或直接访问上面的链接。Windows x64 按原安装方式选择 `-setup.exe` 或 `-windows-x64.zip`，macOS Apple Silicon 使用 `.dmg`，Linux x86_64 使用 `-linux-x86_64.tar.gz`。对照 `SHA256SUMS.txt` 校验后退出程序，安装到可写目录。从只读映像启动时需要先把应用复制到本机。
 
 ### macOS
 

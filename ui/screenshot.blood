@@ -16,8 +16,14 @@ priv fn request_shot(mut s: State, request: ShotRequest) {
 
 priv fn shot_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
     if s.shot_running {
-        if cliptools.Platform.shot_active() != 0u32 { return false }
+        let phase = cliptools.Platform.shot_active()
+        if phase == 1u32 { return false }
         s.shot_running = false
+        if phase == 2u32 {
+            s.clip_status = ""
+            s.clip_error = "无法获取屏幕，请检查显示器后重试"
+            if !s.visible { show_feature(mut s, FEATURE_CLIPBOARD) }
+        }
         // The normal clipboard poll records only the published result, once,
         // with the same pause, privacy and deduplication rules as any copy.
         return true

@@ -1,5 +1,6 @@
 #include "win_shot.h"
 #include "../shot.h"
+#include "shot_damage.h"
 #include <windowsx.h>
 #include <richedit.h>
 #include <dwmapi.h>
@@ -25,6 +26,7 @@ extern int WINAPI GdipDrawImageRect(GpGraphics *,GpBitmap *,float,float,float,fl
 extern int WINAPI GdipDeleteGraphics(GpGraphics *);
 extern int WINAPI GdipSetSmoothingMode(GpGraphics *,int);
 extern int WINAPI GdipSetClipRect(GpGraphics *,float,float,float,float,int);
+extern int WINAPI GdipSetClipHrgn(GpGraphics *,HRGN,int);
 extern int WINAPI GdipResetClip(GpGraphics *);
 extern int WINAPI GdipCreatePen1(UINT,float,int,GpPen **);
 extern int WINAPI GdipSetPenLineJoin(GpPen *,int);
@@ -54,11 +56,14 @@ extern int WINAPI GdipDrawString(GpGraphics *,const WCHAR *,int,const GpFont *,c
 extern int WINAPI GdipMeasureString(GpGraphics *,const WCHAR *,int,const GpFont *,const ShotRect *,const void *,ShotRect *,int *,int *);
 enum { SH_ARGB=0x26200a, SH_PIXEL=2, SH_ROUND=2, SH_SMOOTH=4 };
 
-typedef struct { GpGraphics *g; int failed; } ShCanvas;
+typedef struct { GpGraphics *g; int failed; HRGN dirty; } ShCanvas;
 static void sh_push_clip(ShCanvas *c, ShotRect r) {
-    GdipSetClipRect(c->g,r.x,r.y,r.w,r.h,0);
+    GdipSetClipRect(c->g,r.x,r.y,r.w,r.h,1); // intersect the paint region
 }
-static void sh_pop_clip(ShCanvas *c) { GdipResetClip(c->g); }
+static void sh_pop_clip(ShCanvas *c) {
+    if (c->dirty) GdipSetClipHrgn(c->g,c->dirty,0);
+    else GdipResetClip(c->g);
+}
 static void sh_fill(ShCanvas *c, ShotRect r, float rad, unsigned color) {
     if (r.w<=0 || r.h<=0) return;
     GpBrush *brush=NULL;
@@ -142,6 +147,8 @@ typedef struct {
     volatile LONG refs, done;
     HWND window;
     DWORD pid;
+    HBITMAP desktop;
+    RECT monitor;
     uint8_t *pixels;
     int width, height;
 } WindowFrame;
@@ -156,7 +163,7 @@ typedef struct {
     uint8_t *screen, *picture, *mosaic;
     unsigned mosaic_revision;
     DWORD owners[256];
-    WindowFrame *pending;
+    WindowFrame *pending, *first;
     int saving;
     HMODULE rich_edit;
     HWND edit;
@@ -168,7 +175,9 @@ static WinShot *current;
 
 static void release_frame(WindowFrame *job) {
     if (job && InterlockedDecrement(&job->refs)==0) {
-        free(job->pixels); free(job);
+        if (job->desktop) DeleteObject(job->desktop);
+        else free(job->pixels);
+        free(job);
     }
 }
 static DWORD WINAPI capture_window(void *ptr) {
@@ -229,21 +238,27 @@ static HBITMAP bitmap(int w, int h, uint8_t **pixels) {
     info.bmiHeader.biBitCount=32;
     return CreateDIBSection(NULL,&info,DIB_RGB_COLORS,(void **)pixels,NULL,0);
 }
-static int freeze(WinShot *win) {
-    Shot *s=&win->ui;
+// The worker owns its bitmap until publication. It never accesses the
+// overlay, which can be destroyed immediately by Escape or a display change.
+static DWORD WINAPI freeze(void *ptr) {
+    WindowFrame *job=ptr;
     DwmFlush();
     HDC src=GetDC(NULL);
-    if (!src) return 0;
+    if (!src) goto done;
     HDC temp=CreateCompatibleDC(src);
-    win->desktop=bitmap(s->width,s->height,&win->screen);
-    HGDIOBJ old=temp && win->desktop ? SelectObject(temp,win->desktop) : NULL;
-    int ok=old && BitBlt(temp,0,0,s->width,s->height,src,win->monitor.left,win->monitor.top,SRCCOPY|CAPTUREBLT);
+    job->desktop=bitmap(job->width,job->height,&job->pixels);
+    HGDIOBJ old=temp && job->desktop ? SelectObject(temp,job->desktop) : NULL;
+    int ok=old && BitBlt(temp,0,0,job->width,job->height,src,job->monitor.left,job->monitor.top,SRCCOPY|CAPTUREBLT);
     if (old) SelectObject(temp,old);
     if (temp) DeleteDC(temp);
     ReleaseDC(NULL,src);
     GdiFlush();
-    if (ok) EnumWindows(enum_target,(LPARAM)win);
-    return ok;
+    if (!ok) job->pixels=NULL;
+done:
+    InterlockedExchange(&job->done,1);
+    PostMessageW(job->window,WM_APP+2,0,0);
+    release_frame(job);
+    return 0;
 }
 // Export never samples the overlay, toolbar or the scaled preview.
 static int render_vectors(void *pixels, const Shot *s, unsigned start, unsigned end) {
@@ -281,7 +296,29 @@ static uint8_t *render_pixels(const Shot *s, const uint8_t *src) {
     return render_layers(s,src,s->count);
 }
 
-static void paint(WinShot *win, HDC dest) {
+static void move_pointer(WinShot *win, ShotPoint p) {
+    Shot *s=&win->ui;
+    ShotRect before=s->crop, areas[7];
+    ShotPoint mouse=s->mouse, last=s->used?s->points[s->used-1]:mouse;
+    unsigned revision=s->mosaic_revision;
+    if (!shot_move(s,p)) return;
+    int count=shot_motion_damage(s,before,mouse,last,areas);
+    if (revision!=s->mosaic_revision && s->drag==SH_INK) {
+        ShotRaster raster={win->mosaic,(size_t)s->crop.w*4,0};
+        if (win->mosaic_revision==revision && shot_extend_brush(raster,s,revision))
+            win->mosaic_revision=s->mosaic_revision;
+        else count=0;
+    }
+    HWND hwnd=win->hwnd;
+    if (!count) InvalidateRect(hwnd,NULL,FALSE);
+    for (int i=0;i<count;i++) {
+        ShotRect r=areas[i];
+        RECT box={(LONG)floorf(r.x),(LONG)floorf(r.y),(LONG)ceilf(r.x+r.w),(LONG)ceilf(r.y+r.h)};
+        InvalidateRect(hwnd,&box,FALSE);
+    }
+}
+
+static void paint(WinShot *win, HDC dest, HRGN dirty) {
     Shot *s=&win->ui;
     unsigned end=sh_mosaic_end(s);
     if (win->mosaic_revision!=s->mosaic_revision) {
@@ -291,6 +328,9 @@ static void paint(WinShot *win, HDC dest) {
     }
     if (end && !win->mosaic)
         win->mosaic=render_layers(s,win->picture ? win->picture : win->screen,end);
+    // BeginPaint clips the destination only. Clip the retained back buffer
+    // too, otherwise even a one-pixel resize blends the entire monitor.
+    if (dirty && SelectClipRgn(win->dc,dirty)==ERROR) dirty=NULL;
     if (!win->picture) {
         HDC temp=CreateCompatibleDC(dest);
         HGDIOBJ old=SelectObject(temp,win->desktop);
@@ -304,6 +344,14 @@ static void paint(WinShot *win, HDC dest) {
     }
     ShCanvas c={0};
     if (!GdipCreateFromHDC(win->dc,&c.g)) {
+        if (dirty && GdipSetClipHrgn(c.g,dirty,0)) {
+            // Restore the full background before blending without a clip.
+            GdipDeleteGraphics(c.g);
+            SelectClipRgn(win->dc,NULL);
+            paint(win,dest,NULL);
+            return;
+        }
+        c.dirty=dirty;
         int failed=end && !win->mosaic;
         uint8_t *pixels=end ? win->mosaic : win->picture;
         if (pixels) {
@@ -321,6 +369,7 @@ static void paint(WinShot *win, HDC dest) {
         if (failed && end) sh_preview_error(&c,s);
         GdipDeleteGraphics(c.g);
     }
+    if (dirty) SelectClipRgn(win->dc,NULL);
     BitBlt(dest,0,0,s->width,s->height,win->dc,0,0,SRCCOPY);
 }
 
@@ -467,6 +516,7 @@ static int save_png(const wchar_t *path, const uint8_t *bytes, size_t length) {
     return 0;
 }
 static void dispose(WinShot *win) {
+    release_frame(win->first);
     release_frame(win->pending);
     if (win->edit_font) DeleteObject(win->edit_font);
     if (win->old) SelectObject(win->dc,win->old);
@@ -483,6 +533,7 @@ static void finish(WinShot *win, int restore) {
     HWND target=win->previous, hwnd=win->hwnd;
     int focused=GetForegroundWindow()==hwnd;
     SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+    if (win->first) UnregisterHotKey(hwnd,2);
     KillTimer(hwnd,1);
     DestroyWindow(hwnd);
     current=NULL;
@@ -666,6 +717,33 @@ static LPCWSTR cursor_for(const Shot *s) {
     if (s->selected && !s->tool && s->source==SH_DESKTOP && sh_in(sh_display(s),s->mouse)) return IDC_SIZEALL;
     return IDC_CROSS;
 }
+static void reveal_shot(WinShot *win) {
+    POINT mouse;
+    if (GetCursorPos(&mouse))
+        shot_move(&win->ui,(ShotPoint){mouse.x-win->monitor.left,mouse.y-win->monitor.top});
+    HWND hwnd=win->hwnd;
+    ShowWindow(hwnd,SW_SHOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    UpdateWindow(hwnd);
+}
+
+static int capture_failed;
+static void take_desktop(WinShot *win) {
+    WindowFrame *job=win->first;
+    if (!job || !InterlockedCompareExchange(&job->done,0,0)) return;
+    KillTimer(win->hwnd,2);
+    UnregisterHotKey(win->hwnd,2);
+    if (!job->pixels) { capture_failed=1; finish(win,0); return; }
+    win->desktop=job->desktop;
+    win->screen=job->pixels;
+    job->desktop=NULL; job->pixels=NULL;
+    win->first=NULL;
+    release_frame(job);
+    EnumWindows(enum_target,(LPARAM)win);
+    reveal_shot(win);
+}
+
 static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     WinShot *win=(WinShot *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
     if (!win) return DefWindowProcW(hwnd,msg,wp,lp);
@@ -682,8 +760,19 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: {
             PAINTSTRUCT ps;
+            // Preserve the union of all pending moves before BeginPaint
+            // validates it. The bounding rectangle can span the whole screen.
+            HRGN dirty=CreateRectRgn(0,0,0,0);
+            RECT bounds;
+            if (dirty && (GetUpdateRgn(hwnd,dirty,FALSE)==ERROR ||
+                (GetRgnBox(dirty,&bounds)==SIMPLEREGION && bounds.left==0 && bounds.top==0 &&
+                 bounds.right==s->width && bounds.bottom==s->height))) {
+                DeleteObject(dirty);
+                dirty=NULL;
+            }
             HDC dc=BeginPaint(hwnd,&ps);
-            paint(win,dc);
+            if (!win->first) paint(win,dc,dirty);
+            if (dirty) DeleteObject(dirty);
             EndPaint(hwnd,&ps);
             if (win->edit) InvalidateRect(win->edit,NULL,TRUE);
             return 0;
@@ -697,13 +786,20 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CLOSE: case WM_DISPLAYCHANGE: case WM_DPICHANGED:
             if (!win->saving) finish(win,0);
             return 0;
-        case WM_TIMER: take_window(win); return 0;
+        case WM_HOTKEY:
+            if (wp==2 && win->first) finish(win,0);
+            return 0;
+        case WM_APP+2: take_desktop(win); return 0;
+        case WM_TIMER:
+            if (wp==2) take_desktop(win);
+            else take_window(win);
+            return 0;
         case WM_SETCURSOR:
             SetCursor(LoadCursorW(NULL,win->pending?IDC_WAIT:cursor_for(s)));
             return TRUE;
         case WM_MOUSEMOVE:
             if (!win->pending) {
-                if (shot_move(s,p)) InvalidateRect(hwnd,NULL,FALSE);
+                move_pointer(win,p);
                 SetCursor(LoadCursorW(NULL,cursor_for(s)));
             }
             return 0;
@@ -739,9 +835,13 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
-uint32_t ct_shot_active(void) { return current!=NULL; }
+uint32_t ct_shot_active(void) {
+    if (capture_failed) { capture_failed=0; return 2; }
+    return current!=NULL;
+}
 uint32_t ct_shot_begin(const uint8_t *bytes, uint64_t length) {
     if (current) return 1;
+    capture_failed=0;
     MONITORINFO mi={0};
     mi.cbSize=sizeof mi;
     POINT mouse;
@@ -774,15 +874,26 @@ uint32_t ct_shot_begin(const uint8_t *bytes, uint64_t length) {
         win->picture=win_shot_decode(bytes,length,&iw,&ih);
         if (!win->picture || !shot_valid(iw,ih)) goto fail;
         shot_source(&win->ui,SH_HISTORY,iw,ih);
-    } else if (!freeze(win)) goto fail;
-    shot_move(&win->ui,(ShotPoint){mouse.x-mi.rcMonitor.left,mouse.y-mi.rcMonitor.top});
+    } else {
+        WindowFrame *job=calloc(1,sizeof(*job));
+        if (!job) goto fail;
+        win->first=job;
+        job->refs=1;
+        job->monitor=mi.rcMonitor;
+        job->width=w; job->height=h;
+        job->window=win->hwnd;
+        if (!SetTimer(win->hwnd,2,50,NULL)) goto fail;
+        // Keep the overlay hidden until capture completes. Own Esc only
+        // during this interval, without installing a keyboard hook.
+        RegisterHotKey(win->hwnd,2,MOD_NOREPEAT,VK_ESCAPE);
+        InterlockedIncrement(&job->refs);
+        HANDLE thread=CreateThread(NULL,0,freeze,job,0,NULL);
+        if (!thread) { release_frame(job); UnregisterHotKey(win->hwnd,2); goto fail; }
+        CloseHandle(thread);
+    }
     current=win;
-    HWND hwnd=win->hwnd;
-    SetWindowLongPtrW(hwnd,GWLP_USERDATA,(LONG_PTR)win);
-    ShowWindow(hwnd,SW_SHOW);
-    SetForegroundWindow(hwnd);
-    SetFocus(hwnd);
-    UpdateWindow(hwnd);
+    SetWindowLongPtrW(win->hwnd,GWLP_USERDATA,(LONG_PTR)win);
+    if (!win->first) reveal_shot(win);
     return 1;
 fail:
     if (win->hwnd) DestroyWindow(win->hwnd);
