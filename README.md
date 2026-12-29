@@ -1,6 +1,6 @@
 # cliptools
 
-cliptools 是一个原生桌面工具箱，内置剪贴板历史、截图标注、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 提供完整工具箱，Linux 提供 API 工作区。三端 API 工作区共用 Blood 0.0.24、`pkg/ui` 与业务逻辑。
+cliptools 是一个原生桌面工具箱，内置剪贴板历史、截图标注、JSON 格式化、API 项目库和个人密钥库，支持 HTTP、WebSocket、gRPC 和本机 MCP。Windows 和 macOS 提供完整工具箱，Linux 提供 API 工作区。三端 API 工作区共用 Blood 0.0.26、`pkg/ui` 与业务逻辑。
 
 ## 个人密钥库
 
@@ -33,7 +33,7 @@ python3 scripts/sync_skills.py --check
 
 ## 快速开始
 
-以下示例使用 Python 3 的[统一验收入口](scripts/verify.py)，请先安装完整 Blood 0.0.24、Go 1.26 和 Git。共享测试会编译 C 协议样本，请确保 `clang` 在 PATH 内，或将 `BLOOD_CC` 设为兼容的编译器路径。验收脚本按当前系统构建并测试，不会安装应用或更改版本号。首次构建会按 `package.lock` 下载依赖，再用 `blood pkg fetch --frozen` 离线校验。
+以下示例使用 Python 3 的[统一验收入口](scripts/verify.py)，请先安装完整 Blood 0.0.26、Go 1.26 和 Git。共享测试会编译 C 协议样本，请确保 `clang` 在 PATH 内，或将 `BLOOD_CC` 设为兼容的编译器路径。验收脚本按当前系统构建并测试，不会安装应用或更改版本号。首次构建会按 `package.lock` 下载依赖，再用 `blood pkg fetch --frozen` 离线校验。
 
 只构建当前平台的桌面程序可运行 `python3 scripts/build.py`，Windows 用 `py -3 scripts/build.py`。日常构建和打包都读取 `package.blood` 中的版本。成功后运行 `python3 scripts/build.py check` 核对本地程序、助手和源码。见[构建、版本与分发核对](docs/playbook/build.md)。
 
@@ -49,7 +49,7 @@ python3 scripts/sync_skills.py --check
 
 ### macOS
 
-目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.24、Xcode Command Line Tools 16.3 或更高版本以及 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
+目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.26、Xcode Command Line Tools 16.3 或更高版本以及 Go 1.26 或更高版本。项目依赖沿用 `package.lock`。
 
 ```sh
 python3 scripts/verify.py
@@ -58,7 +58,7 @@ open build/cliptools.app
 ```
 
 - 构建脚本将 gRPC 客户端、字体、图标、许可和登录项清单打入 `build/cliptools.app`。加 `--dmg` 同时生成 `build/cliptools-<版本>-macos.dmg`。默认使用临时签名，可配置 [Developer ID 签名](docs/playbook/build.md#mac-签名与升级)，目前未自动公证。打包不改版本号，也不注册登录项。
-- 按 `⌃⇧V` 打开剪贴板，`⌃⇧J` 打开 JSON，`⌃⇧H` 打开独立 API 窗口，`⌃⇧X` 截图。点菜单栏图标也能打开面板，右键显示工具和退出菜单。用 `⌘,` 修改快捷键，录入时 Ctrl 表示 Control，Cmd 表示 Command。
+- 按 `⌃⇧V` 打开剪贴板，`⌃⇧F` 直达剪贴板收藏，`⌃⇧J` 打开 JSON，`⌃⇧H` 打开独立 API 窗口，`⌃⇧X` 截图。点菜单栏图标也能打开面板，右键显示工具和退出菜单。用 `⌘,` 修改快捷键，录入时 Ctrl 表示 Control，Cmd 表示 Command。
 - 在 API 窗口按 `⌘W` 关闭当前标签。有未保存的修改时，按 `Esc` 可以取消关闭并继续编辑。`⇧⌘W` 关闭整个 API 窗口并保留草稿。选好上传文件后，按 `⌘Enter` 即可发送。
 - 在浮动面板按 `⌘,` 查看「自动粘贴」和「截图」的授权状态。点「去设置」直达系统的「辅助功能」或「屏幕录制」页，在那里允许 cliptools。重新打开应用内设置会刷新状态。若录屏列表中还没有 cliptools，可先主动截一次图，再按系统提示操作，必要时重启应用。
 - 更新后若系统仍勾选，但应用显示「未授权」，先退出旧副本，只从「应用程序」启动新版。点「定位应用」可在访达选中当前副本。在对应隐私页选中旧条目，点「−」移除，再用「+」添加这份 cliptools.app。按提示退出并重开，回到设置复查。只处理失效的那一项。
@@ -74,7 +74,7 @@ py -3 scripts/verify.py
 ./build/cliptools.exe
 ```
 
-- 需要 Blood 0.0.24、Clang 和 Windows SDK 链接环境。CI 使用 Windows Server 2025 的 x64 工具链。
+- 需要 Blood 0.0.26、Clang 和 Windows SDK 链接环境。CI 使用 Windows Server 2025 的 x64 工具链。
 - 构建 gRPC 组件需要 Go 1.26。`.\package.cmd -BuildOnly` 构建主程序并嵌入客户端和第三方许可。Windows 使用[临时工作区](scripts/windows.py)编译，保留完整的系统头文件和调试符号。用户运行分发包无需安装 Go 或 protoc。
 - 构建产物是 Windows GUI 子系统程序，启动时不会弹出终端/控制台窗口（`win_clipboard.c` 的 `.drectve` 指定 `/subsystem:windows` + `mainCRTStartup`）。
 - 依赖固定在 `package.lock`；首次构建如本机没有缓存会按 `.Blood` 源拉取官方包。
@@ -83,14 +83,14 @@ py -3 scripts/verify.py
 
 ### Linux API 工作区
 
-需要 Blood 0.0.24、[Clang 19 或更高版本](https://github.com/anomalyco/blood/blob/v0.0.24/README.md)、Python 3、Go 1.26、glibc 2.34+、OpenSSL、启用 `ws` 和 `wss` 的 libcurl（实测 8.14.1 和 8.24.0）、Vulkan 驱动和 [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.0.0)。构建前确保编译器能找到 `webgpu/webgpu.h`、`webgpu/wgpu.h` 和 `libwgpu_native.so`，默认可用 `/usr/local/include` 和 `/usr/local/lib`。Debian 系列的其余依赖包括 `pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev libcurl4-openssl-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev fonts-noto-cjk`。
+需要 Blood 0.0.26、[Clang 19 或更高版本](https://github.com/anomalyco/blood/blob/v0.0.26/README.md)、Python 3、Go 1.26、glibc 2.34+、OpenSSL、启用 `ws` 和 `wss` 的 libcurl（实测 8.14.1 和 8.24.0）、Vulkan 驱动和 [wgpu-native v29](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.0.0)。构建前确保编译器能找到 `webgpu/webgpu.h`、`webgpu/wgpu.h` 和 `libwgpu_native.so`，默认可用 `/usr/local/include` 和 `/usr/local/lib`。Debian 系列的其余依赖包括 `pkg-config libgtk-3-dev libgtksourceview-4-dev libx11-dev libssl-dev libcurl4-openssl-dev libxcb1-dev libxcb-randr0-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libfreetype-dev libharfbuzz-dev fonts-noto-cjk`。
 
 ```sh
 python3 scripts/verify.py
 ./build/cliptools --http-window
 ```
 
-只构建桌面版时用 `python3 scripts/linux.py`。脚本在临时工作区接入中文字体回退、焦点切换和 GTK 控件，三端右键由 Blood 0.0.24 原生分发，保持锁定的依赖缓存不变。`build/cliptools` 启动已通过校验的套件内的原生程序，助手与它同目录。跨机复制时用 `python3 scripts/build.py --archive` 制作带许可的压缩包，解压后保持主程序与助手同目录。构建前可用 `curl-config --protocols` 确认 libcurl 支持 WS 和 WSS。回环测试需要 OpenSSL 命令行，原生编辑器测试另需 `xvfb xauth`。完整窗口回归还需 `xdotool`、带 X11 后端和 kiosk-shell 的 Weston（实测 14）以及 Xvfb 可用的 Vulkan 驱动，例如 Mesa lavapipe。
+只构建桌面版时用 `python3 scripts/linux.py`。脚本在临时工作区接入中文字体回退、焦点切换和 GTK 控件，三端右键由 Blood 0.0.26 原生分发，保持锁定的依赖缓存不变。`build/cliptools` 启动已通过校验的套件内的原生程序，助手与它同目录。跨机复制时用 `python3 scripts/build.py --archive` 制作带许可的压缩包，解压后保持主程序与助手同目录。构建前可用 `curl-config --protocols` 确认 libcurl 支持 WS 和 WSS。回环测试需要 OpenSSL 命令行，原生编辑器测试另需 `xvfb xauth`。完整窗口回归还需 `xdotool`、带 X11 后端和 kiosk-shell 的 Weston（实测 14）以及 Xvfb 可用的 Vulkan 驱动，例如 Mesa lavapipe。
 
 请求正文和只读响应使用 GtkSourceView 4，认证字段使用遮挡的 GTK 密码框。X11 和装有 XWayland 的桌面默认内嵌编辑器。纯 Wayland 或指定 `GDK_BACKEND=wayland` 时，「编辑正文」「打开预览」和认证页的「编辑」会打开独立原生窗口，按 Esc 返回，正文跟随当前标签。可用 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。
 
@@ -130,9 +130,12 @@ Mac 的活动日志位于数据目录的 `logs/activity.log`，独立 API 窗口
 - **多屏唤醒**　首次启动或从隐藏状态唤醒时，面板默认在鼠标所在屏幕的可用工作区居中，避开任务栏。快捷键、托盘和重复启动均生效。面板打开后，移动鼠标或切换工具不会改变窗口位置。窗口可拖拽边缘调整大小（最小 560×480，最大不超过当前屏幕工作区 90%），尺寸按数据目录保存在 `window.json` 并在重新唤起时恢复；设置页提供「恢复默认窗口尺寸」。
 - **窗口焦点**　唤起时自动聚焦当前工具的主输入框。Windows 暂未允许切到前台时，顶部提示「点击面板激活」。激活后再切到其他应用，面板自动收起。
 - **外观**　面板和原生编辑框跟随系统的浅色与深色设置。蓝色标出当前工具、选中的记录和主要操作，搜索命中用暖色突出。安装包内置 JetBrains Mono（SIL OFL 1.1），中文使用系统回退字体。
-- **全局快捷键**　Windows 默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H`、`Ctrl+Alt+X` 唤起剪贴板、JSON、API 调试和截图。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`、`Ctrl+4`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
+- **全局快捷键**　Windows 默认用 `Alt+Space`、`Ctrl+Alt+J`、`Ctrl+Alt+H`、`Ctrl+Alt+X` 唤起剪贴板、JSON、API 调试和截图。用 `Ctrl+Alt+F` 直达剪贴板收藏。面板内也可按 `Ctrl+1`、`Ctrl+2`、`Ctrl+3`、`Ctrl+4`，按 `Ctrl+,` 打开设置。剪贴板和 JSON 面板失焦收起。
 - **独立 API 窗口**　切回 IDE 后仍然可见。重复唤起会激活原窗口，最大化和位置独立记录在 `http-window.json`。也可直接运行 `cliptools.exe --http-window`。每个数据目录各有一个托盘主程序和一个 API 窗口，退出托盘主程序时同时关闭其 API 窗口。
-- **剪贴板**　输入正文、文件名或来源进程名搜索，分类数字跟随搜索结果更新。`Ctrl+F` 回到搜索框。`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 跳到首尾。`→` 查看全文、文件列表或图片。`Ctrl+C` 复制，`Ctrl+P` 收藏，`Enter` 粘贴。搜索框为空时，`Delete` 删除，`Ctrl+Z` 撤销最近一次删除。搜索框有内容时，`Delete` 清空搜索。Mac 的向前删除用 `Fn+⌫`。退格只编辑文字。Tab 移到按钮后，Enter 执行当前按钮的操作。
+- **剪贴板**　输入正文、文件名或来源进程名搜索，分类数字跟随搜索结果更新。`Ctrl+F` 回到搜索框。`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Home` / `End` 跳到首尾。`→` 查看全文、文件列表或图片。`Ctrl+C` 复制，`Enter` 粘贴。搜索框为空时，`Delete` 删除，`Ctrl+Z` 撤销最近一次删除。搜索框有内容时，`Delete` 清空搜索。Mac 的向前删除用 `Fn+⌫`。退格只编辑文字。Tab 移到按钮后，Enter 执行当前按钮的操作。
+- **快速收藏**　搜索框为空时，用 `↑ ↓` 选中一条，按 `←` 加入收藏。重复按不会取消收藏。搜索框有文字时，`←` 移动光标。`Ctrl+P`（Mac `⌘P`）始终可以切换当前条目的收藏状态。
+- **取用收藏**　从其他应用按 `Ctrl+Alt+F`（Mac `⌃⇧F`）直接打开收藏，自动选中第一条。用 `↑ ↓` 选择，`Enter` 粘贴。再次按同一全局键收起面板。全局键可在设置里修改。
+- **面板内切换**　按 `Ctrl+Shift+F`（Mac `⇧⌘F`）在当前列表和收藏之间切换，保留搜索词，返回时恢复原条目和滚动位置。
 - **从历史打开**　单选 JSON 或 cURL，按 `Ctrl+Enter` 临时查看 JSON 或导入待发送的请求。格式有误的小段 JSON 可点「检查 JSON」查看出错位置，按 `Esc` 恢复原草稿。`Enter` 仍然粘贴。多选时和普通文本上，`Ctrl+Enter` 不执行粘贴。
 - **JSON**　粘贴后按 `Ctrl+Enter` 格式化，`Ctrl+F` 查找原文，`Ctrl+Shift+C` 复制当前结果或类型。点「对比」或按 `Ctrl+Shift+M` 比较原文和剪贴板里的 JSON。`Esc` 逐层关闭查找、结果或对比。临时查看时再按 `Esc` 返回原记录，常规编辑时收起面板。
 - **密钥**　按 `Ctrl+4` 进入[密钥库](docs/playbook/vault.md)。解锁后可直接搜索，`↑ ↓` 选择，`PgUp` / `PgDn` 翻页，`Enter` 看详情，`Ctrl+Shift+C` 复制所选字段。列表里按 `Ctrl+N` 新增。
@@ -181,7 +184,7 @@ Mac 首次截图需要允许屏幕录制。拒绝后可在系统设置的「隐�
 
 ### 全局快捷键与托盘
 
-- 默认：`Alt+Space` 剪贴板、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP、`Ctrl+Alt+X` 截图。通过 `ui.Window.register_hotkey` / `WindowHost` 注册。
+- 默认：`Alt+Space` 剪贴板、`Ctrl+Alt+F` 剪贴板收藏、`Ctrl+Alt+J` JSON、`Ctrl+Alt+H` HTTP、`Ctrl+Alt+X` 截图。通过 `ui.Window.register_hotkey` / `WindowHost` 注册。
 - 隐藏时按快捷键显示对应功能；显示当前功能再按隐藏；显示其他功能时直接切换。
 - 设置页可修改快捷键字符串并保存：校验格式、检查功能间冲突、注册失败（被其他应用占用）时在对应行显示原因并自动回滚到原快捷键；成功即写 `settings.json` 并重新注册。
 - 托盘常驻图标与右键菜单（剪贴板 / JSON / API 调试 / 密钥 / 截图 / 退出）；左键打开剪贴板。托盘和窗口使用原应用图标（`platform/win/cliptools.ico`，运行时由 `cliptools_icon.h` 内嵌 PNG 生成 HICON），不再使用系统默认图标。
@@ -268,9 +271,9 @@ JSON 和 API 草稿会在编辑后自动保存。主文件写入失败时会提�
 
 ### 设置
 
-- 可选单击或双击粘贴。四个全局快捷键支持直接输入或按键录制，点击保存生效。
+- 可选单击或双击粘贴。五个全局快捷键支持直接输入或按键录制，点击保存生效。
 - Windows 开机自启开关：开启时写入当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\cliptools`，命令为 `"<程序完整路径>" --autostart`；登录 Windows 后以 `--autostart` 启动时只在托盘后台运行，不弹出面板。开关状态以注册表为准，会识别任务管理器/系统设置里的禁用状态，重新开启会清除禁用标记；正常启动时会刷新已有启动命令，设置隔离目录后跳过刷新。卸载时一并清理启动项。
-- `settings.json` 的 `pluginHotkeys` 保存四个全局唤起快捷键，键名为 `com.cliptools.clipboard`、`com.cliptools.json`、`com.cliptools.http` 和 `com.cliptools.screenshot`。
+- `settings.json` 的 `pluginHotkeys` 保存五个全局唤起快捷键，键名为 `com.cliptools.clipboard`、`com.cliptools.clipboard.favorites`、`com.cliptools.json`、`com.cliptools.http` 和 `com.cliptools.screenshot`。
 - `clipboardPasteGesture`、`clipboardPaused` 和 `retentionDays` 分别保存粘贴方式、暂停状态和保留天数。首次运行没有设置文件时使用默认值。旧版缺省字段和未知插件仍可兼容。
 - 已有设置为空、无法读取、JSON 损坏、键重复，或暂停字段类型错误时，Mac 和 Windows 会暂停记录并保留原件。点剪贴板上的「已暂停 · 修复设置」，修复 `settings.json` 后选「重新读取」。也可确认「备份并重置」，原件保存到 `settings.json.damaged`，已有备份不会被替换。重置后仍暂停，手动恢复只记录之后的新复制内容。
 
@@ -369,7 +372,7 @@ installer/
   package-portable.ps1    归档 EXE、快速上手和第三方许可
   ChineseSimplified.isl   Inno Setup 官方简体中文翻译
 *_tests.blood             各模块单元测试（`blood test` 全部执行）
-package.lock              依赖锁定（Blood 0.0.24 官方包）
+package.lock              依赖锁定（Blood 0.0.26 官方包）
 ```
 
 ## 验证

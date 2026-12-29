@@ -66,6 +66,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                     if !s.linux {
                         help_group(mut v, "global", if s.workspace { "全局唤起（主程序设置）" } else { "全局唤起" }, t)
                         help_row(mut v, "clip", "剪贴板", help_hotkey(s, .Clipboard), t)
+                        help_row(mut v, "clip_star", "剪贴板收藏", help_hotkey(s, .Favorites), t)
                         help_row(mut v, "json", "JSON", help_hotkey(s, .Json), t)
                         help_row(mut v, "http", "API 调试", help_hotkey(s, .Http), t)
                         help_row(mut v, "shot", "截图与标注", help_hotkey(s, .Screenshot), t)
@@ -86,12 +87,14 @@ priv fn panel_help(mut v: ui.View<Msg>, s: State) {
     } else if s.feature == FEATURE_CLIPBOARD {
         help_row(mut v, "find", "聚焦搜索框", key_hint(mac, "Ctrl+F"), t)
         help_row(mut v, "move", "选择 / 翻页 / 首尾", "↑ ↓  /  PgUp PgDn  /  Home End", t)
+        help_row(mut v, "add_favorite", "搜索为空时收藏当前单条记录", "←", t)
+        help_row(mut v, "favorites", "进入收藏 / 返回原列表", key_hint(mac, "Ctrl+Shift+F"), t)
         help_row(mut v, "read", "查看全文、文件列表或原图", "→", t)
         help_row(mut v, "open", "查看 JSON、导入 cURL 或标注图片", key_hint(mac, "Ctrl+Enter"), t)
         help_row(mut v, "paste", "粘贴 / 粘贴纯文本", key_hint(mac, "Enter  /  Shift+Enter"), t)
         help_row(mut v, "quick", "按右侧编号粘贴", key_hint(mac, "Alt+1…9"), t)
         help_row(mut v, "multi", "多选并合并文本", key_hint(mac, "Shift + ↑ ↓  /  Shift + 单击"), t)
-        help_row(mut v, "edit", "复制 / 收藏", key_hint(mac, "Ctrl+C  /  Ctrl+P"), t)
+        help_row(mut v, "edit", "复制 / 切换收藏状态", key_hint(mac, "Ctrl+C  /  Ctrl+P"), t)
         help_row(mut v, "undo", "搜索为空时删除 / 撤销删除", if mac { "Fn + ⌫  /  ⌘Z" } else { "Delete  /  Ctrl+Z" }, t)
     } else if s.feature == FEATURE_VAULT {
         help_row(mut v, "find", "在已解锁的列表中搜索 / 新增", key_hint(mac, "Ctrl+F  /  Ctrl+N"), t)

@@ -37,6 +37,22 @@ priv fn capture_suspended(s: State) -> bool {
         (s.visible && s.feature == FEATURE_VAULT)
 }
 
+priv fn apply_pending_pin(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.pending_toggle_pin == 0i64 { return false }
+    let id = s.pending_toggle_pin
+    s.pending_toggle_pin = 0i64
+    let result = try { s.store.toggle_pin(id)? } catch { cliptools.StoreError { .. } => .None }
+    if result is .Some(entry) {
+        s.clip_error = ""
+        s.clip_status = if entry.pinned { "已收藏" } else { "已取消收藏" }
+    } else {
+        s.clip_status = ""
+        s.clip_error = "收藏状态保存失败：请检查 history.json 是否被占用或数据目录是否可写"
+    }
+    refresh_clipboard(mut s)
+    true
+}
+
 pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let changed = false
     s.clock_ms = cliptools.epoch_ms().to_i64()
@@ -99,20 +115,7 @@ pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platf
     }
     s.undo_requested = false
     // Pending history mutations.
-    if s.pending_toggle_pin != 0i64 {
-        let id = s.pending_toggle_pin
-        s.pending_toggle_pin = 0i64
-        let result = try { s.store.toggle_pin(id)? } catch { cliptools.StoreError { .. } => .None }
-        if result is .Some(entry) {
-            s.clip_error = ""
-            s.clip_status = if entry.pinned { "已收藏" } else { "已取消收藏" }
-        } else {
-            s.clip_status = ""
-            s.clip_error = "收藏状态保存失败：请检查 history.json 是否被占用或数据目录是否可写"
-        }
-        refresh_clipboard(mut s)
-        changed = true
-    }
+    if apply_pending_pin(mut s) { changed = true }
     if s.pending_delete != 0i64 {
         let id = s.pending_delete
         s.pending_delete = 0i64

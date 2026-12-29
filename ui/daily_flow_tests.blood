@@ -17,6 +17,155 @@ priv fn sample_history(macos: bool) -> State {
     s
 }
 
+priv fn favorites_key() -> ui.Input {
+    .Key { key: .Char { ch: 102u32 }, mods: ui.Mods { cmd: true, shift: true } }
+}
+
+test "clipboard shortcut opens favorites ready for arrows and Enter and restores the previous row" {
+    for macos in [true, false] {
+        let s = sample_history(macos)
+        s.store.entries[1].pinned = true
+        s.store.entries[3].pinned = true
+        s.clip_rows = 2u64
+        dispatch(mut s, .ClipCategoryPicked { index: category_index(.Text) })
+        dispatch(mut s, .MoveSelectionEdge { end: true })
+        dispatch(mut s, .ClipMultiStep { delta: -1i64 })
+        assert s.clip_selected == 3i64 && s.clip_window_start == 2u64
+        dispatch(mut s, .FavoriteSelected)
+        assert s.pending_toggle_pin == 0i64 && s.clip_multi.len() == 2u64
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let field = primary_field_id(FEATURE_CLIPBOARD)
+        click_test_button(mut w, mut s, w.rect_of(field) ?? ui.Rect.zero())
+        w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert w.focused() == field && s.clip_category == .Star && s.clip_selected == 2i64
+        assert s.clip_window_start == 0u64 && s.clip_multi.is_empty() && s.pending_toggle_pin == 0i64
+        w.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+        assert s.clip_selected == 4i64
+        w.input_with(mut s, .Key { key: .Up }, root_test_draw, root_test_update)
+        assert s.clip_selected == 2i64
+        w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert s.clip_category == .Text && s.clip_selected == 3i64 && s.clip_window_start == 2u64
+        w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+        w.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+        w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        assert s.pending_paste_entry == 4i64 && s.pending_paste_text is .None
+    }
+}
+
+test "clipboard Left respects search editing and empty favorites never paste a hidden row" {
+    let s = sample_history(false)
+    dispatch(mut s, .ClipQueryChanged { value: "id" })
+    let w = ui.Scene.new<Msg>(840.0, 680.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let field = primary_field_id(FEATURE_CLIPBOARD)
+    click_test_button(mut w, mut s, w.rect_of(field) ?? ui.Rect.zero())
+    w.input_with(mut s, .Key { key: .Left }, root_test_draw, root_test_update)
+    assert s.pending_toggle_pin == 0i64
+    w.input_with(mut s, .Key { key: .Backspace }, root_test_draw, root_test_update)
+    assert s.clip_query == "d" && s.clip_category == .All
+    w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+    assert s.clip_query == "d" && s.clip_category == .Star
+    w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+    assert s.clip_query == "d" && s.clip_category == .All
+    w.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    w.input_with(mut s, .Key { key: .Tab }, root_test_draw, root_test_update)
+    assert w.focused() != field
+    w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert w.focused() == field && s.clip_category == .Star && s.clip_selected == 0i64
+    w.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+    w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+    assert s.pending_paste_entry == 0i64 && !s.capture_toggle
+    w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+    w.input_with(mut s, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+    assert s.clip_category == .All && s.pending_toggle_pin == 1i64
+}
+
+test "clipboard shortcut from a favorite preview waits for Escape and handles a missing return row" {
+    let s = sample_history(false)
+    s.clip_rows = 2u64
+    s.store.entries[0].pinned = true
+    dispatch(mut s, .ClipCategoryPicked { index: category_index(.Text) })
+    dispatch(mut s, .MoveSelectionEdge { end: true })
+    dispatch(mut s, .ClipCategoryPicked { index: category_index(.Star) })
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let field = primary_field_id(FEATURE_CLIPBOARD)
+    click_test_button(mut w, mut s, w.rect_of(field) ?? ui.Rect.zero())
+    w.input_with(mut s, .Key { key: .Right }, root_test_draw, root_test_update)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+    assert s.text_view && s.clip_category == .Star
+    w.input_with(mut s, .Key { key: .Escape }, root_test_draw, root_test_update)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let _ = s.store.entries.pop()?
+    w.input_with(mut s, favorites_key(), root_test_draw, root_test_update)
+    assert !s.text_view && s.clip_category == .Text && s.clip_selected == 1i64 && s.clip_window_start == 0u64
+}
+
+test "clipboard Left favorites one row once and the global shortcut opens it ready to paste" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-quick-favorite")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let s = State { store: cliptools.Store.open(dir)? }
+        for text in ["first", "second"] {
+            let _ = s.store.record(cliptools.NewEntry { text: .Some(text.clone()), content_hash: text.clone() }, 100i64)?
+        }
+        refresh_clipboard_select_first(mut s)
+        let w = ui.Scene.new<Msg>(560.0, 480.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        let field = primary_field_id(FEATURE_CLIPBOARD)
+        click_test_button(mut w, mut s, w.rect_of(field) ?? ui.Rect.zero())
+        w.input_with(mut s, .Key { key: .Down }, root_test_draw, root_test_update)
+        w.input_with(mut s, .Key { key: .Left }, root_test_draw, root_test_update)
+        let id = s.clip_selected
+        assert id == s.store.entries[1].id && s.pending_toggle_pin == id && s.clip_category == .All
+        assert apply_pending_pin(mut s)
+        assert s.clip_status == "已收藏" && s.clip_selected == id
+        s.store = cliptools.Store.open(dir)?
+        refresh_clipboard(mut s)
+        w.invalidate()
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        w.input_with(mut s, .Key { key: .Left }, root_test_draw, root_test_update)
+        assert s.pending_toggle_pin == 0i64 && s.store.entries[1].pinned
+        dispatch(mut s, .ClipQueryChanged { value: "second" })
+        dispatch(mut s, .HidePanel)
+        w.input_with(mut s, .Key { key: .Hotkey { id: 5u32 } }, root_test_draw, root_test_update)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+        assert s.visible && s.focus_pending && s.clip_query.is_empty() && s.clip_category == .Star
+        assert s.clip_entries.len() == 1u64 && s.clip_selected == id && w.focused() == field
+        w.input_with(mut s, .Key { key: .Enter }, root_test_draw, root_test_update)
+        assert s.pending_paste_entry == id
+        w.input_with(mut s, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods { cmd: true } }, root_test_draw, root_test_update)
+        assert apply_pending_pin(mut s) && s.clip_entries.is_empty() && s.clip_selected == 0i64
+    }
+}
+
+test "global history and favorites shortcuts switch pages without replacing the paste target" {
+    let s = sample_history(true)
+    s.store.entries[2].pinned = true
+    s.focus_pending = false
+    dispatch(mut s, .ClipQueryChanged { value: "id" })
+    dispatch(mut s, .HotkeyActivated { id: 5u32 })
+    assert s.visible && !s.focus_pending && s.clip_category == .Star && s.clip_selected == 3i64
+    dispatch(mut s, .HotkeyActivated { id: 1u32 })
+    assert s.visible && !s.focus_pending && s.clip_category == .All && s.clip_selected == 1i64
+    dispatch(mut s, .HotkeyActivated { id: 5u32 })
+    dispatch(mut s, .HotkeyActivated { id: 5u32 })
+    assert !s.visible
+    dispatch(mut s, .HotkeyActivated { id: 1u32 })
+    assert s.visible && s.clip_category == .All && s.clip_selected == 1i64
+}
+
 test "modified Return visits the current JSON or imports cURL without pasting or sending" {
     for macos in [true, false] {
         let s = sample_history(macos)

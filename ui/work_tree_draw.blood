@@ -105,7 +105,7 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
             })
         }
         for branch in rows {
-            let path = branch.prefix[0u64..branch.prefix.len - 1u64]
+            let path = branch.prefix[0u64..branch.prefix.len - 1u64].clone()
             let indent = tree_indent(branch.depth)
             let root = branch.depth == 0u64
             let key = "folder_${path}"

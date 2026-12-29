@@ -75,7 +75,7 @@ class AdapterTest(unittest.TestCase):
             self.assertNotIn("source: .Blood", (work / "cliptools/package.blood").read_text())
             self.assertIn("-DCT_GTK", (work / "cliptools/package.blood").read_text())
             self.assertNotIn("toolchain:", (work / "cliptools/package.blood").read_text())
-            self.assertIn('toolchain: "0.0.24"', (work / "workspace.blood").read_text())
+            self.assertIn('toolchain: "0.0.26"', (work / "workspace.blood").read_text())
             for rel in native_workspace.app_sources(ROOT, "linux"):
                 if rel == Path("platform/update.h"):
                     expected = (ROOT / rel).read_text().replace('#define CT_APP_VERSION ""',

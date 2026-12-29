@@ -1,7 +1,7 @@
 """Prepare a private Blood workspace from the verified official package cache.
 
-Windows SDK headers include compiler intrinsics. Blood 0.0.24 refuses those in
-preprocessed external MSVC translation units. Build the reviewed UI sources
+Windows SDK headers include intrinsics that may fail the external C checks
+after MSVC preprocessing. Build the reviewed UI sources
 as workspace members, just as for the Linux desktop. The cache is read-only.
 """
 import json
@@ -11,10 +11,9 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-BLOOD_COMMIT = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
+BLOOD_COMMIT = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
 LOCKED = {"abi", "color", "gpu", "motion", "ui", "ui.app", "ui.authority",
           "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
-BATCHED = {"pkg/abi", "pkg/ui", "pkg/ui/desktop"}
 
 
 def package_cache():
@@ -69,7 +68,7 @@ def app_sources(root, platform_dir):
 
 
 def prepare(work, platform_dir):
-    # Retain dependency paths but omit upstream test batches and test-only dependencies.
+    # Retain dependency paths but omit upstream tests and test-only dependencies.
     paths = locked_paths((ROOT / "package.lock").read_text(encoding="utf-8"))
     cache = package_cache()
     members = ["cliptools"]
@@ -80,15 +79,6 @@ def prepare(work, platform_dir):
             raise SystemExit(f"Unexpected link in locked dependency: {path}")
         shutil.copytree(package_root, work / path, dirs_exist_ok=True, copy_function=shutil.copyfile,
                         ignore=shutil.ignore_patterns("*_tests.blood"))
-        manifest = work / path / "package.blood"
-        source = manifest.read_text(encoding="utf-8")
-        if path not in BATCHED:
-            if "batches:" in source:
-                raise SystemExit(f"Unexpected test batches in {path}/package.blood")
-            continue
-        if source.count("    batches:") != 1 or not re.search(r"\n    batches: \[.*\n    \]\s*\}\s*$", source, re.S):
-            raise SystemExit(f"Review test batches in {path}/package.blood")
-        manifest.write_text(source.split("    batches:", 1)[0] + "}\n", encoding="utf-8", newline="\n")
     replace(work / "pkg/ui/package.blood", '    test_deps: [Dep { name: "verify" }]', '')
     app = work / 'cliptools'
     for rel in app_sources(ROOT, platform_dir):
@@ -104,7 +94,7 @@ def prepare(work, platform_dir):
     from scripts.dependencies import toolchain_pin
     pin = f'    toolchain: "{toolchain_pin(ROOT)}"'
     replace(package, pin + "\n", "")
-    replace(package, ', source: .Blood', '', count=3)
+    replace(package, ', source: .Blood', '', count=4)
     replace(package, ', allow_callbacks: ["blood_ui_live_relayout_cb"]', '')
     packages = ", ".join(f'"{member}"' for member in members)
     workspace = 'Workspace {\n' + pin + '\n    members: [' + packages + '] }\n'

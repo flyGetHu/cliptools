@@ -157,3 +157,24 @@ test "legacy settings gain a distinct, configurable screenshot shortcut" {
     let parsed = cliptools.parse_settings(cliptools.serialize_settings(win), false)?
     assert parsed.shot_hotkey == "alt+f9"
 }
+
+test "clipboard favorites add a distinct fifth shortcut and preserve previous bindings" {
+    assert cliptools.HOTKEY_TARGETS[3] == .Screenshot && cliptools.HOTKEY_TARGETS[4] == .Favorites
+    for macos in [true, false] {
+        let settings = cliptools.parse_settings("{}", macos)?
+        let key = settings.hotkey_for(.Favorites)
+        assert key == (if macos { "ctrl+shift+f" } else { "ctrl+alt+f" })
+        cliptools.check_conflict(settings, .Favorites, key, macos)?
+        let reserved = if macos { "cmd+shift+f" } else { "ctrl+shift+f" }
+        let invalid = try { cliptools.check_conflict(settings, .Favorites, reserved, macos)?; false }
+            catch { cliptools.ShortcutError { .. } => true }
+        assert invalid
+        settings.json_hotkey = key.clone()
+        let conflict = try { cliptools.check_conflict(settings, .Favorites, key, macos)?; false }
+            catch { cliptools.ShortcutError { .. } => true }
+        assert conflict
+        settings.favorites_hotkey = "alt+f8"
+        let restored = cliptools.parse_settings(cliptools.serialize_settings(settings), macos)?
+        assert restored.favorites_hotkey == "alt+f8" && restored.json_hotkey == key
+    }
+}

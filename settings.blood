@@ -3,6 +3,7 @@ namespace cliptools
 
 // These keys are part of the on-disk settings format.
 priv const CLIPBOARD_KEY: str = "com.cliptools.clipboard"
+priv const FAVORITES_KEY: str = "com.cliptools.clipboard.favorites"
 priv const JSON_KEY: str = "com.cliptools.json"
 priv const SHOT_KEY: str = "com.cliptools.screenshot"
 priv const HTTP_KEY: str = "com.cliptools.http"
@@ -13,10 +14,11 @@ pub enum HotkeyTarget {
     Json
     Http
     Screenshot
+    Favorites
 }
 
 // Settings rows and Win32 hotkey IDs (one-based) share this order.
-pub const HOTKEY_TARGETS: [HotkeyTarget; 4] = [HotkeyTarget.Clipboard, HotkeyTarget.Json, HotkeyTarget.Http, HotkeyTarget.Screenshot]
+pub const HOTKEY_TARGETS: [HotkeyTarget; 5] = [HotkeyTarget.Clipboard, HotkeyTarget.Json, HotkeyTarget.Http, HotkeyTarget.Screenshot, HotkeyTarget.Favorites]
 
 pub fn HotkeyTarget.label(target: HotkeyTarget) -> str {
     match target {
@@ -24,6 +26,7 @@ pub fn HotkeyTarget.label(target: HotkeyTarget) -> str {
         .Json => "JSON 格式化"
         .Http => "API 调试"
         .Screenshot => "截图"
+        .Favorites => "剪贴板收藏"
     }
 }
 
@@ -34,6 +37,7 @@ pub struct SettingsError {
 
 pub struct Settings {
     pub clipboard_hotkey: str = "alt+space"
+    pub favorites_hotkey: str = "ctrl+alt+f"
     pub json_hotkey: str = "ctrl+alt+j"
     pub shot_hotkey: str = "ctrl+alt+x"
     pub http_hotkey: str = "ctrl+alt+h"
@@ -48,6 +52,7 @@ pub fn Settings.hotkey_for(s: Settings, target: HotkeyTarget) -> str {
         .Json => s.json_hotkey.clone()
         .Http => s.http_hotkey.clone()
         .Screenshot => s.shot_hotkey.clone()
+        .Favorites => s.favorites_hotkey.clone()
     }
 }
 
@@ -55,6 +60,7 @@ priv fn defaults_for(macos: bool) -> Settings {
     if macos {
         Settings {
             clipboard_hotkey: "ctrl+shift+v"
+            favorites_hotkey: "ctrl+shift+f"
             json_hotkey: "ctrl+shift+j"
             http_hotkey: "ctrl+shift+h"
             shot_hotkey: "ctrl+shift+x"
@@ -75,6 +81,7 @@ pub fn parse_settings(text: str, macos: bool) -> Settings fails { SettingsError 
                         for item in hotkeys {
                             if item.value is .Str { value: v } {
                                 if item.key == CLIPBOARD_KEY { settings.clipboard_hotkey = v.clone() }
+                                else if item.key == FAVORITES_KEY { settings.favorites_hotkey = v.clone() }
                                 else if item.key == JSON_KEY { settings.json_hotkey = v.clone() }
                                 else if item.key == SHOT_KEY { settings.shot_hotkey = v.clone() }
                                 else if item.key == HTTP_KEY { settings.http_hotkey = v.clone() }
@@ -111,6 +118,10 @@ pub fn serialize_settings(s: Settings) -> str {
     out.push(CLIPBOARD_KEY)
     out.push("\": ")
     out.push(cliptools.json_quote(s.clipboard_hotkey))
+    out.push(",\n    \"")
+    out.push(FAVORITES_KEY)
+    out.push("\": ")
+    out.push(cliptools.json_quote(s.favorites_hotkey))
     out.push(",\n    \"")
     out.push(HTTP_KEY)
     out.push("\": ")
@@ -226,6 +237,7 @@ pub fn SettingsStore.set_hotkey(mut store: SettingsStore, target: HotkeyTarget, 
         .Json => next.json_hotkey = shortcut.clone()
         .Http => next.http_hotkey = shortcut.clone()
         .Screenshot => next.shot_hotkey = shortcut.clone()
+        .Favorites => next.favorites_hotkey = shortcut.clone()
     }
     store.commit(next)?
 }
