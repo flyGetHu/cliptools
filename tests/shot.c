@@ -1,5 +1,6 @@
 // Synthetic pointer sessions only. Does not create a display or touch the clipboard.
 #include "../platform/shot.h"
+#include "../platform/win/shot_damage.h"
 #include <assert.h>
 
 typedef struct {
@@ -350,7 +351,105 @@ static void mosaic(Shot *s) {
     assert(!memcmp(straight,premul,8) && !memcmp(straight,straight+4,4));
     assert(straight[0]==126 && straight[1]==46 && straight[2]==36 && straight[3]==255);
 }
+static int damaged(const ShotRect areas[6], ShotPoint p) {
+    for (int i=0;i<6;i++) if (sh_in(areas[i],p)) return 1;
+    return 0;
+}
+static void motion_damage(Shot *s) {
+    memset(s,0,sizeof *s);
+    shot_init(s,3840,2160,1.5f);
+    ShotRect areas[7];
+    ShotPoint mouse={500,500}, last={0};
+    shot_target(s,1,(ShotRect){0,0,1100,900});
+    assert(shot_move(s,mouse));
+    ShotRect crop=s->crop, full=sh_full_button(s);
+    assert(shot_move(s,(ShotPoint){full.x+1,full.y+1}));
+    assert(shot_motion_damage(s,crop,mouse,last,areas)==7);
+    assert(sh_in(areas[6],s->mouse) && damaged(areas,(ShotPoint){1400,600}));
+    shot_key(s,'F',0);
+    ShotRect bar=sh_bar(s);
+    mouse=s->mouse;
+    assert(shot_move(s,(ShotPoint){bar.x+33,bar.y+33}));
+    assert(shot_motion_damage(s,s->crop,mouse,last,areas)==1);
+    assert(sh_in(areas[0],(ShotPoint){bar.x-30,bar.y-50}));
+    assert(!sh_in(areas[0],(ShotPoint){1000,1000}));
+    shot_key(s,'P',0);
+    shot_down(s,(ShotPoint){100,100},0);
+    assert(shot_move(s,(ShotPoint){1200,1300}));
+    mouse=last=s->mouse;
+    assert(shot_move(s,(ShotPoint){1204,1302}));
+    assert(shot_motion_damage(s,s->crop,mouse,last,areas)==1);
+    assert(sh_in(areas[0],last) && sh_in(areas[0],s->mouse) && areas[0].w<32);
+    shot_key(s,27,0);
+    shot_key(s,'R',0);
+    shot_down(s,(ShotPoint){100,100},0);
+    assert(shot_move(s,(ShotPoint){3000,1800}));
+    mouse=last=s->mouse;
+    assert(shot_move(s,(ShotPoint){2997,1801}));
+    assert(shot_motion_damage(s,s->crop,mouse,last,areas)==4);
+    for (int i=0;i<4;i++) assert(!sh_in(areas[i],(ShotPoint){1500,800}));
+    assert(sh_in(areas[3],last) && sh_in(areas[1],s->mouse));
+    shot_key(s,27,0);
+}
+
+static void incremental_mosaic(Shot *s) {
+    memset(s,0,sizeof *s);
+    shot_init(s,800,600,1.25f);
+    drag(s,33,47,333,227);
+    shot_key(s,'M',0);
+    sh_action(s,SH_COLOR);
+    shot_down(s,(ShotPoint){61,75},0);
+    enum { stride=300*4, bytes=180*stride };
+    uint8_t *source=malloc(bytes), *preview=malloc(bytes), *reference=malloc(bytes);
+    assert(source && preview && reference);
+    for (int i=0;i<bytes;i++) source[i]=(uint8_t)(i*37+i/17);
+    memcpy(preview,source,bytes);
+    ShotRaster raster={preview,stride,0};
+    assert(sh_rasterize(raster,s,s->count,NULL,NULL));
+    ShotPoint path[]={{321,209},{33,47},{180,110},{700,10},{0,400}};
+    for (unsigned i=0;i<sizeof path/sizeof *path;i++) {
+        unsigned revision=s->mosaic_revision;
+        ShotPoint last=s->points[s->used-1], mouse=s->mouse;
+        assert(shot_move(s,path[i]));
+        assert(!shot_extend_brush(raster,s,revision-1));
+        assert(shot_extend_brush(raster,s,revision));
+        memcpy(reference,source,bytes);
+        assert(sh_rasterize((ShotRaster){reference,stride,0},s,s->count,NULL,NULL));
+        assert(!memcmp(preview,reference,bytes));
+        ShotRect areas[7];
+        assert(shot_motion_damage(s,s->crop,mouse,last,areas)==1);
+        assert(sh_in(areas[0],last) && sh_in(areas[0],s->points[s->used-1]));
+    }
+    shot_key(s,27,0);
+    assert(!shot_extend_brush(raster,s,s->mosaic_revision-1));
+    free(reference); free(preview); free(source);
+}
+
+static void drag_damage(void) {
+    ShotRect areas[6];
+    ShotRect a={200,200,3000,1600}, b={200,200,3004,1603};
+    shot_drag_damage(a,b,1.5f,areas);
+    float total=0;
+    for (int i=0;i<6;i++) total+=areas[i].w*areas[i].h;
+    assert(total<3840*2160*.05f);
+    assert(!damaged(areas,(ShotPoint){1500,800}));
+    assert(damaged(areas,(ShotPoint){3202,1802}));
+    assert(damaged(areas,(ShotPoint){201,153})); // size label above the crop
+    // Cross the anchor, collapse an axis, move and resize near screen edges.
+    ShotRect frames[]={{80,60,200,100},{80,60,0,48},{20,5,60,55},
+                       {60,5,60,55},{60,5,220,170},{279,160,41,20}};
+    for (unsigned i=1;i<sizeof frames/sizeof *frames;i++) {
+        a=frames[i-1]; b=frames[i];
+        shot_drag_damage(a,b,1.25f,areas);
+        for (int y=0;y<180;y++) for (int x=0;x<320;x++) {
+            ShotPoint p={x,y};
+            if (sh_in(a,p)!=sh_in(b,p)) assert(damaged(areas,p));
+        }
+    }
+    assert(damaged(areas,(ShotPoint){171,121})); // label clamped at right
+}
 int main(void) {
+    drag_damage();
     Shot *s=calloc(1,sizeof(*s));
     assert(s);
     window_and_region(s,1); window_and_region(s,1.25f); window_and_region(s,2);
@@ -361,6 +460,8 @@ int main(void) {
     protect_annotations(s,SH_WINDOW);
     hidden_feedback(s);
     mosaic(s);
+    motion_damage(s);
+    incremental_mosaic(s);
     free(s);
     return 0;
 }

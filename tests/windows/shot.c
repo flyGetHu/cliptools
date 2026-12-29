@@ -173,6 +173,20 @@ int main(int argc,char **argv) {
     wc.hInstance=GetModuleHandleW(NULL);
     wc.lpszClassName=L"ShotTest";
     assert(RegisterClassW(&wc));
+    // Cancel before publication, then allow the worker to release its
+    // last reference. No real screen capture or global hotkey is required.
+    WinShot *waiting=calloc(1,sizeof(*waiting));
+    WindowFrame *first=calloc(1,sizeof(*first));
+    first->refs=2;
+    waiting->first=first;
+    waiting->hwnd=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,1,1,NULL,NULL,wc.hInstance,NULL);
+    assert(waiting->hwnd);
+    current=waiting;
+    SetWindowLongPtrW(waiting->hwnd,GWLP_USERDATA,(LONG_PTR)waiting);
+    SendMessageW(waiting->hwnd,WM_HOTKEY,2,0);
+    assert(!ct_shot_active() && first->refs==1);
+    release_frame(first);
+
     win->hwnd=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,800,600,NULL,NULL,wc.hInstance,NULL);
     win->dc=CreateCompatibleDC(NULL);
     assert(win->hwnd && win->dc);
