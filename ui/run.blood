@@ -133,6 +133,10 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     let last_feature: Option<u64> = .None
     let was_visible = false
     let status = 0u8
+    let check_updates = update_owner(state)
+    let next_check = runner.now_ns() / 1000000u64 + 20000u64
+    let checking = false
+    let staged = false
     while !(state.exit_state is .Approved) {
         runner.set_idle_wait_ms(if state.http_sending || state.suite.active || state.api.ws_state != WS_IDLE ||
             (linux && state.visible && (body_visible(state) || state.http_tab == TAB_AUTH ||
@@ -178,6 +182,22 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
             }
             handle = h
         }
+        if check_updates {
+            let now = runner.now_ns() / 1000000u64
+            if !staged && now >= next_check {
+                // 1 starts a check, 2 polls without blocking the event loop.
+                let phase = cliptools.Platform.update_step(if checking { 2u32 } else { 1u32 })
+                checking = phase == 1u32
+                staged = phase == 2u32
+                next_check = now + if checking { 500u64 } else { 14400000u64 }
+            }
+            if staged && update_can_exit(state) {
+                state.exit_state = .Requested
+                let _ = draft_turn(mut state)
+                runner.invalidate(ui.app.MAIN)
+                if state.exit_state is .Approved { break }
+            }
+        }
         let prior_time = state.clock_ms
         let changed = side_effects(mut state, handle)
         if state.visible {
@@ -212,6 +232,9 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
             runner.invalidate(ui.app.MAIN)
             runner.wake_now()
         }
+    }
+    if staged && state.exit_state is .Approved {
+        let _ = cliptools.Platform.update_step(3u32)
     }
     expire_vault_copy(mut state.vault)
     dismiss_undo(mut state)

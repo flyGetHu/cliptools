@@ -9,6 +9,7 @@ pub extern service Platform {
     fn vault_credential(mode: u32, account: [u8], value: [u8], mut out: [u8]) -> u64 = "ct_vault_credential"
     fn update_version(mut out: [u8]) -> u64 = "ct_update_version"
     fn update_open() -> u32 = "ct_update_open"
+    fn update_step(action: u32) -> u32 = "ct_update_step"
     fn is_linux() -> u32 = "ct_is_linux"
     fn is_macos() -> u32 = "ct_is_macos"
     fn hotkey_code(name: [u8], fallback: u32) -> u32 = "ct_hotkey_code"

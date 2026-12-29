@@ -66,3 +66,22 @@ test "browser launch failure shows a manual address and still allows a retry" {
     click_test_button(mut w, mut s, tab_button_rect(w, panel.child("version").child("open")))
     assert s.releases.pending && !s.http_pending_send
 }
+
+test "only the primary desktop checks updates and a pending capture or unsaved draft delays restart" {
+    let s = State {}
+    assert !update_owner(s)
+    s.releases.version = "v0.2.40"
+    assert update_owner(s) && update_can_exit(s)
+    s.workspace = true
+    assert !update_owner(s)
+    s.linux = true
+    assert update_owner(s)
+    s.pending_shot = .Some(.Desktop)
+    assert !update_can_exit(s)
+    s.pending_shot = .None
+    s.shot_running = true
+    assert !update_can_exit(s)
+    s.shot_running = false
+    s.exit_state = .Unsaved
+    assert !update_can_exit(s)
+}

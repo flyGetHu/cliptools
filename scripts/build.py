@@ -76,7 +76,7 @@ def build_helper(system, stage):
         env["CGO_ENABLED"] = "0"
     grpc = ROOT / "platform/grpc"
     helper = stage / ("cliptools-grpc.exe" if system == "Windows" else "cliptools-grpc")
-    run("go", "build", "-buildvcs=false", "-mod=readonly", "-trimpath", "-ldflags=-s -w",
+    run("go", "build", "-buildvcs=false", "-mod=readonly", "-trimpath", f"-ldflags=-s -w -X cliptools/grpc/updater.Version={artifacts.version(ROOT)}",
         "-o", helper, ".", cwd=grpc, env=env)
     fmt = "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}"
     modules = output("go", "list", "-mod=readonly", "-deps", "-f", fmt, ".", cwd=grpc, env=env)

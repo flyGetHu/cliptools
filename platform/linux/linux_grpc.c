@@ -43,7 +43,9 @@ void linux_grpc_cancel(void) {
     rpc.fd = -1;
 }
 
-static bool launch(void) {
+#include "../update_channel.h"
+extern char **environ;
+static bool launch_process(int *fd,pid_t *pid,bool updating) {
     char file[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", file, sizeof file);
     if (n <= 0 || n >= PATH_MAX) return false;
@@ -57,23 +59,33 @@ static bool launch(void) {
 
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) return false;
-    rpc.fd = pair[0];
+    *fd = pair[0];
     posix_spawn_file_actions_t actions;
     bool ok = false;
     if (!posix_spawn_file_actions_init(&actions)) {
-        char *args[] = {file, NULL}, *env[] = {NULL};
+        char *args[] = {file, updating ? "--desktop-update":NULL, NULL}, *env[] = {NULL};
         pid_t child;
         ok = !fcntl(pair[0], F_SETFL, O_NONBLOCK) &&
              !posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO) &&
              !posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO) &&
              !posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) &&
              !posix_spawn_file_actions_addclosefrom_np(&actions, 3) &&
-             !posix_spawn(&child, file, &actions, NULL, args, env);
-        if (ok) rpc.pid = child;
+             !posix_spawn(&child, file, &actions, NULL, args, updating ? environ:env);
+        if (ok) *pid = child;
         posix_spawn_file_actions_destroy(&actions);
     }
     close(pair[1]);
     return ok;
+}
+
+static bool launch(void) { return launch_process(&rpc.fd,&rpc.pid,false); }
+
+uint32_t ct_update_step(uint32_t action) {
+    if (action==1 && update_socket<0 && !launch_process(&update_socket,&update_child,true)) {
+        if (update_socket>=0) close(update_socket);
+        update_socket=-1;
+    }
+    return update_channel(action);
 }
 
 bool linux_grpc_start(const uint8_t *url, size_t ul, const uint8_t *headers, size_t hl,

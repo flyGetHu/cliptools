@@ -38,6 +38,16 @@ priv fn release_controls(mut v: ui.View<Msg>, s: State) {
         v.text("release_error", "无法打开浏览器，请手动访问以下地址", error)
         small_label(mut v, "release_url", "https://github.com/flyGetHu/cliptools/releases/latest", t)
     } else {
-        small_label(mut v, "release_hint", "在浏览器登录有仓库权限的 GitHub 账号，手动下载更新。", t)
+        small_label(mut v, "release_hint", "正式版自动更新，安装前会保存草稿并重启应用。", t)
     }
+}
+
+// Only the main desktop process owns the update helper. Linux runs the
+// workspace directly. Defer a staged update while a screenshot is in use.
+priv fn update_owner(s: State) -> bool {
+    (s.linux || !s.workspace) && s.releases.version != "开发版"
+}
+
+priv fn update_can_exit(s: State) -> bool {
+    s.exit_state is .Running && !s.shot_running && s.pending_shot.is_none() && s.recording == NO_HOTKEY_SAVE
 }
