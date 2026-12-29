@@ -54,9 +54,11 @@ priv fn clip_search_keys(mut v: ui.View<Msg>, s: State) {
     v.on_key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .OpenClipTool)
     v.on_key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
     v.on_key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
+    v.on_key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .ClipToggleFavorites)
     v.on_key(ui.KeyIn.Right, ui.Mods {}, .OpenSelectedImage)
     v.on_key(ui.KeyIn.Escape, ui.Mods {}, .Escape)
     if s.clip_query.len == 0u64 {
+        v.on_key(ui.KeyIn.Left, ui.Mods {}, .FavoriteSelected)
         v.on_key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
         if s.removed is .Some(_) {
             v.on_key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }, .UndoDelete)
@@ -84,7 +86,10 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
         v.row("clip_search_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             v.stack("input", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }, { mut v =>
                 let spec = search_spec(mut v, t, s.clip_query.is_empty(), 36.0)
-                v.field("clip_search", "搜索内容、文件或来源应用", s.clip_query, spec, |move value| .ClipQueryChanged { value })
+                let hint = key_hint(s.macos, if s.clip_category == .Star { "搜索收藏  ·  Ctrl+Shift+F 返回列表" }
+                    else if compact { "搜索记录  ·  Ctrl+Shift+F 进入收藏" }
+                    else { "搜索内容、文件或来源应用  ·  Ctrl+Shift+F 进入收藏" })
+                v.field("clip_search", hint, s.clip_query, spec, |move value| .ClipQueryChanged { value })
                 clip_search_keys(mut v, s)
                 search_controls(mut v, t, s.clip_query.is_empty(), .ClearQuery)
             })
@@ -240,7 +245,8 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
             let id = d.id
             v.row("clip_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
                 icon_action(mut v, "copy_btn", .Copy, "复制", t.text, .CopyEntry { id }, s.dark_mode)
-                icon_action(mut v, "pin_btn", .Star, if d.pinned { "取消收藏" } else { "收藏" }, if d.pinned { favorite_ink(s.dark_mode) } else { t.muted }, .TogglePin { id }, s.dark_mode)
+                let pin_label = if d.pinned { "取消收藏" } else if s.clip_query.is_empty() { "收藏  ←" } else { "收藏" }
+                icon_action(mut v, "pin_btn", .Star, pin_label, if d.pinned { favorite_ink(s.dark_mode) } else { t.muted }, .TogglePin { id }, s.dark_mode)
                 action_divider(mut v, "delete_rule", t)
                 icon_action(mut v, "del_btn", .Trash, "删除", t.muted, .DeleteEntry { id }, s.dark_mode)
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })

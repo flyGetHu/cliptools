@@ -30,6 +30,19 @@ priv fn clear_query(mut s: State) {
     s.focus_field_ticks = 3u64
 }
 
+priv fn pick_clip_category(mut s: State, target: ClipPosition) {
+    if target.category == .Star && s.clip_category != .Star {
+        s.clip_before_favorites = ClipPosition {
+            category: s.clip_category, selected: s.clip_selected, first: s.clip_window_start
+        }
+    }
+    s.clip_status = ""
+    s.confirm_clear = false
+    s.clip_category = target.category
+    refresh_clipboard_at(mut s, target.selected, target.first)
+    s.focus_field_ticks = 3u64
+}
+
 priv fn handle_escape(mut s: State) {
     if s.macos && s.pending_shot is .Some(.Desktop) {
         s.pending_shot = .None
@@ -157,18 +170,28 @@ priv fn handle_escape(mut s: State) {
 
 priv fn handle_hotkey(mut s: State, id: u32) {
     if s.shot_running || s.workspace || id == 0u32 || id.to_u64() > cliptools.HOTKEY_TARGETS.len() { return }
-    let target = match cliptools.HOTKEY_TARGETS[id.to_u64() - 1u64] {
-        .Clipboard => FEATURE_CLIPBOARD
+    let shortcut = cliptools.HOTKEY_TARGETS[id.to_u64() - 1u64]
+    let target = match shortcut {
+        .Clipboard | .Favorites => FEATURE_CLIPBOARD
         .Json => FEATURE_JSON
         .Http => FEATURE_HTTP
         .Screenshot => { request_shot(mut s, .Desktop); return }
     }
-    if s.visible && s.feature == target {
+    let favorites = shortcut == .Favorites
+    let same_page = target != FEATURE_CLIPBOARD || favorites == (s.clip_category == .Star)
+    if s.visible && s.feature == target && same_page {
         s.visible = false
         s.confirm_clear = false
         return
     }
     show_feature(mut s, target)
+    if favorites {
+        // A global invocation must show all favorites, even after a previous search.
+        s.clip_query = ""
+        pick_clip_category(mut s, ClipPosition { category: .Star })
+    } else if shortcut == .Clipboard && s.clip_category == .Star {
+        prepare_clipboard_show(mut s)
+    }
 }
 
 // Only a hidden-to-visible transition needs a new monitor and a return target.

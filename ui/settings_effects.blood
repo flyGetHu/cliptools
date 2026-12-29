@@ -133,6 +133,17 @@ priv fn apply_hotkeys(mut s: State, handle: u64) -> bool needs { ui.WindowHost, 
     s.unavailable_hotkeys = []
     for i in 0..cliptools.HOTKEY_TARGETS.len() {
         let shortcut = s.settings.settings.hotkey_for(cliptools.HOTKEY_TARGETS[i])
+        // A pre-existing custom shortcut wins over the new default on upgrade.
+        if cliptools.HOTKEY_TARGETS[i] == .Favorites {
+            let conflict = try { cliptools.check_conflict(s.settings.settings, .Favorites, shortcut, s.macos)?; "" }
+                catch { cliptools.ShortcutError { message } => message }
+            if !conflict.is_empty() {
+                let _ = ui.WindowHost.unregister_hotkey(handle, i + 1u64)
+                s.unavailable_hotkeys.push(.Favorites)
+                if i < s.hotkey_status.len() { s.hotkey_status[i] = conflict }
+                continue
+            }
+        }
         let parsed = try { Option.Some(cliptools.parse_shortcut(shortcut)?) } catch { cliptools.ShortcutError { .. } => .None }
         if parsed is .Some(key) {
             let mods = ui.engine.mac_mod_bits(key.ui_mods(s.macos))

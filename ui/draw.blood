@@ -41,8 +41,10 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopySelected)
             v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .TogglePin { id: 0i64 })
             v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .FocusPrimary)
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .ClipToggleFavorites)
             v.key(ui.KeyIn.Right, ui.Mods {}, .OpenSelectedImage)
             if s.clip_query.len == 0u64 {
+                v.key(ui.KeyIn.Left, ui.Mods {}, .FavoriteSelected)
                 v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
                 if s.removed is .Some(_) {
                     v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }, .UndoDelete)

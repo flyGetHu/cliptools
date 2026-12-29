@@ -64,10 +64,10 @@ float cliptools_scale(uint64_t host) {
         return x11_clipboard_write(s, text, (size_t)len);
     }""")
     # Use the same CJK fallback for glyph advances and rasterization.
-    for source, lookup, face in (("text", "fc_find", "t->fallback"),
+    for source, lookup, face in (("text", "fc_find_family", "t->fallback"),
                                  ("wgpu", "ui_measure_fc_find", "g_measure.fallback")):
         def fallback(family):
-            return f'!{lookup}(FC_FAMILY, "{family}", FC_WEIGHT_REGULAR, true, &{face})'
+            return f'!{lookup}("{family}", FC_WEIGHT_REGULAR, true, &{face})'
         replace(ui / f"linux/{source}_linux.c", fallback("DejaVu Sans"),
                 fallback("Noto Sans CJK SC") + " &&\n        " + fallback("DejaVu Sans"))
 

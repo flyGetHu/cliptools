@@ -3,11 +3,11 @@ namespace cliptools.ui
 
 priv const POLL_MS: u64 = 180u64
 
-priv fn panel_size() -> ui.app.Size needs { cliptools.Platform } {
+priv fn panel_size() -> ui.Size needs { cliptools.Platform } {
     let packed = cliptools.Platform.panel_size()
     let w = (packed >> 32u64).to_u32()
     let h = packed.to_u32()
-    ui.app.Size { w: w.to_f32(), h: h.to_f32() }
+    ui.Size { w: w.to_f32(), h: h.to_f32() }
 }
 
 priv fn window_spec(s: State) -> ui.app.WindowSpec {
@@ -19,12 +19,12 @@ priv fn window_spec(s: State) -> ui.app.WindowSpec {
                 // Let Cmd+W reach the tab handler. AppKit keeps Cmd+Shift+W for the window.
                 tabbed: s.macos
                 initial_size: s.initial_size
-                min: .Some(ui.app.Size { w: 740.0, h: 500.0 })
+                min: .Some(ui.Size { w: 740.0, h: 500.0 })
                 visible: s.visible && !s.focus_pending
             }
         } else { ui.app.WindowKind.FloatingPanel {
             size: s.initial_size
-            min: .Some(ui.app.Size { w: 560.0, h: 480.0 })
+            min: .Some(ui.Size { w: 560.0, h: 480.0 })
             focus: ui.PanelFocus.Activating
             // The first reveal waits for native placement on the cursor monitor.
             visible: s.visible && !s.focus_pending

@@ -60,12 +60,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.confirm_clear = false
             refresh_clipboard_select_first(mut s)
         }
-        .ClipCategoryPicked { index } => {
-            s.clip_status = ""
-            s.clip_category = category_from_index(index)
-            s.confirm_clear = false
-            refresh_clipboard_select_first(mut s)
-            s.focus_field_ticks = 3u64
+        .ClipCategoryPicked { index } => pick_clip_category(mut s, ClipPosition { category: category_from_index(index) })
+        .ClipToggleFavorites => {
+            let target = if s.clip_category == .Star { s.clip_before_favorites } else { ClipPosition { category: .Star } }
+            pick_clip_category(mut s, target)
         }
         .EntryClicked { id } => {
             s.clip_multi = []
@@ -209,6 +207,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PasteEntry { id } => {
             s.pending_paste_entry = id
             s.clip_status = ""
+        }
+        .FavoriteSelected => {
+            // Key repeats must never undo the favorite or advance through the list.
+            if s.clip_query.is_empty() && s.clip_multi.is_empty() && s.clip_detail is .Some(entry) && !entry.pinned {
+                s.pending_toggle_pin = entry.id
+            }
         }
         .TogglePin { id } => {
             let target = if id == 0i64 { s.clip_selected } else { id }
