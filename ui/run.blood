@@ -130,7 +130,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     let checking = false
     let staged = false
     while !(state.exit_state is .Approved) {
-        runner.set_idle_wait_ms(if state.http_sending || state.suite.active || state.api.ws_state != WS_IDLE ||
+        runner.set_idle_wait_ms(if state.history_scroll.ease.is_some() || state.http_sending || state.suite.active || state.api.ws_state != WS_IDLE ||
             (linux && state.visible && !state.inspector.open && state.image_view.is_none() && !state.help_open &&
                 !project_popup_open(state) && !tab_dialog_open(state) && (body_visible(state) || state.http_tab == TAB_AUTH ||
                 state.http_response is .Some(_) || state.suite.inspect is .Some(_))) { 16u64 } else { POLL_MS })
@@ -138,6 +138,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
         let keep = runner.next(mut state, shell, draw, update)
         let prior_tick = state.tick_count
         state.tick_count = runner.now_ns() / (POLL_MS * 1000000u64)
+        if tick_history(mut state.history_scroll, runner.now_ns()) { runner.invalidate(ui.app.MAIN) }
         let edited = false
         // Advance a secondary native event loop once, independently of visible slots.
         cliptools.Platform.editor_pump()

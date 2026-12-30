@@ -277,9 +277,8 @@ static int render_vectors(void *pixels, const Shot *s, unsigned start, unsigned 
     return ok;
 }
 static uint8_t *render_layers(const Shot *s, const uint8_t *src, unsigned end) {
+    if (!src || !shot_crop_valid(s)) return NULL;
     int w=s->crop.w,h=s->crop.h;
-    if (!s->selected || !src || !shot_valid(w,h) || s->crop.x<0 || s->crop.y<0 ||
-        s->crop.x+w>s->iw || s->crop.y+h>s->ih) return NULL;
     uint8_t *pixels=malloc((size_t)w*h*4);
     if (!pixels) return NULL;
     for (int y=0;y<h;y++) {

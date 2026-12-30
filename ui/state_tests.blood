@@ -545,3 +545,16 @@ test "macOS MCP setup quotes paths for the shell without changing JSON" {
     assert config.contains("/tmp/clip tools' test")
     assert !config.contains("\\\\")
 }
+
+test "multi-select counts a list of paths once and skips empty clipboard entries" {
+    let s = cliptools.ui.State {}
+    s.store.entries.push(cliptools.ClipboardEntry { id: 1i64, text: .Some("first") })
+    s.store.entries.push(cliptools.ClipboardEntry { id: 2i64, text: .Some("") })
+    s.store.entries.push(cliptools.ClipboardEntry { id: 3i64, kind: .Files, files: ["a.txt", "中文.txt"] })
+    s.store.entries.push(cliptools.ClipboardEntry { id: 4i64, kind: .Files, files: [] })
+    s.store.entries.push(cliptools.ClipboardEntry { id: 5i64, text: .Some("last") })
+    s.clip_multi = [1i64, 2i64, 3i64, 4i64, 5i64]
+    dispatch(mut s, .CopySelected)
+    assert s.pending_copy_text == .Some("first\na.txt\n中文.txt\nlast")
+    assert s.clip_status == "已复制 3 条，跳过 2 条"
+}

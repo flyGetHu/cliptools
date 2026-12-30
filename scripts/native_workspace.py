@@ -11,8 +11,8 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-BLOOD_COMMIT = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
-LOCKED = {"abi", "color", "gpu", "motion", "ui", "ui.app", "ui.authority",
+BLOOD_COMMIT = "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+LOCKED = {"abi", "color", "gpu", "image", "jsonrpc", "mcp", "motion", "ui", "ui.app", "ui.authority",
           "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
 
 
@@ -79,6 +79,7 @@ def prepare(work, platform_dir):
             raise SystemExit(f"Unexpected link in locked dependency: {path}")
         shutil.copytree(package_root, work / path, dirs_exist_ok=True, copy_function=shutil.copyfile,
                         ignore=shutil.ignore_patterns("*_tests.blood"))
+    replace(work / "pkg/image/package.blood", '    test_deps: [Dep { name: "verify" }]', '')
     replace(work / "pkg/ui/package.blood", '    test_deps: [Dep { name: "verify" }]', '')
     app = work / 'cliptools'
     for rel in app_sources(ROOT, platform_dir):
@@ -94,7 +95,7 @@ def prepare(work, platform_dir):
     from scripts.dependencies import toolchain_pin
     pin = f'    toolchain: "{toolchain_pin(ROOT)}"'
     replace(package, pin + "\n", "")
-    replace(package, ', source: .Blood', '', count=4)
+    replace(package, ', source: .Blood', '', count=9)
     replace(package, ', allow_callbacks: ["blood_ui_live_relayout_cb"]', '')
     packages = ", ".join(f'"{member}"' for member in members)
     workspace = 'Workspace {\n' + pin + '\n    members: [' + packages + '] }\n'

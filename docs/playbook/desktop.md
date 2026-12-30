@@ -1,7 +1,7 @@
 ---
 topic: cliptools 工具接入、跨平台验证与排障
 status: active
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-30
 review_interval: 1q
 ---
 
@@ -14,6 +14,20 @@ review_interval: 1q
 | 用当前记录做一次转换 | 参考 [ClipTool](../../ui/clip_tools.blood) 的识别和条目动作。识别失败不影响复制与回贴 | 原查询、选中记录、原草稿。多个动作同时适用时验证优先级，现有枚举一次只表达一种动作 |
 | 反复粘贴、编辑、复制结果 | 复用浮动面板。先验证独立进入是否真的高频 | 当前编辑位置、草稿。Esc 逐层返回，临时内容需明确采用才覆盖原稿 |
 | 对照 IDE 操作，等待网络结果或管理多个标签 | 参照 [API 工作区](../../ui/workspace.blood) 的独立窗口 | 切换应用后任务继续，重复唤起复用窗口，关闭时保护未保存内容 |
+
+## Blood 升级评审
+
+1. 记录原版本和目标版本，逐版检查 [Blood 发布说明](https://github.com/anomalyco/blood/releases)、迁移说明和公开 API 差异。缺少说明时对比对应标签的源码和测试，明确证据缺口。
+2. 对照项目实际调用点、兼容补丁、原生接口与锁文件，区分自动受益、可替换、暂时保留。记录对应文件和判断理由，尤其注意输入单位、大小上限、错误返回、性能与三端支持范围。
+3. 为候选替换先补边界用例，确认行为等价或说明有意改变的体验。移除重复逻辑时同步核对三端接口、构建及打包。独立记录版本升级和行为改动，方便单独回退。
+4. 运行共享检查和受影响平台回归，汇报实际命令、结果与未覆盖的场景。静态检查和模拟输入不能证明原生事件能到达应用。
+
+从 [0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) 到 [0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) 的评审示例
+
+- 标准滚动区域沿用官方控件。剪贴板与 API 历史按可见行渲染，使用 Blood 的滚轮输入和 `motion.WheelEase`。真机核对滚轮连续转动与反向、触控板小位移、首末页、展开行和键盘切换。macOS 与 Windows 另测 Option 或 Alt 加数字与当前行号一致，关闭列表后快捷键释放。
+- 预览使用 `ui.doc.LengthLimit` 和字素边界，分别验证字节预算和字素预算。保留项目的行宽估算与命中上下文，确认搜索摘要、请求预览不会修改复制原文和原始响应。
+- Windows 剪贴板按 PNG、DIBV5、DIB、JPEG 顺序读取，DIB 使用官方 `image.bmp_decode_dib`。用合成的带透明掩码、行填充、损坏数据验证。截图继续在原生表面裁剪和标注，两端统一检查整数像素边界，避免为 `image.crop` 往返复制全屏图像。
+- 本地 MCP 复用 `jsonrpc` 解析和 `mcp.Version`，保留历史握手、8 MiB 入站上限及初始化前禁止调用工具的约束。只用隔离目录验证请求保存和修订冲突。
 
 ## 顶栏能容纳多少
 
@@ -56,7 +70,7 @@ review_interval: 1q
 
 **认准源码。** 已提交时核对同一提交及额外改动。未提交时使用经核对的同一源码 ZIP 和 SHA-256，解压到新目录。单用 `git archive HEAD` 会漏掉本地改动，单用 `git diff` 会漏掉未跟踪文件。覆盖旧目录可能残留已删除的声明。不要复制 `.git`、`.blood`、`build`、应用数据或本机凭据。交接的是源码，各平台各自构建。
 
-先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.26、C++17 编译器、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
+先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.28、C++17 编译器、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
 
 | 范围 | macOS 和 Linux | Windows PowerShell |
 | --- | --- | --- |

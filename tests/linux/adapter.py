@@ -16,7 +16,8 @@ LOCK = (ROOT / "package.lock").read_text()
 class AdapterTest(unittest.TestCase):
     def test_dependency_drift(self):
         paths = native_workspace.locked_paths(LOCK)
-        self.assertEqual(len(paths), 12)
+        self.assertEqual(len(paths), 15)
+        self.assertTrue({"pkg/image", "pkg/jsonrpc", "pkg/mcp"} <= {path for _, path in paths})
         block = re.search(r"LockedDep\s*\{[^{}]*\}", LOCK)[0]
         for label, text in [
             ("missing", LOCK.replace(block, "")),
@@ -75,7 +76,7 @@ class AdapterTest(unittest.TestCase):
             self.assertNotIn("source: .Blood", (work / "cliptools/package.blood").read_text())
             self.assertIn("-DCT_GTK", (work / "cliptools/package.blood").read_text())
             self.assertNotIn("toolchain:", (work / "cliptools/package.blood").read_text())
-            self.assertIn('toolchain: "0.0.26"', (work / "workspace.blood").read_text())
+            self.assertIn('toolchain: "0.0.28"', (work / "workspace.blood").read_text())
             for rel in native_workspace.app_sources(ROOT, "linux"):
                 if rel == Path("platform/update.h"):
                     expected = (ROOT / rel).read_text().replace('#define CT_APP_VERSION ""',

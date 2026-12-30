@@ -38,8 +38,8 @@ pub extern service Platform {
     fn panel_reset_size() = "ct_panel_reset_size"
     fn panel_take_resized() -> u32 = "ct_panel_take_resized"
     fn panel_attach(host: u64) = "ct_panel_attach"
-    fn quick_slot() -> u32 = "ct_quick_slot"
-    fn panel_wheel(x: f32, y: f32, w: f32, h: f32) -> i32 = "ct_panel_wheel"
+    fn quick_slot(enabled: u32) -> u32 = "ct_quick_slot"
+
     fn record_key(enabled: u32, mut out: [u8]) -> u64 = "ct_record_key"
     fn editor_reading(enabled: u32) = "ct_editor_reading"
     fn editor_hide(index: u32) = "ct_editor_hide"
@@ -65,7 +65,7 @@ pub extern service Platform {
     fn clip_read_text(mut out: [u8]) -> u64 = "ct_clip_read_text"
     fn clip_read_format(which: i32, mut out: [u8]) -> u64 = "ct_clip_read_format"
     fn clip_read_files(mut out: [u8]) -> u64 = "ct_clip_read_files"
-    fn clip_read_png(mut out: [u8]) -> u64 = "ct_clip_read_png"
+
     fn decode_image_rgba(data: [u8], tw: u32, th: u32, mut out: [u8]) -> u64 = "ct_decode_image_rgba"
     fn image_dimensions(data: [u8]) -> u64 = "ct_image_dimensions"
     fn clip_is_concealed() -> u32 = "ct_clip_is_concealed"
@@ -142,16 +142,15 @@ priv fn clip_read_into_text() -> str needs { Platform } {
     raw.into_str_lossy()
 }
 
-priv fn clip_read_into_format(which: i32) -> str needs { Platform } {
-    let empty_buf = std.bytes.Bytes.zeroed(0u64)
-    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
+priv fn clip_format_bytes(which: i32) -> std.bytes.Bytes needs { Platform } {
+    let empty = std.bytes.Bytes.new()
+    let none: [u8] = empty.slice_mut(0u64, 0u64)
     let need = Platform.clip_read_format(which, mut none)
-    if need == 0u64 { return "" }
+    if need == 0u64 || (which >= 3i32 && need > 268435456u64) { return empty }
     let raw = std.bytes.Bytes.zeroed(need)
     let dst: [u8] = raw.slice_mut(0u64, need)
-    let got = Platform.clip_read_format(which, mut dst)
-    if got < need { raw.truncate(got) }
-    raw.into_str_lossy()
+    if Platform.clip_read_format(which, mut dst) != need { return empty }
+    raw
 }
 
 pub fn clipboard_text() -> str needs { Platform } {
@@ -159,11 +158,11 @@ pub fn clipboard_text() -> str needs { Platform } {
 }
 
 pub fn clipboard_html() -> str needs { Platform } {
-    clip_read_into_format(1i32)
+    clip_format_bytes(1i32).into_str_lossy()
 }
 
 pub fn clipboard_rtf() -> str needs { Platform } {
-    clip_read_into_format(2i32)
+    clip_format_bytes(2i32).into_str_lossy()
 }
 
 pub fn clipboard_files() -> Vec<str> needs { Platform } {
@@ -191,17 +190,30 @@ pub fn clipboard_files() -> Vec<str> needs { Platform } {
     files
 }
 
+// Raw DIB has no BMP file header. Decode the masks and row order before
+// storing the same PNG representation used by native paste and preview.
+priv fn clipboard_image_png(raw: [u8], dib: bool) -> Vec<u8> {
+    let caps = image.Caps { max_pixels: 67108864u64 }
+    try {
+        let decoded = if dib { image.bmp_decode_dib(raw, caps)? } else { image.decode(raw, caps)? }
+        image.png_encode(decoded)?
+    } catch {
+        image.Error.Malformed => []
+        image.Error.Unsupported => []
+        image.Error.PixelLimit { .. } => []
+    }
+}
+
 pub fn clipboard_png() -> Vec<u8> needs { Platform } {
-    let empty_buf = std.bytes.Bytes.zeroed(0u64)
-    let none: [u8] = empty_buf.slice_mut(0u64, 0u64)
-    let need = Platform.clip_read_png(mut none)
-    let result: Vec<u8> = []
-    if need == 0u64 { return result }
-    let raw = std.bytes.Bytes.zeroed(need)
-    let dst: [u8] = raw.slice_mut(0u64, need)
-    let got = Platform.clip_read_png(mut dst)
-    if got < need { raw.truncate(got) }
-    raw.into_vec()
+    // Native PNG first, then Windows DIBV5, DIB and finally JPEG.
+    for which in 3i32..7i32 {
+        let raw = clip_format_bytes(which)
+        if raw.len() == 0u64 { continue }
+        if which == 3i32 { return raw.into_vec() }
+        let png = clipboard_image_png(raw.view_of(), which != 6i32)
+        if !png.is_empty() { return png }
+    }
+    []
 }
 
 pub struct DecodedImage {

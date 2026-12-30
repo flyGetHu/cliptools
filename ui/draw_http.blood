@@ -241,20 +241,16 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let total = s.http_list_indices.len()
     let start = s.http_list_window_start
     let end = std.num.min(start + s.http_rows, total)
-    v.col("http_hist_list", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+    let at = history_window(s, false)
+    v.list("http_hist_list", ui.Box.fill(), at, { mut v =>
         if total == 0u64 {
             small_label(mut v, "http_hist_empty", if s.http_search.len > 0u64 { "没有匹配的请求" } else if favorites { key_hint(s.macos, "在历史中选择请求，按 Ctrl+P 收藏") } else { "发送请求后，记录会出现在这里" }, t)
         }
-        for i in start..end {
+        for i in at.first..at.end {
             draw_history_row(mut v, s.http_store.entries[s.http_list_indices[i]], i, s, t)
         }
     })
-    v.on_input(|move e| {
-        if e.kind is .Wheel { dy, .. } && dy != 0.0 {
-            return .Send(.HttpHistoryMove { delta: if dy > 0.0 { 1i64 } else { -1i64 } })
-        }
-        .Pass
-    })
+    history_input(mut v, false)
     v.row("http_hist_pager", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }, { mut v =>
         small_label(mut v, "http_hist_hint", key_hint(s.macos, "↑ ↓  选择    Enter  载入    Ctrl+P  收藏"), t)
         v.spacer("http_hist_pager_gap", .Fill, .Fixed { pt: 1.0 })

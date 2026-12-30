@@ -70,6 +70,7 @@ pub enum Msg {
     Project { action: ProjectMsg }
     Work { action: WorkMsg }
     HttpListMode { mode: u64 }
+    HistoryWheel { clipboard: bool, dy: f32, precise: bool }
     HttpHistoryMove { delta: i64 }
     HttpHistoryPage { delta: i64 }
     HttpHistoryLoad { id: i64 }
@@ -249,6 +250,7 @@ pub struct State {
     pub clip_category: cliptools.HistoryCategory = .All,
     pub clip_before_favorites: ClipPosition = ClipPosition {},
     pub clip_entries: Vec<cliptools.ClipboardEntry> = [],
+    pub history_scroll: HistoryScroll = HistoryScroll {},
     pub clip_window_start: u64 = 0u64,
     pub clip_rows: u64 = 9u64,
     pub clip_counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
@@ -451,6 +453,7 @@ pub fn refresh_clipboard_select_first(mut s: State) {
 }
 
 priv fn refresh_clipboard_at(mut s: State, selected: i64, first: u64) {
+    if s.history_scroll.clipboard { s.history_scroll = HistoryScroll {} }
     s.clip_multi = []
     s.last_click_id = 0i64
     s.clip_selected = selected

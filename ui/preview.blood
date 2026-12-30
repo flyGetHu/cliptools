@@ -36,7 +36,12 @@ priv fn row_title(entry: cliptools.ClipboardEntry, text: str, query: str, limit:
 
 priv fn display_cells(text: str) -> u64 {
     let cells = 0u64
-    for ch in std.text.chars(text) { cells += if ch < 128u32 { 1u64 } else { 2u64 } }
+    let at = 0u64
+    while at < text.len {
+        let next = std.text.next_grapheme(text, at)
+        cells += if next == at + 1u64 { 1u64 } else { 2u64 }
+        at = next
+    }
     cells
 }
 
@@ -66,10 +71,15 @@ priv fn preview_prefix(text: str, limit: u64) -> str {
 priv fn fit_line(text: str, limit: u64) -> str {
     let units = 0u64
     let end = 0u64
-    for ch in std.text.chars(text) {
-        units += if ch < 128u32 { 1u64 } else { 2u64 }
-        if units > limit { return one_line(text, end) }
-        end += 1u64
+    while end < text.len {
+        let next = std.text.next_grapheme(text, end)
+        units += if next == end + 1u64 { 1u64 } else { 2u64 }
+        if units > limit {
+            let line = text[0u64..end].clone()
+            line.push("…")
+            return line
+        }
+        end = next
     }
     text.clone()
 }
@@ -85,18 +95,15 @@ pub fn search_window(text: str, query: str, max_chars: u64, before: u64) -> Opti
 
 pub fn one_line(text: str, max_chars: u64) -> str {
     let out = ""
-    let count = 0u64
-    for c in std.text.chars(text) {
-        if count >= max_chars {
-            out.push("…")
-            break
-        }
+    let budget = ui.doc.LengthLimit { unit: .Graphemes, max: max_chars }
+    let end = budget.fit_prefix(text)
+    for c in std.text.chars(text[0u64..end]) {
         if c == 10u32 || c == 13u32 || c == 9u32 {
             out.push(" ")
         } else {
             out.push_scalar(c)
         }
-        count += 1u64
     }
+    if end < text.len { out.push("…") }
     out
 }

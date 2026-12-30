@@ -12,8 +12,7 @@ static NSURL *sizeURL;
 static NSSize dimensions;
 static NSRect savedFrame;
 static BOOL workspace, resized, recording, zoomed, shown;
-static NSRect listRect;
-static double wheel;
+static BOOL slotsEnabled;
 static NSString *recorded;
 static uint32_t quickSlot;
 static uint64_t workspaceHost;
@@ -99,19 +98,12 @@ static void record(NSEvent *event, NSEventModifierFlags flags) {
             if (!event.isARepeat) record(event, flags);
             return nil;
         }
-        if (!NSIsEmptyRect(listRect) && flags == NSEventModifierFlagOption) {
+        if (slotsEnabled && flags == NSEventModifierFlagOption) {
             NSString *name = [keyCodes() allKeysForObject:@(event.keyCode)].firstObject;
             if (name.integerValue >= 1 && name.integerValue <= 9) {
                 if (!event.isARepeat) quickSlot = name.intValue;
                 return nil;
             }
-        }
-    } else if (event.type == NSEventTypeScrollWheel && !NSIsEmptyRect(listRect)) {
-        NSPoint p = [canvas convertPoint:event.locationInWindow fromView:nil];
-        if (!canvas.isFlipped) p.y = NSHeight(canvas.bounds) - p.y;
-        if (NSPointInRect(p, listRect)) {
-            wheel -= event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 40.0 : 1.0);
-            return nil;
         }
     } else if (workspaceHost && secondaryUp && event.type == secondaryUp) {
         NSPoint p = [canvas convertPoint:event.locationInWindow fromView:nil];
@@ -149,18 +141,11 @@ uint64_t ct_record_key(uint32_t enabled, uint8_t *out, uint64_t cap) {
     }
 }
 
-int32_t ct_panel_wheel(float x, float y, float w, float h) {
-    listRect = NSMakeRect(x, y, w, h);
-    if (NSIsEmptyRect(listRect)) wheel = 0;
-    int32_t lines = (int32_t)trunc(wheel);
-    wheel -= lines;
-    return lines;
-}
-
-uint32_t ct_quick_slot(void) {
+uint32_t ct_quick_slot(uint32_t enabled) {
+    slotsEnabled = enabled != 0;
     uint32_t slot = quickSlot;
     quickSlot = 0;
-    return slot;
+    return slotsEnabled ? slot : 0;
 }
 
 void ct_panel_size_init(const uint8_t *dir, uint64_t len) {

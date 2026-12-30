@@ -68,7 +68,8 @@ static int shotVectors(void *context, const Shot *s, unsigned start, unsigned en
     return 1;
 }
 static CGImageRef shotImage(const Shot *s, CGImageRef image, unsigned end) {
-    if (!image || !s->selected || !shot_valid(s->crop.w,s->crop.h)) return NULL;
+    if (!image || !shot_crop_valid(s) || CGImageGetWidth(image)!=(size_t)s->iw ||
+        CGImageGetHeight(image)!=(size_t)s->ih) return NULL;
     CGImageRef part=CGImageCreateWithImageInRect(image,frameOf(s->crop));
     if (!part) return NULL;
     if (end) {

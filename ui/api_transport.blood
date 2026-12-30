@@ -99,7 +99,7 @@ priv fn socket_event(mut s: State, event: str) {
     let history = "${label}    ${text}\n\n"
     history.push(row.body)
     if history.len > WS_LOG_LIMIT {
-        let end = history.floor_char_boundary(WS_LOG_LIMIT)
+        let end = cliptools.preview_bytes(history, WS_LOG_LIMIT)
         row.body = history[0u64..end].clone()
         row.body.push("\n… 更早的消息已省略")
     } else { row.body = history }
@@ -171,7 +171,7 @@ priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Pl
             s.api.result = if s.work.changed_in_flight { PREVIOUS_RESPONSE }
                 else { display_check(s.api.sent_status, s.api.sent_text, s.api.sent_json, resp) }
             s.http_pretty = if !resp.is_binary && resp.body.len > VIEW_LIMIT {
-                .Some(resp.body[0u64..resp.body.floor_char_boundary(VIEW_LIMIT)].clone())
+                .Some(resp.body[0u64..cliptools.preview_bytes(resp.body, VIEW_LIMIT)].clone())
             } else { response_preview(resp) }
             s.http_raw = false
             s.http_response = .Some(resp)

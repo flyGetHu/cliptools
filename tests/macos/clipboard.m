@@ -75,10 +75,10 @@ static void checkFiles(void) {
 static void checkImage(void) {
     assert(ct_clip_write_png(ct_icon_png_64, sizeof ct_icon_png_64));
     assert(ct_clip_begin_capture());
-    size_t n = ct_clip_read_png(NULL, 0);
+    size_t n = ct_clip_read_format(CT_PNG, NULL, 0);
     assert(n > 0);
     NSMutableData *copy = [NSMutableData dataWithLength:n];
-    assert(ct_clip_read_png(copy.mutableBytes, n) == n);
+    assert(ct_clip_read_format(CT_PNG, copy.mutableBytes, n) == n);
     ct_clip_end_capture();
     assert(ct_image_dimensions(copy.bytes, n) == (64ULL << 32 | 64));
     uint8_t rgba[32 * 32 * 4];

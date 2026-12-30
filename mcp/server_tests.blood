@@ -136,3 +136,21 @@ test "Agent cannot disable TLS validation, set local proto files or smuggle unsa
         assert cliptools.http.load_library(dir)?.entries.is_empty()
     }
 }
+
+test "RPC rejects malformed IDs, keeps old handshakes and gates modern requests" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
+        let phase = Phase.Initial
+        let old = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#
+        assert handle(mut phase, "", old).contains("2024-11-05")
+        let invalid = r#"{"jsonrpc":"2.0","id":true,"method":"notifications/initialized"}"#
+        assert handle(mut phase, "", invalid).contains("-32600")
+        assert phase == .Negotiating
+        let modern = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}"#
+        phase = .Initial
+        assert handle(mut phase, "", modern).contains("2025-11-25")
+        let early = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#
+        assert handle(mut phase, "", early).contains("-32600")
+        let bad = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":[]}"#
+        assert handle(mut phase, "", bad).contains("-32602")
+    }
+}

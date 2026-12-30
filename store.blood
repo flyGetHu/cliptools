@@ -46,23 +46,21 @@ priv fn needs_unicode_case(text: str, query: str) -> bool {
     false
 }
 
+pub fn preview_bytes(text: str, limit: u64) -> u64 {
+    let budget = ui.doc.LengthLimit { unit: .Bytes, max: limit }
+    budget.fit_prefix(text)
+}
+
 /// Copy just the visible context without walking the whole prefix again.
 pub fn excerpt(text: str, at: u64, before: u64, limit: u64) -> str {
     if text.len <= limit { return text.clone() }
-    let lo = text.floor_char_boundary(at)
+    let lo = ui.doc.snap(text, at, .Before)
     for _ in 0u64..before {
         if lo == 0u64 { break }
-        lo = text.floor_char_boundary(lo - 1u64)
+        lo = std.text.prev_grapheme(text, lo)
     }
-    let hi = lo
-    if std.text.is_ascii(text) {
-        hi += std.num.min(limit, text.len - lo)
-    } else {
-        for _ in 0u64..limit {
-            if hi == text.len { break }
-            hi += std.text.decode_char(text, hi).len
-        }
-    }
+    let budget = ui.doc.LengthLimit { unit: .Graphemes, max: limit }
+    let hi = lo + budget.fit_prefix(text[lo..text.len])
     let out = if lo > 0u64 { "…" } else { "" }
     out.push(text[lo..hi])
     if hi < text.len { out.push("…") }
@@ -81,7 +79,7 @@ priv fn preview_entry(entry: ClipboardEntry, at: u64) -> ClipboardEntry {
     if entry.text is .Some(text) {
         if at > 156u64 && text.len > PREVIEW_CHARS {
             // Preserve the start of long search hits as well as the match.
-            let head = text.floor_char_boundary(96u64)
+            let head = preview_bytes(text, 96u64)
             let tail = excerpt(text, at, 60u64, PREVIEW_CHARS - head)
             result.text = .Some("${text[0u64..head]}${tail}")
         } else {

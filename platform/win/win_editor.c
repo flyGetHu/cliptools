@@ -46,8 +46,7 @@ void ct_editor_diff_marks(const uint8_t *lines, uint64_t len) {
 
 static HWND panel;
 static WNDPROC host_proc;
-static RECT wheel_area;
-static int wheel_delta;
+static BOOL slots_enabled;
 static UINT quick_slot;
 static BOOL recording;
 static char recorded[80];
@@ -229,17 +228,12 @@ static LRESULT CALLBACK panel_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (m==WM_CHAR || m==WM_SYSCHAR) return 0;
     }
     // The window host emits character shortcuts only with Ctrl or Win.
-    if (!IsRectEmpty(&wheel_area) && m==WM_SYSKEYDOWN && down(VK_MENU) &&
+    if (slots_enabled && m==WM_SYSKEYDOWN && down(VK_MENU) &&
         !down(VK_CONTROL) && !down(VK_SHIFT) && wp>='1' && wp<='9') {
         if (!(lp & (1L<<30))) quick_slot=(UINT)(wp-'0');
         return 0;
     }
-    if (m==WM_SYSCHAR && wp>='1' && wp<='9' && !IsRectEmpty(&wheel_area)) return 0;
-    if (m==WM_MOUSEWHEEL) {
-        POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        ScreenToClient(h,&pt);
-        if (PtInRect(&wheel_area,pt)) { wheel_delta -= GET_WHEEL_DELTA_WPARAM(wp); return 0; }
-    }
+    if (m==WM_SYSCHAR && wp>='1' && wp<='9' && slots_enabled) return 0;
     return CallWindowProcW(host_proc,h,m,wp,lp);
 }
 extern HWND ct_panel_window(void);
@@ -260,17 +254,11 @@ static RECT pixels(float x,float y,float w,float h) {
     RECT r={(LONG)(x*k+.5f),(LONG)(y*k+.5f),(LONG)((x+w)*k+.5f),(LONG)((y+h)*k+.5f)};
     return r;
 }
-uint32_t ct_quick_slot(void) {
+uint32_t ct_quick_slot(uint32_t enabled) {
+    slots_enabled=enabled!=0;
     UINT slot=quick_slot;
     quick_slot=0;
-    return slot;
-}
-int32_t ct_panel_wheel(float x,float y,float w,float h) {
-    wheel_area=pixels(x,y,w,h);
-    if (!w) wheel_delta=0;
-    int lines=wheel_delta/WHEEL_DELTA;
-    wheel_delta%=WHEEL_DELTA;
-    return lines;
+    return slots_enabled ? slot : 0;
 }
 uint64_t ct_record_key(uint32_t enabled,uint8_t *out,uint64_t cap) {
     recording=enabled;
