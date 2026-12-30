@@ -38,7 +38,7 @@ python3 scripts/sync_skills.py --check
 
 ### macOS
 
-目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.26、Xcode Command Line Tools 16.3 或更高版本。项目依赖沿用 `package.lock`。
+目标为 Apple Silicon、macOS 15 及以上。开发需要 Blood 0.0.26、Xcode Command Line Tools 16.3 或更高版本。项目依赖沿用 `package.lock`。 CI 在 macOS 26 上构建和测试，核对两个可执行文件的最低系统版本。
 
 ```sh
 python3 scripts/verify.py

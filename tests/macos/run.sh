@@ -31,6 +31,10 @@ with_account blood env BLOOD_NO_VERDICT_CACHE=1 blood test --fail-fast
 
 if [[ "${1:-}" == --shared ]]; then exit 0; fi
 bash installer/macos/build-app.sh
+for binary in build/cliptools.app/Contents/{MacOS/cliptools,Helpers/cliptools-update}; do
+    xcrun vtool -show-build "$binary" | tee "$tmp/target"
+    grep -Eq "minos (1[0-4]\.|15\.0(\.0)?$)" "$tmp/target"
+done
 python3 scripts/build.py check
 contents=build/cliptools.app/Contents
 # A binary extracted from a signed .app loses the Info.plist and resource seal

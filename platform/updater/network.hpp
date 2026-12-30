@@ -62,7 +62,7 @@ inline void request(const string &url, Response &response) {
                                 nullptr,&response.status,&len,nullptr));
     if (response.status == 200) {
         char buf[32768];
-        DWORD n;
+        DWORD n = 0;
         auto start = GetTickCount64();
         for (;;) {
             require(GetTickCount64()-start < 180000 && WinHttpReadData(req.h,buf,sizeof buf,&n));

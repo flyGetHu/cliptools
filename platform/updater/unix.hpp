@@ -66,7 +66,7 @@ inline pid_t spawn(std::vector<string> args, const Path &output = {}) {
     argv.push_back(nullptr);
     posix_spawn_file_actions_t actions;
     require(!posix_spawn_file_actions_init(&actions));
-    pid_t child;
+    pid_t child = -1;
     bool ok = !posix_spawn_file_actions_addopen(&actions,0,"/dev/null",O_RDONLY,0) &&
         !posix_spawn_file_actions_addopen(&actions,1,output.empty()?"/dev/null":output.c_str(),
                                           output.empty()?O_WRONLY:O_WRONLY|O_CREAT|O_EXCL,0700) &&
