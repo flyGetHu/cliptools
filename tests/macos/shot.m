@@ -11,7 +11,7 @@ void ct_mac_notice(NSString *text) { (void)text; assert(0); }
 
 static CGImageRef sample(int w, int h) {
     CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
     assert(ctx);
     CGContextSetRGBFillColor(ctx,0,0,1,1);
@@ -101,7 +101,7 @@ static void checkMosaicPreview(CTShotView *view) {
     ShotRect r=sh_display(s);
     uint8_t data[120*200*4];
     CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx=CGBitmapContextCreate(data,200,120,8,200*4,space,kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx=CGBitmapContextCreate(data,200,120,8,200*4,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
     assert(ctx);
     CGContextTranslateCTM(ctx,-r.x,120+r.y);
