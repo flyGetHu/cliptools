@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +52,11 @@ def sign_mac_app(app, identity):
 
 
 def toolchain(system):
-    tools = {"blood": output("blood", "--version"), "cxx": output("clang++" if system != "Linux" else "c++", "--version").splitlines()[0],
+    if system == "Windows":
+        cxx = artifacts.digest(Path(shutil.which("cl.exe") or "cl.exe"))
+    else:
+        cxx = output("clang++" if system == "Darwin" else "c++", "--version").splitlines()[0]
+    tools = {"blood": output("blood", "--version"), "cxx": cxx,
              "python": platform.python_version()}
     if system == "Darwin":
         tools["mac_sign_identity"] = mac_sign_identity()
@@ -68,12 +73,19 @@ def build_helper(system, stage, test=False):
     # 0.2.40 on Linux extracts only these two exact archive paths.
     name = {"Linux": "cliptools-grpc", "Windows": "cliptools-update.exe", "Darwin": "cliptools-update"}[system]
     helper = stage / name
-    libs = {"Linux": ["-lcurl", "-lcrypto"], "Darwin": ["-lcurl"],
-            "Windows": ["-lwinhttp", "-lbcrypt", "-lole32", "-D_WIN32_WINNT=0x0a00"]}[system]
-    compiler = "c++" if system == "Linux" else "clang++"
-    run(compiler, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-        "-DCT_TEST" if test else "-DCT_RELEASE", f"-DCT_VERSION={artifacts.version(ROOT)}",
-        ROOT / "platform/updater/main.cpp", "-o", helper, *libs, cwd=stage)
+    source = ROOT / "platform/updater/main.cpp"
+    flags = ["-DCT_TEST"] if test else []
+    flags.append(f"-DCT_VERSION={artifacts.version(ROOT)}")
+    if system == "Windows":
+        # Use the compiler paired with the installed MSVC STL and embed its runtime.
+        with tempfile.TemporaryDirectory(dir=stage) as tmp:
+            run("cl.exe", "/nologo", "/std:c++17", "/EHsc", "/MT", "/O2", "/W4", "/utf-8",
+                "/D_WIN32_WINNT=0x0a00", *flags, source, f"/Fe:{helper}",
+                "winhttp.lib", "bcrypt.lib", "ole32.lib", cwd=tmp)
+    else:
+        libs = ["-lcurl", "-lcrypto"] if system == "Linux" else ["-lcurl"]
+        run("c++" if system == "Linux" else "clang++", "-std=c++17", "-O2", "-Wall", "-Wextra",
+            "-Werror", *flags, source, "-o", helper, *libs, cwd=stage)
     return helper
 
 

@@ -169,7 +169,7 @@ int main(int argc, const char **argv) {
         test_tls(@(argv[3]));
         ct_http_shutdown();
         ct_ws_shutdown();
-        assert(logCount >= 4);
+        assert(logCount >= 6);
     }
     return 0;
 }

@@ -1,4 +1,4 @@
-"""Publish the two cliptools user skills to this account's Codex installation."""
+"""Publish the cliptools HTTP skill to this account's Codex installation."""
 
 import argparse
 import hashlib
