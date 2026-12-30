@@ -116,9 +116,11 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
         if project.is_empty() { project = owner.clone(); suite.environment = env.clone() }
         else if owner != project { suite.environment = "各项目当前环境" }
         let method = item.request.method
-        let needs_expectation = method != "WS" && !(item.request.body_type is .Multipart) && !item.request.insecure &&
+        let retired = std.text.ascii_upper_str(method) == "GRPC"
+        let needs_expectation = !retired && method != "WS" && !(item.request.body_type is .Multipart) && !item.request.insecure &&
             item.expect_status.is_empty() && item.expect_text.is_empty() && item.json_check.path.is_empty()
-        let manual = if method == "WS" { "需手动连接" }
+        let manual = if retired { "旧版协议已停止支持" }
+            else if method == "WS" { "需手动连接" }
             else if item.request.body_type is .Multipart { "需手动选文件" }
             else if needs_expectation { "未设置预期结果" }
             else if item.request.insecure { "已关闭证书校验，请单独发送" }
