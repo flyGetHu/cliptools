@@ -1,0 +1,255 @@
+namespace cliptools.ui
+
+priv const VIEW_LIMIT: u64 = 262144u64
+priv const NODE_PAGE: u64 = 32u64
+
+@derive(Copy)
+pub enum InspectMsg {
+    Image
+    Request
+    Response
+    Close
+    Child { index: u64 }
+    Parent
+    Page { offset: u64 }
+    Compare
+    Copy { kind: u64 }
+    Full
+}
+
+pub struct Inspector {
+    pub open: bool = false
+    pub pending: bool = false
+    pub title: str = ""
+    pub text: str = ""
+    pub tree: Option<cliptools.json.Value> = .None
+    pub route: Vec<u64> = []
+    pub offset: u64 = 0u64
+    pub compare: bool = false
+    pub copied: bool = false
+}
+
+priv fn preview_request(s: State) -> str {
+    let scope = active_scope(s.api)
+    let template = http_request_from_state(s)
+    apply_defaults(mut template, scope)
+    let vars = scope.vars
+    let missing = cliptools.http.missing_variables(template, vars)
+    if !missing.is_empty() { return "缺少环境变量    ${missing[0]}    共 ${missing.len()} 项" }
+    for row in mut vars {
+        if sensitive_name(row.name) { row.value = "••••" }
+    }
+    let req = cliptools.http.resolve_request(template, vars) ?? return "无法展开变量，请检查环境配置"
+    let env = if env_index(s.api) is .Some(i) { s.api.library.envs[i].name.clone() } else { "未选择" }
+    let target = case_target(req.url, [])
+    let summary = request_summary(cliptools.http.SavedRequest { request: req.clone() }, env)
+    "${req.method}    ${target}\n\n${summary}"
+}
+
+priv fn inspect_diff(before: str, after: str) -> str {
+    if before == after { return "响应正文相同" }
+    let result = ""
+    if before.len + after.len <= 65536u64 {
+        try {
+            let report = cliptools.json.diff(before, after)?
+            if report.same { return "JSON 内容相同" }
+            for item in report.items {
+                result.push("${one_line(item.path, 100u64)}    ${one_line(item.before, 120u64)}  →  ${one_line(item.after, 120u64)}\n")
+                if result.len > 8192u64 { result.push("… 已省略后续差异"); break }
+            }
+            return result
+        } catch { cliptools.json.Error { .. } => return text_difference(before, after) }
+    }
+    text_difference(before, after)
+}
+
+priv fn text_difference(before: str, after: str) -> str {
+    let i = 0u64
+    let a = std.bytes.of_str(before)
+    let b = std.bytes.of_str(after)
+    while i < before.len && i < after.len && a[i] == b[i] { i += 1u64 }
+    let start = before.floor_char_boundary(i)
+    let old = one_line(before[start..before.len], 180u64)
+    let new = one_line(after[start..after.len], 180u64)
+    "首个差异在字节偏移 ${i}\n\n上次    ${old}\n本次    ${new}"
+}
+
+priv fn binary_prefix(bytes: [u8]) -> str {
+    let digits = "0123456789ABCDEF"
+    let text = "十六进制预览（最多 256 字节）\n"
+    for i in 0u64..std.num.min(bytes.len, 256u64) {
+        let hi = bytes[i].to_u64() / 16u64
+        let lo = bytes[i].to_u64() % 16u64
+        if i % 16u64 == 0u64 { text.push("\n") }
+        text.push(digits[hi..hi + 1u64])
+        text.push(digits[lo..lo + 1u64])
+        text.push("  ")
+    }
+    text
+}
+
+priv fn response_inspector(r: cliptools.http.HttpResponse, before: str) -> Inspector {
+    let view = Inspector { open: true, title: "响应正文" }
+    if r.is_binary { view.text = binary_prefix(r.original); return view }
+    if r.truncated || r.body.len > VIEW_LIMIT { view.text = "内容过大或已截断，请返回查看原文"; return view }
+    view.compare = !before.is_empty()
+    try {
+        view.tree = .Some(cliptools.json.parse(r.body)?)
+        view.title = "JSON 结构"
+    } catch {
+        cliptools.json.Error { .. } => {
+            view.title = "源码预览"
+            view.text = r.body[0u64..r.body.floor_char_boundary(std.num.min(r.body.len, 8192u64))].clone()
+            if view.text.len < r.body.len { view.text.push("\n… 返回查看原文") }
+        }
+    }
+    view
+}
+
+priv fn inspect_action(mut s: State, action: InspectMsg) {
+    s.inspector.copied = false
+    match action {
+        .Image => s.image_view = .Some(ImageViewer { response: true })
+        .Request => {
+            if !s.http_sending && !s.http_pending_send { s.inspector.pending = true }
+        }
+        .Close => s.inspector = Inspector {}
+        .Full => s.positions.full = true
+        .Response => {
+            if s.http_response is .Some(r) { s.inspector = response_inspector(r, s.previous_body) }
+        }
+        .Compare => {
+            if s.inspector.compare && s.http_response is .Some(r) {
+                s.inspector = Inspector { open: true, title: "上次 → 本次", text: inspect_diff(s.previous_body, r.body) }
+            }
+        }
+        .Child { index } => { s.inspector.route.push(index); s.inspector.offset = 0u64 }
+        .Parent => {
+            let index = s.inspector.route.pop() ?? return
+            s.inspector.offset = index / NODE_PAGE * NODE_PAGE
+        }
+        .Page { offset } => s.inspector.offset = offset
+        .Copy { kind } => {
+            if s.inspector.tree is .Some(root) {
+                s.pending_copy_text = selected_json(root, s.inspector.route, 0u64, "$", kind)
+                s.pending_copy_concealed = !s.linux && s.pending_copy_text.is_some()
+                s.inspector.copied = s.pending_copy_text.is_some()
+            }
+        }
+    }
+}
+
+priv fn selected_json(node: cliptools.json.Value, route: [u64], depth: u64, path: str, kind: u64) -> Option<str> {
+    if depth == route.len {
+        if kind == 0u64 { return .Some(path.clone()) }
+        if kind == 1u64 && node is .Str { value } { return .Some(value.clone()) }
+        return .Some(cliptools.json.format_compact(node))
+    }
+    let i = route[depth]
+    match node {
+        .Object { fields } => if i < fields.len() {
+            return selected_json(fields[i].value, route, depth + 1u64, cliptools.json.field_path(path, fields[i].key), kind)
+        }
+        .Array { items } => if i < items.len() {
+            return selected_json(items[i], route, depth + 1u64, "${path}[${i}]", kind)
+        }
+        _ => ()
+    }
+    .None
+}
+
+priv fn node_label(node: cliptools.json.Value) -> str {
+    match node {
+        .Object { fields } => "对象  ·  ${fields.len()} 项"
+        .Array { items } => "数组  ·  ${items.len()} 项"
+        .Str { value } => one_line(value, 96u64)
+        _ => one_line(cliptools.json.format_compact(node), 96u64)
+    }
+}
+
+priv fn inspect_button(mut v: ui.View<Msg>, s: State, key: str, label: str, action: InspectMsg) {
+    action_button(mut v, key, label, .Secondary, false, .Inspect { action }, s.dark_mode)
+}
+
+priv fn draw_node(mut v: ui.View<Msg>, s: State, t: ui.Theme, node: cliptools.json.Value, depth: u64, path: str) {
+    if depth < s.inspector.route.len() {
+        let i = s.inspector.route[depth]
+        match node {
+            .Object { fields } => if i < fields.len() { draw_node(mut v, s, t, fields[i].value, depth + 1u64, cliptools.json.field_path(path, fields[i].key)) }
+            .Array { items } => if i < items.len() { draw_node(mut v, s, t, items[i], depth + 1u64, "${path}[${i}]") }
+            _ => ()
+        }
+        return
+    }
+    let count = match node {
+        .Object { fields } => fields.len()
+        .Array { items } => items.len()
+        _ => 0u64
+    }
+    let start = std.num.min(s.inspector.offset, count)
+    let end = std.num.min(count, start + NODE_PAGE)
+    v.row("path", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
+        if depth > 0u64 { inspect_button(mut v, s, "parent", "上一级", .Parent) }
+        let st = text_style(mut v, t.text, 14.0, s.mono_face)
+        v.text_box("label", one_line(path, 96u64), .Fill, .Fixed { pt: 23.0 }, st)
+        inspect_button(mut v, s, "path", "复制路径", .Copy { kind: 0u64 })
+        inspect_button(mut v, s, "value", "复制值", .Copy { kind: 1u64 })
+        inspect_button(mut v, s, "node", "复制 JSON", .Copy { kind: 2u64 })
+    })
+    if count > NODE_PAGE {
+        v.row("pages", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+            if start >= NODE_PAGE { inspect_button(mut v, s, "prev", "上一页", .Page { offset: start - NODE_PAGE }) }
+            small_label(mut v, "page", "${start + 1u64}–${end} / ${count}", t)
+            if end < count { inspect_button(mut v, s, "next", "下一页", .Page { offset: end }) }
+        })
+    }
+    v.scroll("nodes", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+        let st = text_style(mut v, t.text, 14.0, s.mono_face)
+        if count == 0u64 { v.text("leaf", node_label(node), st) }
+        for i in start..end {
+            let key = match node { .Object { fields } => one_line(fields[i].key, 26u64), _ => "[${i}]" }
+            let value = match node {
+                .Object { fields } => node_label(fields[i].value)
+                .Array { items } => node_label(items[i])
+                _ => ""
+            }
+            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 10.0, h: .Fixed { pt: 38.0 } }, { mut v =>
+                inspect_button(mut v, s, "select", "›  ${key}", .Child { index: i })
+                v.text_box("value", value, .Fill, .Fixed { pt: 22.0 }, st)
+            })
+        }
+    })
+}
+
+priv fn draw_inspector(mut v: ui.View<Msg>, s: State) {
+    let t = panel_theme(s.dark_mode)
+    let bg = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
+    v.key(ui.KeyIn.Escape, ui.Mods {}, .Inspect { action: .Close })
+    v.col("inspect", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(18.0, 16.0), gap: 12.0, style: bg }, { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, { mut v =>
+            section_label(mut v, "title", s.inspector.title, t)
+            v.spacer("space", .Fill, .Hug)
+            if s.inspector.copied { small_label(mut v, "copied", "已复制", t) }
+            if s.inspector.compare { inspect_button(mut v, s, "compare", "对比上次", .Compare) }
+            inspect_button(mut v, s, "close", "返回  Esc", .Close)
+        })
+        if s.inspector.tree is .Some(root) { draw_node(mut v, s, t, root, 0u64, "$") }
+        else {
+            v.scroll("details", ui.Box { w: .Fill, h: .Fill }, { mut v =>
+                let st = text_style(mut v, t.text, 14.0, s.mono_face)
+                v.text("text", s.inspector.text, st)
+            })
+        }
+    })
+}
+
+priv fn limit_response(s: State, r: cliptools.http.HttpResponse) -> bool {
+    s.http_method != "WS" && !r.is_binary && !s.http_show_headers && !s.positions.full && !s.resp_finding && r.body.len > VIEW_LIMIT
+}
+
+priv fn raster_response(r: cliptools.http.HttpResponse) -> bool {
+    if !r.is_binary || r.truncated || r.original.len() < 8u64 || r.original.len() > 8388608u64 { return false }
+    let b = r.original
+    (b[0] == 137u8 && b[1] == 80u8 && b[2] == 78u8 && b[3] == 71u8) ||
+        (b[0] == 255u8 && b[1] == 216u8 && b[2] == 255u8)
+}

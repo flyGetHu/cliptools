@@ -103,6 +103,7 @@ priv fn tab_list_row(mut v: ui.View<Msg>, s: State, index: u64, highlighted: boo
                 v.text_box("path", fit_line(tab.detail, 53u64), .Fill, .Fixed { pt: 16.0 }, muted)
             }
         })
+        action_button(mut v, "pin", if index < s.tabs.pinned { "取消固定" } else { "固定" }, .Ghost, false, .WorkTab { action: .Pin { index } }, s.dark_mode)
         if tab.dirty { small_label(mut v, "modified", "未保存", t) }
         if current { icon(mut v, .Check, accent_ink(s.dark_mode)) }
     })
@@ -146,7 +147,7 @@ priv fn draw_tab_menu(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         .Pass
     })
     v.row("actions", ui.Box { gap: 8.0, align: .Center }, { mut v =>
-        let hint = if filtered { "关闭其他保留当前 #${s.tabs.active + 1u64}，全部关闭含未匹配项" } else { "↑ ↓ 选择    Enter 切换" }
+        let hint = if s.tabs.pinned > 0u64 { "关闭其他保留当前与固定项" } else if filtered { "关闭其他保留当前 #${s.tabs.active + 1u64}，全部关闭含未匹配项" } else { "↑ ↓ 选择    Enter 切换" }
         small_label(mut v, "hint", hint, t)
         v.spacer("gap", .Fill, .Hug)
         action_button(mut v, "others", "关闭其他", .Secondary, s.tabs.others.is_empty(),
@@ -161,7 +162,7 @@ priv fn draw_close_prompt(mut v: ui.View<Msg>, s: State, t: ui.Theme, target: Ta
     let dirty = unsaved_count(s, target)
     let heading = match target {
         .One { .. } => "关闭未保存的标签？"
-        .Others => "关闭其他 $count 个标签？"
+        .Others => "关闭其他未固定的标签？"
         .All => "关闭全部 ${count + 1u64} 个标签？"
     }
     let title = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)

@@ -118,12 +118,26 @@ static gboolean clicked(GtkWidget *, GdkEventButton *, gpointer data) {
     return FALSE;
 }
 
+static bool json_assist;
+void ct_editor_json(uint32_t enabled) { json_assist = enabled != 0; }
+
 static gboolean key_pressed(GtkWidget *, GdkEventKey *event, gpointer data) {
     Pane *p = data;
     guint key = gdk_keyval_to_lower(event->keyval);
     bool ctrl = event->state & GDK_CONTROL_MASK;
     bool shift = event->state & GDK_SHIFT_MASK;
     if (event->state & (GDK_MOD1_MASK | GDK_SUPER_MASK)) return FALSE;
+    if (!ctrl && json_assist && p == &panes[BODY] && (key == '{' || key == '[') &&
+        !gtk_text_buffer_get_has_selection(p->buffer)) {
+        GtkTextIter caret;
+        gtk_text_buffer_begin_user_action(p->buffer);
+        gtk_text_buffer_insert_at_cursor(p->buffer, key == '{' ? "{}" : "[]", 2);
+        gtk_text_buffer_get_iter_at_mark(p->buffer, &caret, gtk_text_buffer_get_insert(p->buffer));
+        gtk_text_iter_backward_char(&caret);
+        gtk_text_buffer_place_cursor(p->buffer, &caret);
+        gtk_text_buffer_end_user_action(p->buffer);
+        return TRUE;
+    }
     if (ctrl && p->buffer && p != &panes[PREVIEW] && (key == 'z' || key == 'y')) {
         GtkSourceBuffer *buf = GTK_SOURCE_BUFFER(p->buffer);
         if (shift || key == 'y') {
@@ -333,7 +347,23 @@ void ct_editor_set(uint32_t index, uint32_t reset, const uint8_t *data, uint64_t
     g_free(text);
 }
 
-uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
+// Position tokens stay in memory and use platform-local character offsets.
+uint64_t ct_editor_position(uint32_t index, uint32_t restore, uint64_t value) {
+    if (index >= SLOTS || !panes[index].buffer || !panes[index].view) return 0;
+    Pane *p = &panes[index];
+    GtkAdjustment *scroll = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(p->view));
+    GtkTextIter caret;
+    if (restore) {
+        gtk_text_buffer_get_iter_at_offset(p->buffer, &caret, (int)(uint32_t)value);
+        gtk_text_buffer_place_cursor(p->buffer, &caret);
+        gtk_adjustment_set_value(scroll, value >> 32);
+        return value;
+    }
+    gtk_text_buffer_get_iter_at_mark(p->buffer, &caret, gtk_text_buffer_get_insert(p->buffer));
+    return ((uint64_t)MAX(0, gtk_adjustment_get_value(scroll)) << 32) | (uint32_t)gtk_text_iter_get_offset(&caret);
+}
+
+static uint32_t find_direction(uint32_t index, const uint8_t *data, uint64_t len, int backwards) {
     if (index >= SLOTS || !panes[index].buffer || !len || !data || len > G_MAXINT) return 0;
     Pane *p = &panes[index];
     GtkTextIter from, start, end;
@@ -343,10 +373,11 @@ uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
     if (!selected)
         gtk_text_buffer_get_iter_at_mark(p->buffer, &from, gtk_text_buffer_get_insert(p->buffer));
     char *query = g_strndup((const char *)data, len);
-    bool found = gtk_text_iter_forward_search(&from, query, GTK_TEXT_SEARCH_CASE_INSENSITIVE, &start, &end, NULL);
+    if (selected && backwards) from = start;
+    bool found = (backwards ? gtk_text_iter_backward_search : gtk_text_iter_forward_search)(&from, query, GTK_TEXT_SEARCH_CASE_INSENSITIVE, &start, &end, NULL);
     if (!found) {
-        gtk_text_buffer_get_start_iter(p->buffer, &from);
-        found = gtk_text_iter_forward_search(&from, query, GTK_TEXT_SEARCH_CASE_INSENSITIVE, &start, &end, NULL);
+        (backwards ? gtk_text_buffer_get_end_iter : gtk_text_buffer_get_start_iter)(p->buffer, &from);
+        found = (backwards ? gtk_text_iter_backward_search : gtk_text_iter_forward_search)(&from, query, GTK_TEXT_SEARCH_CASE_INSENSITIVE, &start, &end, NULL);
     }
     g_free(query);
     if (found) {
@@ -364,6 +395,13 @@ uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
     }
     return found;
 }
+uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
+    return find_direction(index, data, len, 0);
+}
+uint32_t ct_editor_previous(uint32_t index, const uint8_t *data, uint64_t len) {
+    return find_direction(index, data, len, 1);
+}
+
 
 void ct_editor_error(uint32_t index, const uint8_t *data, uint64_t len) {
     if (index >= SLOTS || !panes[index].buffer) return;

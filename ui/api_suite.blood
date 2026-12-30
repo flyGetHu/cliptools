@@ -109,8 +109,11 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
         let owner = project_name(item.path)
         let vars: Vec<cliptools.http.Pair> = []
         let env = ""
+        let template = item.request.clone()
         if project_env(library, owner) is .Some(j) {
-            vars = library.envs[j].vars.clone()
+            let scope = folder_scope(library.envs[j], parent_folder(item.path))
+            apply_defaults(mut template, scope)
+            vars = scope.vars
             env = library.envs[j].name.clone()
         }
         if project.is_empty() { project = owner.clone(); suite.environment = env.clone() }
@@ -128,7 +131,7 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
         let safe = method == "GET" || method == "HEAD" || method == "OPTIONS"
         suite.rows.push(ApiCase {
             index: i, target: case_target(item.request.url, vars)
-            missing: cliptools.http.missing_variables(item.request, vars)
+            missing: cliptools.http.missing_variables(template, vars)
             needs_expectation, selected: safe && manual.is_empty()
             state: if manual.is_empty() { .Ready } else { .Manual }
             detail: manual
@@ -139,11 +142,16 @@ priv fn prepare_selection(library: cliptools.http.Library, folder: str, paths: [
 
 priv fn run_next_case(item: cliptools.http.SavedRequest, library: cliptools.http.Library) -> bool needs { cliptools.Platform } fails { cliptools.http.HttpError } {
     let vars: Vec<cliptools.http.Pair> = []
-    if project_env(library, project_name(item.path)) is .Some(i) { vars = library.envs[i].vars.clone() }
-    if !cliptools.http.missing_variables(item.request, vars).is_empty() {
+    let template = item.request.clone()
+    if project_env(library, project_name(item.path)) is .Some(i) {
+        let scope = folder_scope(library.envs[i], parent_folder(item.path))
+        apply_defaults(mut template, scope)
+        vars = scope.vars
+    }
+    if !cliptools.http.missing_variables(template, vars).is_empty() {
         fail cliptools.http.HttpError { message: "请先补齐环境变量" }
     }
-    let request = cliptools.http.resolve_request(item.request, vars)?
+    let request = cliptools.http.resolve_request(template, vars)?
     let built = cliptools.http.build_request(request)?
     cliptools.http.start_request(built)
 }

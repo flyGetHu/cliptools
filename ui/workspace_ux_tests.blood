@@ -1,0 +1,118 @@
+namespace cliptools.ui
+
+test "directory defaults are opt-in, isolated by path and origin and subordinate to local auth" {
+    let env = cliptools.http.Environment { project: "P", vars: [
+        cliptools.http.Pair.new("id", "0"),
+        cliptools.http.Pair.new("/orders::id", "1"),
+        cliptools.http.Pair.new("/orders/paid::id", "2"),
+        cliptools.http.Pair.new("/orders::https://api.test::Authorization", "Bearer synthetic"),
+        cliptools.http.Pair.new("/orders::https://api.test::X-Source", "orders")
+    ] }
+    assert folder_scope(env, "P/orders").vars[0].value == "0"
+    env.scoped = true
+    assert folder_scope(env, "P/orders2").vars[0].value == "0"
+    let scope = folder_scope(env, "P/orders/paid/sub")
+    assert scope.vars.len() == 1u64 && scope.vars[0].value == "2"
+    let req = cliptools.http.HttpRequest { url: "https://api.test.evil/orders" }
+    apply_defaults(mut req, scope)
+    assert req.headers.is_empty()
+    req.url = "https://api.test/orders"
+    req.insecure = true
+    apply_defaults(mut req, scope)
+    assert req.headers.is_empty()
+    req.insecure = false
+    apply_defaults(mut req, scope)
+    let resolved = cliptools.http.resolve_request(req, scope.vars)?
+    assert !resolved.follow_redirects && resolved.headers.len() == 2u64
+    assert resolved.headers[0].value == "Bearer synthetic"
+    req.auth.kind = .Basic
+    req.headers = [cliptools.http.Pair { name: "x-source", enabled: false }]
+    apply_defaults(mut req, scope)
+    assert req.headers.len() == 1u64
+}
+
+test "request preview is local and masks sensitive substitutions" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.api.project = "P"
+    s.api.library.envs.push(cliptools.http.Environment { project: "P", active: true, name: "dev",
+        vars: [cliptools.http.Pair.new("host", "https://example.test"), cliptools.http.Pair.new("token", "do-not-show")] })
+    s.http_url = "{{host}}/test?q={{token}}"
+    s.http_body_type = BODY_RAW
+    s.http_body = r#"{"value":"{{token}}"}"#
+    let preview = preview_request(s)
+    assert preview.contains("example.test/test") && !preview.contains("do-not-show")
+    s.http_url = "{{unknown}}"
+    assert preview_request(s).contains("unknown") && !s.http_pending_send
+}
+
+test "analysis navigates escaped paths and compares without resending or changing the response" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.http_response = .Some(cliptools.http.HttpResponse { body: r#"{"a.b":["text"]}"# })
+    s.previous_body = r#"{"a.b":["old"]}"#
+    inspect_action(mut s, .Response)
+    inspect_action(mut s, .Child { index: 0u64 })
+    inspect_action(mut s, .Child { index: 0u64 })
+    inspect_action(mut s, .Copy { kind: 0u64 })
+    assert s.pending_copy_text == .Some(r#"$["a.b"][0]"#)
+    inspect_action(mut s, .Copy { kind: 1u64 })
+    assert s.pending_copy_text == .Some("text") && s.pending_copy_concealed
+    inspect_action(mut s, .Copy { kind: 2u64 })
+    assert s.pending_copy_text == .Some("\"text\"")
+    inspect_action(mut s, .Compare)
+    assert s.inspector.text.contains("old") && s.inspector.text.contains("text")
+    inspect_action(mut s, .Close)
+    assert !s.inspector.open && !s.http_pending_send && s.http_response.is_some()
+    assert binary_prefix([0u8, 255u8]).contains("00  FF")
+    assert inspect_diff("账单", "订单").contains("订单")
+}
+
+test "workspace timing sample on synthetic data" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, cliptools.Platform } {
+        let path = std.sys.Env.var("CLIPTOOLS_BENCHMARK_FILE") ?? return
+        let s = State { workspace: true, feature: FEATURE_HTTP }
+        s.http_url = "https://example.test/a"
+        switch_editor(mut s, .Open { path: "" })
+        let start = cliptools.epoch_ms()
+        for _ in 0u64..100u64 { switch_editor(mut s, .Next) }
+        let middle = cliptools.epoch_ms()
+        let hits = 0u64
+        for _ in 0u64..10000u64 {
+            if cliptools.match_position("示例 Example 12345 workspace demo", "workspace") is .Some(_) { hits += 1u64 }
+        }
+        let end = cliptools.epoch_ms()
+        assert hits == 10000u64
+        let note = "100 tab state changes ${middle - start} ms, 10000 text matches ${end - middle} ms"
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(note))?
+    }
+}
+
+test "preview isolates shortcuts and JSON navigation from the native editor" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.http_response = .Some(cliptools.http.HttpResponse { body: r#"{"items":[3,4]}"# })
+    inspect_action(mut s, .Response)
+    let w = ui.Scene.new<Msg>(700.0, 520.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    assert w.rect_of(ui.key("inspect").child("path").child("node")).is_some()
+    assert w.rect_of(primary_field_id(FEATURE_HTTP)).is_none()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .HttpSend, mut cmds)
+    assert !s.http_pending_send
+    update(mut s, .Escape, mut cmds)
+    assert !s.inspector.open && s.http_response.is_some()
+    assert variable_suffix("{{host}}/orders/{{i") == .Some(18u64)
+    assert variable_suffix("{{host}}/orders/{{id}}").is_none()
+}
+
+test "directory rules round-trip in the protected library" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
+        let tmp = std.r#test.TempDir.with_prefix("cliptools-scoped")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.r#test.TempDir.path(tmp).clone()
+        let lib = cliptools.http.Library {}
+        lib.envs.push(cliptools.http.Environment { project: "Demo", name: "local", scoped: true, active: true,
+            vars: [cliptools.http.Pair.new("/orders::id", "sample")] })
+        cliptools.http.save_library(dir, mut lib)?
+        assert cliptools.http.load_library(dir)?.envs == lib.envs
+    }
+}

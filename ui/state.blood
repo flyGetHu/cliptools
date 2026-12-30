@@ -27,6 +27,7 @@ pub enum AppExit {
 }
 
 pub enum Msg {
+    Inspect { action: InspectMsg }
     Noop
     FeaturePicked { feature: u64 }
     FocusPrimary
@@ -142,6 +143,7 @@ pub enum Msg {
     JsonDiffMove { delta: i64 }
     JsonDiffRightChanged { value: str }
     HttpMethodChanged { value: str }
+    CompleteUrl { value: str }
     HttpUrlChanged { value: str }
     HttpHeaderName { index: u64, value: str }
     HttpHeaderValue { index: u64, value: str }
@@ -156,9 +158,11 @@ pub enum Msg {
     BodyFind
     BodyFindChanged { value: str }
     BodyFindNext
+    BodyAssist
     BodyFormat
     RespFind
     RespFindChanged { value: str }
+    RespFindPrevious
     RespFindNext
     HttpBodyTypePicked { index: u64 }
     HttpBodyChanged { value: str }
@@ -185,6 +189,7 @@ pub struct ImageThumb {
 }
 
 pub struct ImageViewer {
+    pub response: bool = false
     pub path: str = ""
     pub image: Option<ui.ImageId> = .None
     pub width: u32 = 0u32
@@ -233,6 +238,7 @@ pub struct State {
     pub settings_back_feature: u64 = FEATURE_CLIPBOARD,
     pub tick_count: u64 = 0u64,
     pub focus_pending: bool = false,
+    pub focus_new_row: bool = false,
     pub focus_field_ticks: u64 = 3u64,
     pub had_foreground: bool = false,
     pub shown_ms: u32 = 0u32,
@@ -342,6 +348,10 @@ pub struct State {
     pub resp_finding: bool = false,
     pub focus_resp_find: bool = false,
     pub resp_find_text: str = "",
+    pub inspector: Inspector = Inspector {},
+    pub previous_body: str = "",
+    pub positions: TabPositions = TabPositions {},
+    pub backwards: bool = false,
     pub resp_find_next: bool = false,
     pub resp_find_miss: bool = false,
     pub http_send_start_ms: i64 = 0i64,

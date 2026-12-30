@@ -76,6 +76,8 @@ def main():
     print(f"Verifying {system} {platform.machine()} ({scope})", flush=True)
     with tempfile.TemporaryDirectory(prefix="cliptools-verify-") as tmp:
         env = isolated_env(Path(tmp).resolve(), system)
+        sample = Path(tmp) / "timings.txt"
+        env["CLIPTOOLS_BENCHMARK_FILE"] = str(sample)
         steps = list(commands(system, args.shared))
         for step in steps:
             print("+", *step, flush=True)
@@ -84,6 +86,8 @@ def main():
             except (OSError, subprocess.CalledProcessError) as error:
                 print(f"FAILED: {error}", file=sys.stderr)
                 return 1
+        if sample.exists():
+            print("Synthetic timing sample", sample.read_text(encoding="utf-8"), flush=True)
     print(f"OK: {system} {scope} automated checks. Record manual window and installation checks separately.")
     return 0
 

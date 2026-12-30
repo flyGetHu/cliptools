@@ -25,6 +25,10 @@ pub struct HttpDraft {
 
 @derive(Eq)
 pub struct HttpWorkDraft {
+    pub pinned: u64 = 0u64
+    pub sidebar: u64 = 244u64
+    pub split: u64 = 0u64
+    pub collapsed: bool = false
     pub current: HttpDraft = HttpDraft {}
     pub active: u64 = 0u64
     pub others: Vec<HttpDraft> = []
@@ -72,6 +76,10 @@ pub fn save_http_work(data_dir: str, work: HttpWorkDraft) needs { std.sys.Fs, Pl
     }
     // Keep the active request at the original location for single-tab readers.
     let out = "{\"version\":1,"
+    if work.pinned > 0u64 { out.push("\"pinned\":${work.pinned},") }
+    if work.sidebar != 244u64 { out.push("\"sidebar\":${work.sidebar},") }
+    if work.split != 0u64 { out.push("\"split\":${work.split},") }
+    if work.collapsed { out.push("\"collapsed\":true,") }
     draft_fields(mut out, work.current)
     if !work.others.is_empty() {
         out.push(",\"active\":")
@@ -98,7 +106,7 @@ pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs
         let text = cliptools.http.read_http_file(file)? ?? return .None
         cliptools.http.read_http_document(text, true)?
     } catch { cliptools.http.HttpStoreError { message } => fail DraftError { message } }
-    if !draft.only_keys(["version", "request", "context", "dirty", "baseline", "timeoutText", "selected", "folder", "active", "others"]) {
+    if !draft.only_keys(["version", "request", "context", "dirty", "baseline", "timeoutText", "selected", "folder", "active", "others", "pinned", "sidebar", "split", "collapsed"]) {
         fail DraftError { message: "草稿含不支持的字段，已保留原文件" }
     }
     let result = HttpWorkDraft { current: parse_draft(draft)? }
@@ -113,6 +121,12 @@ pub fn load_http_work(data_dir: str) -> Option<HttpWorkDraft> needs { std.sys.Fs
             result.others.push(parse_draft(item)?)
         }
     } else if draft.object_get("others") is .Some(_) { fail invalid }
+    if draft.object_get("pinned") is .Some(v) { result.pinned = cliptools.http.u64_of(v) ?? fail invalid }
+    if draft.object_get("sidebar") is .Some(v) { result.sidebar = cliptools.http.u64_of(v) ?? fail invalid }
+    if draft.object_get("split") is .Some(v) { result.split = cliptools.http.u64_of(v) ?? fail invalid }
+    if draft.object_get("collapsed") is .Some(v) { result.collapsed = cliptools.http.bool_of(v) ?? fail invalid }
+    if result.pinned > result.others.len() + 1u64 || result.sidebar < 184u64 || result.sidebar > 390u64 ||
+        (result.split != 0u64 && (result.split < 300u64 || result.split > 720u64)) { fail invalid }
     .Some(result)
 }
 

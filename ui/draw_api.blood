@@ -74,6 +74,7 @@ priv fn draw_parameters(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             toggle_chip(mut v, "on", row.enabled, .Api { action: .QueryToggle { index: i } }, s.dark_mode)
             v.field("key", "参数名", row.name, name, |move value| .Api { action: .QueryName { index: i, value } })
             v.field("value", "参数值", row.value, spec, |move value| .Api { action: .QueryValue { index: i, value } })
+            if i + 1u64 == s.api.query.len() { v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Api { action: .AddQuery }) }
             api_button(mut v, "remove", "删除", .Ghost, .QueryRemove { index: i }, s.dark_mode)
         })
     }

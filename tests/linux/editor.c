@@ -156,6 +156,9 @@ int main(void) {
     assert(!gtk_text_view_get_editable(GTK_TEXT_VIEW(panes[PREVIEW].view)));
     assert(ct_editor_find(PREVIEW, STR("header")));
     assert(ct_editor_find(PREVIEW, STR("header")));
+    assert(ct_editor_previous(PREVIEW, STR("header")));
+    ct_editor_position(PREVIEW, 1, 2);
+    assert((uint32_t)ct_editor_position(PREVIEW, 0, 0) == 2);
     ct_editor_theme(1);
     pump();
     files();

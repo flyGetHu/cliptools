@@ -242,8 +242,12 @@ priv fn draw_env_form(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("controls", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
         small_label(mut v, "protection", "变量值由当前系统账户保护", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+        api_button(mut v, "scope", if env.scoped { "目录继承 · 开" } else { "目录继承 · 关" }, .Secondary, .ToggleScope, s.dark_mode)
         api_button(mut v, "add", "添加变量", .Secondary, .AddVar, s.dark_mode)
     })
+    if env.scoped {
+        small_label(mut v, "scope_hint", "例如 /订单::id 或 /订单::https://api.example.com::Authorization，继承请求头时禁用重定向", t)
+    }
     let panel = panel_style(mut v, t, 10.0)
     v.scroll("variables", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: panel }, { mut v =>
         for i in 0u64..env.vars.len() {

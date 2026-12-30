@@ -176,6 +176,10 @@ test "workspace restart keeps ordered drafts and current tab but never persists 
         assert cliptools.ui.apply_work_tab(mut s)
         assert s.tabs.active == 1u64 && s.tabs.others.len() == 2u64
         assert s.http_timeout == "0." && s.api.json_check.value == "32"
+        s.work.sidebar = 312.0
+        s.work.collapsed = true
+        s.work.split = .Some(0.625)
+        s.tabs.pinned = 1u64
         assert cliptools.ui.save_drafts(mut s, true) is .Saved
         let file = std.path.join(dir, "http_draft.json")
         let disk = std.sys.Fs.read_text(file)?
@@ -186,6 +190,8 @@ test "workspace restart keeps ordered drafts and current tab but never persists 
         let next = cliptools.ui.State { workspace: true, feature: cliptools.ui.FEATURE_HTTP, data_dir: dir.clone() }
         cliptools.ui.load_drafts(mut next)
         assert next.tabs.active == 1u64 && next.http_url == "{{host}}/middle" && next.http_timeout == "0."
+        assert next.tabs.pinned == 1u64 && next.work.sidebar == 312.0 && next.work.collapsed
+        assert next.work.split == .Some(0.625)
         assert next.api.expect_status == "200" && next.api.json_check.value == "32"
         assert next.http_tab == cliptools.ui.TAB_TEST && next.api.dirty && !next.http_pending_send
         cliptools.ui.update(mut next, .WorkTab { action: .Previous }, mut cmds)

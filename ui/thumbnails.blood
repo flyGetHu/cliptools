@@ -113,12 +113,14 @@ pub fn sync_image_viewer(
         }
         if pending is .Some(view) {
             let path = view.path.clone()
-            let bytes_opt = try { Option.Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
-            let next = view
+            let bytes_opt: Option<Vec<u8>> = if view.response {
+                if s.http_response is .Some(r) && raster_response(r) { .Some(r.original.clone()) } else { .None }
+            } else { try { Option.Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None } }
+            let next = move view
             next.attempted = true
             if bytes_opt is .Some(bytes) {
                 let dims = cliptools.image_dimensions(bytes)
-                if dims.0 > 0u32 && dims.1 > 0u32 {
+                if dims.0 > 0u32 && dims.1 > 0u32 && (!next.response || dims.0.to_u64() * dims.1.to_u64() <= 16000000u64) {
                     let box = fit_image_box(dims.0, dims.1, IMAGE_EDGE, IMAGE_EDGE)
                     let tw = box.0.to_u32()
                     let th = box.1.to_u32()

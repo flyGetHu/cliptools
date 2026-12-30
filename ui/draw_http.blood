@@ -114,8 +114,9 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
             }
             v.row("http_tools_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
                 if !ws {
+                    action_button(mut v, "preview", "预览", .Ghost, locked, .Inspect { action: .Request }, s.dark_mode)
                     action_button(mut v, "http_import_curl", "导入 cURL", .Ghost, locked, .HttpImportCurlClipboard, s.dark_mode)
-                    action_button(mut v, "http_copy_curl", if s.http_url.contains("{{") { "复制 cURL 模板" } else { "复制 cURL" }, .Ghost, s.http_body_type == BODY_MULTIPART, .HttpCopyCurl, s.dark_mode)
+                    action_button(mut v, "http_copy_curl", if compact { "复制 cURL" } else if s.http_url.contains("{{") { "复制 cURL 模板" } else { "复制 cURL" }, .Ghost, s.http_body_type == BODY_MULTIPART, .HttpCopyCurl, s.dark_mode)
                 } else {
                     let status = if connected { "已连接" } else if s.api.ws_state == WS_CONNECTING { "连接中…" }
                         else if s.api.ws_state == WS_CLOSING { "正在断开" } else { "未连接" }
@@ -320,6 +321,7 @@ priv fn draw_headers(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             } else {
                 request_field(mut v, s, "hdr_value", "请求头值", row.value, val_spec, |move value| .HttpHeaderValue { index: i, value })
+                if !history_keys_active(s, v.width()) && i + 1u64 == s.http_headers.len() { v.on_key(ui.KeyIn.Enter, ui.Mods {}, .HttpHeaderAdd) }
             }
             if sensitive {
                 action_button(mut v, "show", if revealed { "隐藏" } else { "查看并编辑" }, .Ghost, false, .HttpRevealHeader { index: i }, s.dark_mode)
@@ -336,6 +338,7 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         else { mac_segments(mut v, "http_body_type", ["无", "原始文本", "表单", "文件"], s.http_body_type, 282.0, s.dark_mode, |i| .HttpBodyTypePicked { index: i }) }
         if s.http_body_type == BODY_RAW {
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
+            action_button(mut v, "assist", if s.positions.json { "配对开" } else { "配对关" }, .Ghost, false, .BodyAssist, s.dark_mode)
             action_button(mut v, "search", "查找", .Ghost, false, .BodyFind, s.dark_mode)
             action_button(mut v, "format", "格式化 JSON", .Secondary, s.http_body.len == 0u64, .BodyFormat, s.dark_mode)
         }
@@ -370,6 +373,7 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 toggle_chip(mut v, "form_toggle", row.enabled, .HttpFormToggle { index: i }, s.dark_mode)
                 request_field(mut v, s, "form_name", "参数名", row.name, name_spec, |move value| .HttpFormName { index: i, value })
                 request_field(mut v, s, "form_value", "参数值", row.value, val_spec, |move value| .HttpFormValue { index: i, value })
+                if !history_keys_active(s, v.width()) && i + 1u64 == s.http_form.len() { v.on_key(ui.KeyIn.Enter, ui.Mods {}, .HttpFormAdd) }
                 action_button(mut v, "form_del", "删除", .Ghost, false, .HttpFormRemove { index: i }, s.dark_mode)
             })
             i += 1u64
@@ -435,8 +439,11 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 else { "${r.duration_ms} ms   ·   ${r.size} 字节${cut}" }
             small_label(mut v, "metrics", metrics, t)
             v.spacer("http_resp_head_gap", .Fill, .Fixed { pt: 1.0 })
-            if !s.http_show_headers && s.http_pretty is .Some(_) {
-                action_button(mut v, "raw", if s.http_raw { "格式化" } else { "查看原文" }, .Ghost, false, .HttpRawToggle, s.dark_mode)
+            if !ws && !s.http_show_headers && !r.truncated && (r.body.len <= VIEW_LIMIT || r.is_binary) {
+                action_button(mut v, "inspect", if r.is_binary { "字节" } else { "分析" }, .Ghost, false, .Inspect { action: .Response }, s.dark_mode)
+            }
+            if !s.http_show_headers && r.body.len <= VIEW_LIMIT && s.http_pretty is .Some(_) {
+                action_button(mut v, "raw", if s.http_raw { "格式化" } else if compact { "原文" } else { "查看原文" }, .Ghost, false, .HttpRawToggle, s.dark_mode)
             }
             if r.headers.len() > 0u64 {
                 action_button(mut v, "headers", if s.http_show_headers { "正文" } else { "响应头" }, .Ghost, false, .HttpHeadersToggle, s.dark_mode)
@@ -446,7 +453,7 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             }
             if s.http_show_headers || (!r.is_binary && r.body.len > 0u64) {
                 action_button(mut v, "resp_find", "查找", .Ghost, false, .RespFind, s.dark_mode)
-                action_button(mut v, "http_resp_copy", if s.http_show_headers { "复制响应头" } else if compact { "复制" } else { "复制原文" }, .Secondary, false, .HttpCopyResponse, s.dark_mode)
+                action_button(mut v, "http_resp_copy", if compact { "复制" } else if s.http_show_headers { "复制响应头" } else { "复制原文" }, .Secondary, false, .HttpCopyResponse, s.dark_mode)
             }
         })
         if s.api.result != PREVIOUS_RESPONSE { draw_verdict(mut v, s, t) }
@@ -457,6 +464,8 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 v.field("query", if s.http_show_headers { "查找响应头" } else { "查找响应正文" }, s.resp_find_text, spec, |move value| .RespFindChanged { value })
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext)
                 v.on_key(ui.KeyIn.Escape, ui.Mods {}, .RespFind)
+                v.on_key(ui.KeyIn.Enter, ui.Mods { shift: true }, .RespFindPrevious)
+                action_button(mut v, "previous", "上一处", .Ghost, s.resp_find_text.is_empty(), .RespFindPrevious, s.dark_mode)
                 find_actions(mut v, s.resp_find_text, s.resp_find_miss, .RespFindNext, .RespFind, s.dark_mode)
             })
         }
@@ -466,12 +475,16 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 v.text("http_resp_url", r.url, url_st)
             })
         }
+        if limit_response(s, r) {
+            action_button(mut v, "full", "已显示前 256 KiB · 加载全文", .Secondary, false, .Inspect { action: .Full }, s.dark_mode)
+        }
         if s.http_show_headers { editor_area(mut v, s, t, "http_resp_body", cliptools.PREVIEW_EDITOR, response_headers(r)) }
         else if r.is_binary {
+            if raster_response(r) { inspect_button(mut v, s, "image", "查看图片", .Image) }
             small_label(mut v, "http_binary_note", "二进制响应（${r.size} 字节），不显示正文", t)
         } else if r.body.len == 0u64 {
             small_label(mut v, "empty_body", "响应正文为空", t)
-        } else if s.detached_editors && !s.http_raw && s.http_pretty is .Some(pretty) {
+        } else if s.detached_editors && (limit_response(s, r) || (r.body.len <= VIEW_LIMIT && !s.http_raw)) && s.http_pretty is .Some(pretty) {
             editor_area(mut v, s, t, "http_resp_body", cliptools.PREVIEW_EDITOR, pretty)
         } else {
             editor_area(mut v, s, t, "http_resp_body", cliptools.PREVIEW_EDITOR, r.body)

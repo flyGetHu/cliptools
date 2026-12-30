@@ -79,18 +79,22 @@ pub fn timeout_ms_from_text(text: str) -> u64 {
 }
 
 pub fn http_request_from_state(s: State) -> cliptools.http.HttpRequest {
+    request_fields(s, true)
+}
+
+priv fn request_fields(s: State, include_body: bool) -> cliptools.http.HttpRequest {
     let request = cliptools.http.new_request()
     request.method = s.http_method.trim()
     request.url = s.http_url.trim()
     request.headers = s.http_headers.clone()
-    request.query = cliptools.http.query_snapshot(s.api.query)
+    if include_body { request.query = cliptools.http.query_snapshot(s.api.query) }
     request.form = s.http_form.clone()
     request.timeout_ms = timeout_ms_from_text(s.http_timeout)
     request.follow_redirects = s.http_follow
     request.insecure = s.http_insecure
     if s.http_body_type == BODY_RAW {
         request.body_type = .Raw
-        request.body = s.http_body.clone()
+        if include_body { request.body = s.http_body.clone() }
     } else if s.http_body_type == BODY_MULTIPART {
         request.body_type = .Multipart
         request.file_field = s.api.file_field.clone()

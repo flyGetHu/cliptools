@@ -2,6 +2,7 @@ namespace cliptools.ui
 
 priv fn invalidate_response(mut s: State) {
     if s.api.ws_state != WS_IDLE || s.http_sending { return }
+    s.previous_body = ""
     s.http_response = .None
     s.http_pretty = .None
     s.http_request_expanded = false
@@ -84,7 +85,15 @@ priv fn queue_request(mut s: State) {
     s.http_pending_send = true
     s.http_error = ""
     s.http_message = ""
-    if s.api.ws_state != WS_OPEN { s.http_response = .None; s.api.result = "" }
+    if s.api.ws_state != WS_OPEN {
+        if std.mem.take(mut s.http_response) is .Some(old) {
+            s.previous_body = if !old.truncated && !old.is_binary && old.body.len <= VIEW_LIMIT { old.body } else { "" }
+        }
+        s.positions.full = false
+        s.positions.restore_preview = false
+        s.http_pretty = .None
+        s.api.result = ""
+    }
     s.http_cancel_requested = false
     s.http_list_mode = HTTP_LIST_RESPONSE
     s.http_clear_confirm = false

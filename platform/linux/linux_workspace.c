@@ -118,8 +118,60 @@ uint32_t ct_clip_sequence(void) { return 0; }
 uint64_t ct_clip_read_format(int32_t, uint8_t *, uint64_t) { return 0; }
 uint64_t ct_clip_read_files(uint8_t *, uint64_t) { return 0; }
 uint64_t ct_clip_read_png(uint8_t *, uint64_t) { return 0; }
-uint64_t ct_decode_image_rgba(const uint8_t *, uint64_t, uint32_t, uint32_t, uint8_t *, uint64_t) { return 0; }
-uint64_t ct_image_dimensions(const uint8_t *, uint64_t) { return 0; }
+#ifdef CT_GTK
+#include <gdk-pixbuf/gdk-pixbuf.h>
+
+typedef struct { int w, h; uint64_t dimensions; } ImageSize;
+static void image_size(GdkPixbufLoader *loader, int w, int h, gpointer context) {
+    ImageSize *size = context;
+    if (w > 0 && h > 0 && (uint64_t)w * h <= 16000000)
+        size->dimensions = ((uint64_t)w << 32) | (uint32_t)h;
+    gdk_pixbuf_loader_set_size(loader, size->dimensions ? size->w : 1, size->dimensions ? size->h : 1);
+}
+
+static uint64_t read_raster(const uint8_t *bytes, uint64_t length, int w, int h, uint8_t *out) {
+    if (!bytes || length < 8 || length > 8 * 1024 * 1024) return 0;
+    const char *type = !memcmp(bytes, "\x89PNG\r\n\x1a\n", 8) ? "png" :
+        (bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 ? "jpeg" : NULL);
+    if (!type) return 0;
+    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type(type, NULL);
+    if (!loader) return 0;
+    ImageSize size = {w, h, 0};
+    g_signal_connect(loader, "size-prepared", G_CALLBACK(image_size), &size);
+    gboolean ok = gdk_pixbuf_loader_write(loader, bytes, length, NULL);
+    if (!gdk_pixbuf_loader_close(loader, NULL)) ok = FALSE;
+    GdkPixbuf *pix = ok ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
+    uint64_t result = 0;
+    if (pix && size.dimensions && !out) result = size.dimensions;
+    else if (pix && size.dimensions && gdk_pixbuf_get_width(pix) == w && gdk_pixbuf_get_height(pix) == h) {
+        int channels = gdk_pixbuf_get_n_channels(pix);
+        if (channels == 3 || channels == 4) {
+            for (int y = 0; y < h; y++) {
+                const guchar *p = gdk_pixbuf_read_pixels(pix) + y * gdk_pixbuf_get_rowstride(pix);
+                for (int x = 0; x < w; x++, p += channels) {
+                    memcpy(out, p, 3);
+                    out[3] = channels == 4 ? p[3] : 255;
+                    out += 4;
+                }
+            }
+            result = (uint64_t)w * h * 4;
+        }
+    }
+    g_object_unref(loader);
+    return result;
+}
+
+#else
+static uint64_t read_raster(const uint8_t *, uint64_t, int, int, uint8_t *) { return 0; }
+#endif
+uint64_t ct_image_dimensions(const uint8_t *bytes, uint64_t length) {
+    return read_raster(bytes, length, 1, 1, NULL);
+}
+uint64_t ct_decode_image_rgba(const uint8_t *bytes, uint64_t length, uint32_t w, uint32_t h, uint8_t *out, uint64_t cap) {
+    if (!out || !w || !h || w > 4096 || h > 4096 || cap < (uint64_t)w * h * 4) return 0;
+    return read_raster(bytes, length, w, h, out);
+}
+
 uint32_t ct_clip_is_concealed(void) { return 0; }
 uint64_t ct_clip_source(uint8_t *, uint64_t) { return 0; }
 uint32_t ct_clip_write_concealed_text(const uint8_t *, uint64_t) { return 0; }
