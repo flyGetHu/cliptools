@@ -232,7 +232,6 @@ static DWORD WINAPI timeout_watchdog(LPVOID param) {
 
 static DWORD WINAPI http_worker(LPVOID param) {
     HttpJob *job = (HttpJob *)param;
-    }
     wchar_t *methodw = NULL, *urlw = NULL, *headersw = NULL;
     wchar_t *hostw = NULL, *pathw = NULL;
     Buf raw = {0}, body_decoded = {0};
