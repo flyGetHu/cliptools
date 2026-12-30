@@ -80,6 +80,7 @@ def collect(root, target, dest):
         if package.is_symlink() or receipt.is_symlink():
             raise ValueError(f"Unexpected package link for {name}")
         meta = artifacts.check_package(package, source)
+        print(f"Package {name} {package.stat().st_size} bytes", flush=True)
         if (meta["target"]["system"], meta["target"]["arch"]) != (system, arch):
             raise ValueError(f"Unexpected platform for {name}")
         # The installer gets its own set, but must use the exact EXE tested in the ZIP.

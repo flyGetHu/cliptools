@@ -1,0 +1,62 @@
+namespace cliptools.ui
+
+// Rules use paths relative to the environment's project. Store the origin
+// on each header rule so a child cannot retarget an inherited credential.
+priv struct FolderScope {
+    vars: Vec<cliptools.http.Pair> = []
+    headers: Vec<cliptools.http.Pair> = []
+}
+
+priv fn folder_scope(env: cliptools.http.Environment, folder: str) -> FolderScope {
+    if !env.scoped { return FolderScope { vars: env.vars.clone() } }
+    let rows: Vec<cliptools.http.Pair> = []
+    let headers: Vec<cliptools.http.Pair> = []
+    for row in env.vars {
+        if !row.name.starts_with("/") || !row.name.contains("::") { rows.push(row.clone()) }
+    }
+    if folder != env.project && !folder.starts_with("${env.project}/") { return FolderScope { vars: rows } }
+    let path = folder[env.project.len..folder.len].clone()
+    let seen = Set.new<str>()
+    // Visit innermost scope first. Disabled rows suppress a parent value.
+    loop {
+        let prefix = if path.is_empty() { "/::" } else { "${path}::" }
+        for row in env.vars {
+            if !row.name.starts_with(prefix) { continue }
+            let name = row.name[prefix.len..row.name.len].trim()
+            if name.is_empty() || !seen.insert(name.clone()) { continue }
+            let entry = row.clone()
+            entry.name = name.clone()
+            if name.starts_with("https://") && name.contains("::") {
+                headers.push(entry)
+                continue
+            }
+            let found = for current in mut rows {
+                if current.name.trim() == name { current = entry.clone(); break true }
+            } else { false }
+            if !found { rows.push(entry) }
+        }
+        if path.is_empty() { break }
+        path = parent_folder(path)
+    }
+    FolderScope { vars: rows, headers }
+}
+
+priv fn apply_defaults(mut req: cliptools.http.HttpRequest, scope: FolderScope) {
+    if scope.headers.is_empty() || req.insecure || req.method == "WS" { return }
+    let origin = target_origin(req.url, scope.vars)
+    if !origin.starts_with("https://") || origin.contains("\\") { return }
+    let prefix = "${origin}::"
+    for row in scope.headers {
+        if !row.enabled || !row.name.starts_with(prefix) { continue }
+        let name = row.name[prefix.len..row.name.len].trim()
+        let lower = std.text.lower(name)
+        if lower.is_empty() || lower.contains("{") || lower == "host" || lower == "content-length" || lower == "transfer-encoding" { continue }
+        if lower == "authorization" && !(req.auth.kind is .None) { continue }
+        let explicit = for header in req.headers {
+            if std.text.lower(header.name.trim()) == lower { break true }
+        } else { false }
+        if explicit { continue }
+        req.headers.push(cliptools.http.Pair.new(name, row.value))
+        req.follow_redirects = false
+    }
+}

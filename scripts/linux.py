@@ -79,7 +79,7 @@ def prepare(work):
     replace(package, 'c_flags: ["-std=c23", "-Wall", "-Wextra"]',
             'c_flags: ["-std=c23", "-Wall", "-Wextra", "-DCT_GTK"]')
     replace(package, 'libs: ["crypto", "curl", "pthread"]',
-            'libs: ["crypto", "curl", "pthread", "gtksourceview-4", "gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "X11"]')
+            'libs: ["crypto", "curl", "pthread", "gtksourceview-4", "gtk-3", "gdk-3", "gdk_pixbuf-2.0", "gobject-2.0", "glib-2.0", "X11"]')
 
 
 def run_desktop(command):

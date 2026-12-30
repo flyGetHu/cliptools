@@ -65,7 +65,10 @@ priv fn restore_draft(mut s: State, draft: cliptools.HttpDraft) {
 }
 
 priv fn restore_work(mut s: State, work: cliptools.HttpWorkDraft) {
-    s.tabs = WorkTabs { active: work.active }
+    s.tabs = WorkTabs { active: work.active, pinned: work.pinned }
+    s.work.sidebar = work.sidebar.to_f32()
+    s.work.collapsed = work.collapsed
+    if work.split != 0u64 { s.work.split = .Some(work.split.to_f32() / 1000.0) }
     for tab in work.others {
         s.tabs.others.push(WorkTab { draft: tab.clone() })
     }
@@ -141,7 +144,9 @@ priv fn editor_draft(s: State) -> cliptools.HttpDraft {
 }
 
 priv fn write_http(s: State, dir: str) -> bool needs { std.sys.Fs, cliptools.Platform } {
-    let work = cliptools.HttpWorkDraft { current: editor_draft(s), active: s.tabs.active }
+    let work = cliptools.HttpWorkDraft { current: editor_draft(s), active: s.tabs.active, pinned: s.tabs.pinned
+        sidebar: s.work.sidebar.to_u64(), collapsed: s.work.collapsed
+        split: ((s.work.split ?? 0.0) * 1000.0 + 0.5).to_u64() }
     for tab in s.tabs.others { work.others.push(tab.draft.clone()) }
     try { cliptools.save_http_work(dir, work)?; true }
     catch { cliptools.DraftError { .. } => false }

@@ -1,6 +1,8 @@
 namespace cliptools.ui
 
 pub enum TabMsg {
+    Pin { index: u64 }
+    Move { index: u64, target: u64 }
     Open { path: str }
     Expect { path: str }
     New { folder: str }
@@ -23,6 +25,7 @@ pub enum TabClose {
 // The live editor occupies the gap at active. Only inactive editors are
 // stored here, so a keystroke never needs to synchronize two copies.
 pub struct WorkTabs {
+    pub pinned: u64 = 0u64
     pub active: u64 = 0u64
     pub others: Vec<WorkTab> = []
     pub pending: Option<TabMsg> = .None
@@ -32,7 +35,19 @@ pub struct WorkTabs {
     pub resume_body: bool = false
 }
 
+@derive(Default, Copy)
+pub struct TabPositions {
+    pub json: bool = false
+    pub full: bool = false
+    pub body: u64 = 0u64
+    pub preview: u64 = 0u64
+    pub restore_body: bool = false
+    pub restore_preview: bool = false
+}
+
 pub struct WorkTab {
+    pub previous_body: str = ""
+    pub positions: TabPositions = TabPositions {}
     pub draft: cliptools.HttpDraft
     pub upload: Option<cliptools.http.Upload> = .None
     pub env: Option<cliptools.http.Environment> = .None
@@ -77,6 +92,8 @@ priv fn park_editor(mut s: State) {
         token: if s.http_auth_kind == AUTH_BEARER { "" } else { std.mem.take(mut s.http_auth_token) }
         field: s.api.file_field.clone()
         response: std.mem.take(mut s.http_response)
+        previous_body: std.mem.take(mut s.previous_body)
+        positions: std.mem.take(mut s.positions)
         pretty: std.mem.take(mut s.http_pretty)
         raw: s.http_raw, headers: s.http_show_headers, expanded: s.http_request_expanded
         finding: s.resp_finding, focus_resp_find: s.focus_resp_find, find_text: std.mem.take(mut s.resp_find_text)
@@ -99,6 +116,9 @@ priv fn clear_tab_view(mut s: State) {
     s.work.deferred = false
     s.http_method_more = false
     s.http_response = .None
+    s.inspector = Inspector {}
+    s.previous_body = ""
+    s.positions = TabPositions {}
     s.http_pretty = .None
     s.http_raw = false
     s.http_error = ""
@@ -124,7 +144,7 @@ priv fn clear_tab_view(mut s: State) {
 
 // Reuse the initial pristine GET tab instead of creating a blank neighbour.
 priv fn pristine_tab(s: State) -> bool {
-    !s.api.dirty && s.api.loaded.path.is_empty() && s.http_url.is_empty() &&
+    s.tabs.active >= s.tabs.pinned && !s.api.dirty && s.api.loaded.path.is_empty() && s.http_url.is_empty() &&
         s.http_method == "GET" && s.http_body.is_empty() && s.http_headers.is_empty() &&
         s.http_form.is_empty() && s.api.query.is_empty() && s.http_auth_kind == AUTH_NONE &&
         s.api.upload is .None && s.http_response is .None && s.api.expect_status.is_empty() &&
@@ -167,12 +187,16 @@ priv fn resume_editor(mut s: State, index: u64) {
     s.http_list_selected = tab.selected
     s.http_list_window_start = tab.first
     if s.http_list_mode != HTTP_LIST_RESPONSE { refresh_http_list(mut s) }
+    s.positions = tab.positions
+    s.positions.restore_body = true
     let changed = tab.env != tab_env(s.api)
-    if changed && (tab.response is .Some(_) || tab.upload is .Some(_)) {
+    if changed {
         s.http_message = "环境已切换，请重新选择文件或发送请求"
     } else {
         s.api.upload = tab.upload
         s.http_response = tab.response
+        s.previous_body = tab.previous_body
+        s.positions.restore_preview = true
         s.http_pretty = tab.pretty
         s.http_raw = tab.raw
         s.http_show_headers = tab.headers
@@ -250,6 +274,19 @@ priv fn open_work_tab(mut s: State, path: str) {
     work_tab_update(mut s, .Open { path: path.clone() })
 }
 
+// Moving the gap never copies a response or resets the native editor.
+priv fn move_tab(mut tabs: WorkTabs, index: u64, target: u64) {
+    if index == target || index > tabs.others.len() || target > tabs.others.len() { return }
+    if index == tabs.active { tabs.active = target }
+    else {
+        let tab = tabs.others.remove(parked_index(tabs.active, index)) ?? return
+        if index < tabs.active && target >= tabs.active { tabs.active -= 1u64 }
+        else if index > tabs.active && target <= tabs.active { tabs.active += 1u64 }
+        tabs.others.insert(parked_index(tabs.active, target), move tab) ?? return
+    }
+    reveal_tab(mut tabs)
+}
+
 priv fn work_tab_update(mut s: State, move action: TabMsg) {
     s.tabs.pending = .Some(action)
 }
@@ -274,6 +311,22 @@ pub fn apply_work_tab(mut s: State) -> bool {
     let active = s.tabs.active
     let last = s.tabs.others.len()
     match action {
+        .Pin { index } => {
+            if index > last { return false }
+            let pin = index >= s.tabs.pinned
+            if !pin { s.tabs.pinned -= 1u64 }
+            let target = s.tabs.pinned
+            move_tab(mut s.tabs, index, target)
+            if pin { s.tabs.pinned += 1u64 }
+            dismiss_tab_dialog(mut s)
+            schedule_http_draft(mut s)
+        }
+        .Move { index, target } => {
+            if index <= last && target <= last && (index < s.tabs.pinned) == (target < s.tabs.pinned) {
+                move_tab(mut s.tabs, index, target)
+                schedule_http_draft(mut s)
+            }
+        }
         .Open { path } => open_request(mut s, path, .None)
         .Expect { path } => {
             if s.api.page != .Tests || s.suite.started { return false }
@@ -334,7 +387,10 @@ priv fn unsaved_count(s: State, target: TabClose) -> u64 {
         return if dirty { 1u64 } else { 0u64 }
     }
     let count = if target is .All && s.api.dirty { 1u64 } else { 0u64 }
-    for tab in s.tabs.others { if tab.draft.dirty { count += 1u64 } }
+    for i in 0u64..s.tabs.others.len() {
+        let index = if i < s.tabs.active { i } else { i + 1u64 }
+        if (target is .All || index >= s.tabs.pinned) && s.tabs.others[i].draft.dirty { count += 1u64 }
+    }
     count
 }
 
@@ -356,6 +412,7 @@ priv fn request_tab_close(mut s: State, target: TabClose) {
 priv fn finish_tab_close(mut s: State, target: TabClose) {
     match target {
         .One { index } => {
+            if index < s.tabs.pinned { s.tabs.pinned -= 1u64 }
             if index == s.tabs.active { close_editor(mut s); return }
             let slot = parked_index(s.tabs.active, index)
             let _ = s.tabs.others.remove(slot) ?? return
@@ -365,11 +422,13 @@ priv fn finish_tab_close(mut s: State, target: TabClose) {
             s.tabs.strip.fit(s.tabs.others.len() + 1u64)
         }
         .Others => {
-            s.tabs.others.clear()
-            s.tabs.active = 0u64
+            let keep = if s.tabs.active < s.tabs.pinned { s.tabs.pinned - 1u64 } else { s.tabs.pinned }
+            while s.tabs.others.len() > keep { let _ = s.tabs.others.pop() ?? return }
+            s.tabs.active = std.num.min(keep, s.tabs.active)
             reveal_tab(mut s.tabs)
         }
         .All => {
+            s.tabs.pinned = 0u64
             s.tabs.others.clear()
             s.tabs.active = 0u64
             close_editor(mut s)

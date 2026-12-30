@@ -40,7 +40,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.on_close(.QuitApp)
     // Only retry focus while the receiving field is being mounted. Normal polling
     // must not send a UI message that invalidates the whole panel on every timeout.
-    if s.visible && !(s.exit_state is .Unsaved) && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS &&
+    if s.visible && !(s.exit_state is .Unsaved) && !s.help_open && !s.inspector.open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS &&
         (s.feature != FEATURE_JSON || (s.finding && !s.json_diff_open)) {
         sh.every("focus", std.time.millis(16i64), .Noop)
     }
@@ -131,7 +131,8 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
     let staged = false
     while !(state.exit_state is .Approved) {
         runner.set_idle_wait_ms(if state.http_sending || state.suite.active || state.api.ws_state != WS_IDLE ||
-            (linux && state.visible && (body_visible(state) || state.http_tab == TAB_AUTH ||
+            (linux && state.visible && !state.inspector.open && state.image_view.is_none() && !state.help_open &&
+                !project_popup_open(state) && !tab_dialog_open(state) && (body_visible(state) || state.http_tab == TAB_AUTH ||
                 state.http_response is .Some(_) || state.suite.inspect is .Some(_))) { 16u64 } else { POLL_MS })
         let previous_viewer = state.image_view.clone()
         let keep = runner.next(mut state, shell, draw, update)
@@ -141,6 +142,14 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
         // Advance a secondary native event loop once, independently of visible slots.
         cliptools.Platform.editor_pump()
         while panes.read_input(mut state) { edited = true }
+        if state.tabs.pending.is_some() && state.api.page == .Editor {
+            if !state.positions.restore_body && panes.body.is_some() && body_visible(state) {
+                state.positions.body = cliptools.Platform.editor_position(cliptools.BODY_EDITOR, 0u32, state.positions.body)
+            }
+            if !state.positions.restore_preview && panes.preview.is_some() && state.http_response.is_some() {
+                state.positions.preview = cliptools.Platform.editor_position(cliptools.PREVIEW_EDITOR, 0u32, state.positions.preview)
+            }
+        }
         if state.tabs.pending is .Some(action) && action is .Close {
             let from_body = cliptools.Platform.editor_take_body_close() != 0u32
             if state.tabs.confirm_close.is_none() {
@@ -292,6 +301,7 @@ pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.Wi
         let written = if s.pending_copy_concealed { cliptools.write_concealed_clipboard_text(text) }
             else { cliptools.write_clipboard_text(text) }
         s.pending_copy_concealed = false
+        if !written { s.inspector.copied = false }
         if written {
             s.clipboard_seq = cliptools.clip_sequence()
             if s.feature == FEATURE_CLIPBOARD { s.clip_error = "" }

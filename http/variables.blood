@@ -24,6 +24,10 @@ priv fn collect_pair_keys(rows: [Pair], mut seen: Set<str>, mut names: Vec<str>)
 // Match resolve_request: inactive auth, disabled pairs and hidden body
 // formats must not require credentials. Never inspect expanded values.
 pub fn missing_variables(req: HttpRequest, vars: [Pair]) -> Vec<str> {
+    missing_fields(req, vars, req.body)
+}
+
+pub fn missing_fields(req: HttpRequest, vars: [Pair], body: str) -> Vec<str> {
     let seen = Set.new<str>()
     let names: Vec<str> = []
     for pair in vars {
@@ -36,7 +40,7 @@ pub fn missing_variables(req: HttpRequest, vars: [Pair]) -> Vec<str> {
         collect_keys(req.auth.password, mut seen, mut names)
     }
     if req.auth.kind is .Bearer { collect_keys(req.auth.token, mut seen, mut names) }
-    if req.body_type is .Raw { collect_keys(req.body, mut seen, mut names) }
+    if req.body_type is .Raw { collect_keys(body, mut seen, mut names) }
     if req.body_type is .Form || req.body_type is .Multipart { collect_pair_keys(req.form, mut seen, mut names) }
     if req.body_type is .Multipart { collect_keys(req.file_field, mut seen, mut names) }
     names

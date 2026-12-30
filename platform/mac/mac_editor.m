@@ -179,7 +179,24 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
 }
 @end
 
+static BOOL jsonAssist;
+void ct_editor_json(uint32_t enabled) { jsonAssist = enabled != 0; }
+
 @implementation CTDocument
+- (void)keyDown:(NSEvent *)event {
+    if (jsonAssist && self.slot == CTBody && !self.hasMarkedText && !self.selectedRange.length &&
+        !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+        NSString *key = event.characters;
+        if ([key isEqualToString:@"{"] || [key isEqualToString:@"["]) {
+            NSRange range = self.selectedRange;
+            [self insertText:[key isEqualToString:@"{"] ? @"{}" : @"[]" replacementRange:range];
+            if (range.location < self.string.length) self.selectedRange = NSMakeRange(range.location + 1, 0);
+            return;
+        }
+    }
+    [super keyDown:event];
+}
+
 - (NSUndoManager *)undoManager {
     if (!_history) _history = [NSUndoManager new];
     return _history;
@@ -234,7 +251,7 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
 }
 
 - (void)insertNewline:(id)sender {
-    if (self.slot == CTBody || !self.editable) {
+    if ((self.slot == CTBody && !jsonAssist) || !self.editable) {
         [super insertNewline:sender];
         return;
     }
@@ -670,23 +687,45 @@ void ct_editor_reveal(uint32_t index, const uint8_t *prefix, uint64_t len) {
     }
 }
 
-uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
+// Position tokens stay in memory and use platform-local character offsets.
+uint64_t ct_editor_position(uint32_t index, uint32_t restore, uint64_t value) {
+    if (index != CTPreview && index != CTBody) return 0;
+    CTDocument *text = document(index);
+    if (!text || text.hasMarkedText) return value;
+    if (restore) {
+        text.selectedRange = NSMakeRange(MIN((NSUInteger)(uint32_t)value, text.string.length), 0);
+        [text scrollPoint:NSMakePoint(0, value >> 32)];
+        return value;
+    }
+    CGFloat y = text.enclosingScrollView.contentView.bounds.origin.y;
+    return ((uint64_t)MAX(y, 0) << 32) | (uint32_t)text.selectedRange.location;
+}
+
+static uint32_t find_direction(uint32_t index, const uint8_t *data, uint64_t len, int backwards) {
     @autoreleasepool {
         if (index != CTSource && index != CTVisit && index != CTPreview && index != CTBody) return 0;
         CTDocument *text = document(index);
         NSString *query = ct_string(data, len);
         if (!text || text.hasMarkedText || !query.length) return 0;
         [text unfold];
-        NSUInteger from = NSMaxRange(text.selectedRange);
+        NSUInteger from = backwards ? text.selectedRange.location : NSMaxRange(text.selectedRange);
+        NSStringCompareOptions flags = NSCaseInsensitiveSearch | (backwards ? NSBackwardsSearch : 0);
         NSString *s = text.string;
-        NSRange hit = [s rangeOfString:query options:NSCaseInsensitiveSearch range:NSMakeRange(from, s.length - from)];
-        if (hit.location == NSNotFound) hit = [s rangeOfString:query options:NSCaseInsensitiveSearch];
+        NSRange hit = [s rangeOfString:query options:flags range:(backwards ? NSMakeRange(0, from) : NSMakeRange(from, s.length - from))];
+        if (hit.location == NSNotFound) hit = [s rangeOfString:query options:flags];
         if (hit.location == NSNotFound) return 0;
         text.selectedRange = hit;
         [text scrollRangeToVisible:hit];
         return 1;
     }
 }
+uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
+    return find_direction(index, data, len, 0);
+}
+uint32_t ct_editor_previous(uint32_t index, const uint8_t *data, uint64_t len) {
+    return find_direction(index, data, len, 1);
+}
+
 
 void ct_editor_error(uint32_t index, const uint8_t *data, uint64_t len) {
     @autoreleasepool {

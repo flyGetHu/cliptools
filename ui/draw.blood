@@ -6,6 +6,7 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
         draw_unsaved_exit(mut v, s)
         return
     }
+    if s.inspector.open { draw_inspector(mut v, s); return }
     for i in 0..cliptools.HOTKEY_TARGETS.len() {
         let id = i.to_u32() + 1u32
         v.key(ui.KeyIn.Hotkey { id }, ui.Mods {}, .HotkeyActivated { id })
@@ -74,7 +75,10 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             } else if s.http_response is .Some(response) && s.http_list_mode == HTTP_LIST_RESPONSE &&
                 !s.http_request_expanded && (s.http_show_headers || (!response.is_binary && !response.body.is_empty())) {
                 v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .RespFind)
-                if s.resp_finding { v.key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext) }
+                if s.resp_finding {
+                    v.key(ui.KeyIn.Enter, ui.Mods {}, .RespFindNext)
+                    v.key(ui.KeyIn.Enter, ui.Mods { shift: true }, .RespFindPrevious)
+                }
             }
             if s.http_response is .Some(_) || s.http_request_expanded || s.http_list_mode != HTTP_LIST_RESPONSE {
                 v.key(ui.KeyIn.Char { ch: 101u32 }, ui.Mods { cmd: true, shift: true }, .HttpExpandToggle)
@@ -272,12 +276,12 @@ pub fn draw_image_viewer(s: State, mut v: ui.View<Msg>) {
                 let dims = if view.width > 0u32 && view.height > 0u32 {
                     "${view.width}×${view.height}"
                 } else { "原图" }
-                let name = if s.store.blobs_dir.len > 0u64 && view.path.replace("\\", "/").starts_with(s.store.blobs_dir.replace("\\", "/")) {
+                let name = if view.response { "响应图片" } else if s.store.blobs_dir.len > 0u64 && view.path.replace("\\", "/").starts_with(s.store.blobs_dir.replace("\\", "/")) {
                     "剪贴板图片"
                 } else { one_line(file_basename(view.path), 24u64) }
                 v.text("viewer_title", "${name}  ·  ${dims}", title_st)
                 v.spacer("viewer_gap", .Fill, .Fixed { pt: 1.0 })
-                if view.image is .Some(_) {
+                if !view.response && view.image is .Some(_) {
                     v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .AnnotateImage)
                     action_button(mut v, "viewer_annotate", "标注", .Secondary, false, .AnnotateImage, s.dark_mode)
                 }
@@ -468,7 +472,8 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                 v.spacer("space", .Fill, .Fixed { pt: 1.0 })
                 small_label(mut v, "settings_hotkeys_hint", if s.macos { "Ctrl 是 ⌃，Cmd 是 ⌘ · 输入后按 Enter 保存" } else { "输入或录制组合键，按 Enter 保存" }, t)
             })
-            for i in 0..cliptools.HOTKEY_TARGETS.len() {
+            if s.inspector.open { draw_inspector(mut v, s); return }
+    for i in 0..cliptools.HOTKEY_TARGETS.len() {
                 let label = cliptools.HOTKEY_TARGETS[i].label()
                 let value = if i < s.hotkey_inputs.len() { s.hotkey_inputs[i].clone() } else { "" }
                 let status = if i < s.hotkey_status.len() { s.hotkey_status[i].clone() } else { "" }

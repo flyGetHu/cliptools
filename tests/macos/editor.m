@@ -155,6 +155,9 @@ static void testPreview(void) {
     ct_editor_reading(1);
     assert(!containers[CTPreview].rulersVisible && document(CTPreview).textContainer.widthTracksTextView);
     assert(ct_editor_find(CTPreview, (const uint8_t *)"abc", 3));
+    assert(ct_editor_previous(CTPreview, (const uint8_t *)"abc", 3));
+    ct_editor_position(CTPreview, 1, 2);
+    assert((uint32_t)ct_editor_position(CTPreview, 0, 0) == 2);
     ct_editor_reading(0);
     assert(containers[CTPreview].rulersVisible && !document(CTPreview).textContainer.widthTracksTextView);
 }

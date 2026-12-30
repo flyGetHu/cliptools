@@ -8,6 +8,7 @@ pub struct JsonPane {
 }
 
 pub struct Editors {
+    pub json_assist: bool = false
     pub body: Option<str> = .None
     pub body_error: str = ""
     pub source: JsonPane = JsonPane {}
@@ -140,7 +141,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             panes.preview = .None
             cliptools.Platform.editor_reading(if panes.reading { 1u32 } else { 0u32 })
         }
-        if !s.visible || s.exit_state is .Unsaved || s.help_open || project_popup_open(s) || tab_dialog_open(s) || s.image_view is .Some(_) || s.text_view {
+        if !s.visible || s.exit_state is .Unsaved || s.help_open || s.inspector.open || project_popup_open(s) || tab_dialog_open(s) || s.image_view is .Some(_) || s.text_view {
             let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
             cliptools.Platform.editor_hide(panes.source.slot)
             cliptools.Platform.editor_hide(cliptools.BODY_EDITOR)
@@ -232,8 +233,16 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             s.reset_body = false
         }
         if body_visible(s) {
+            if panes.json_assist != s.positions.json {
+                panes.json_assist = s.positions.json
+                cliptools.Platform.editor_json(if panes.json_assist { 1u32 } else { 0u32 })
+            }
             let slot = http.child("http_request_card").child("body_editor").child("body_text")
             if show_editor(cliptools.BODY_EDITOR, lw.session.scene.rect_of(slot), s.http_body, mut panes.body, s.focus_body) {
+                if s.positions.restore_body {
+                    let _ = cliptools.Platform.editor_position(cliptools.BODY_EDITOR, 1u32, s.positions.body)
+                    s.positions.restore_body = false
+                }
                 s.focus_body = false
                 if s.body_error != panes.body_error {
                     panes.body_error = s.body_error.clone()
@@ -319,15 +328,20 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 let box = lw.session.scene.rect_of(slot)
                 if s.http_show_headers {
                     let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response_headers(response), mut panes.preview, show_preview)
-                } else if !s.http_raw && s.http_pretty is .Some(pretty) {
+                } else if (limit_response(s, response) || (response.body.len <= VIEW_LIMIT && !s.http_raw)) && s.http_pretty is .Some(pretty) {
                     let _ = show_editor(cliptools.PREVIEW_EDITOR, box, pretty, mut panes.preview, show_preview)
                 } else {
                     let _ = show_editor(cliptools.PREVIEW_EDITOR, box, response.body, mut panes.preview, show_preview)
                 }
+                if s.positions.restore_preview && box is .Some(_) {
+                    let _ = cliptools.Platform.editor_position(cliptools.PREVIEW_EDITOR, 1u32, s.positions.preview)
+                    s.positions.restore_preview = false
+                }
             } else { cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR) }
             if s.http_response is .Some(_) && s.feature == FEATURE_HTTP && s.resp_find_next {
                 s.resp_find_next = false
-                let found = cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32
+                let found = if s.backwards { cliptools.Platform.editor_previous(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32 }
+                    else { cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32 }
                 s.resp_find_miss = !found
                 changed = true
             }

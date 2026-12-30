@@ -12,6 +12,7 @@ pub struct SavedRequest {
 
 @derive(Eq)
 pub struct Environment {
+    pub scoped: bool = false
     pub project: str = ""
     pub name: str = ""
     pub vars: Vec<Pair> = []
@@ -151,6 +152,7 @@ priv fn encode_library(library: Library) -> str {
         out.push(pairs_to_json(env.vars))
         out.push(",\"active\":")
         out.push(if env.active { "true" } else { "false" })
+        if env.scoped { out.push(",\"scoped\":true") }
         out.push("}")
     }
     out.push("]")
@@ -176,6 +178,7 @@ priv fn decode_library(root: cliptools.json.Value) -> Library fails { HttpStoreE
     let .Array { items: envs } = root.object_get("envs") ?? fail invalid_library() else { fail invalid_library() }
     for env in envs {
         library.envs.push(Environment {
+            scoped: if env.object_get("scoped") is .Some(value) { bool_of(value) ?? fail invalid_library() } else { false }
             project: str_of(env.object_get("project") ?? fail invalid_library()) ?? fail invalid_library()
             name: str_of(env.object_get("name") ?? fail invalid_library()) ?? fail invalid_library()
             vars: decode_pairs(env.object_get("vars") ?? fail invalid_library()) ?? fail invalid_library()

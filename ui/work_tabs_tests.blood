@@ -350,3 +350,24 @@ test "search covers saved paths and drafts without matching credentials or param
     }
     assert tab_matches(s)[0] == 2u64 && s.tabs.active == 1u64
 }
+
+test "moving across active tab preserves it and close others keeps pins" {
+    let s = State { workspace: true, feature: FEATURE_HTTP }
+    s.http_url = "https://example.test/a"
+    s.positions.body = 123u64
+    switch_editor(mut s, .Open { path: "" })
+    s.http_url = "https://example.test/b"
+    switch_editor(mut s, .Open { path: "" })
+    s.http_url = "https://example.test/c"
+    switch_editor(mut s, .Select { index: 1u64 })
+    switch_editor(mut s, .Move { index: 2u64, target: 0u64 })
+    assert s.tabs.active == 2u64 && s.http_url.ends_with("/b")
+    switch_editor(mut s, .Pin { index: 1u64 })
+    assert s.tabs.pinned == 1u64
+    switch_editor(mut s, .CloseTabs { target: .Others })
+    assert s.tabs.active == 1u64 && s.tabs.others.len() == 1u64
+    switch_editor(mut s, .Select { index: 0u64 })
+    assert s.http_url.ends_with("/a") && s.positions.restore_body && s.positions.body == 123u64
+    switch_editor(mut s, .Pin { index: 0u64 })
+    assert s.tabs.pinned == 0u64
+}

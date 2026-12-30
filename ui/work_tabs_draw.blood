@@ -51,7 +51,7 @@ priv fn tab_label(captions: Vec<TabCaption>, slot: u64, index: u64, limit: u64) 
     name
 }
 
-priv fn draw_tab(mut v: ui.View<Msg>, index: u64, active: bool, width: f32, tab: TabCaption, title: str, dark: bool, live: bool) {
+priv fn draw_tab(mut v: ui.View<Msg>, index: u64, active: bool, width: f32, tab: TabCaption, title: str, dark: bool, live: bool, pinned: bool, last: u64) {
     let t = panel_theme(dark)
     let tint = if dark { ui.Color.over_srgb(t.bg, t.text, 0.11) } else { t.surface }
     let key = "tab_$index"
@@ -69,10 +69,22 @@ priv fn draw_tab(mut v: ui.View<Msg>, index: u64, active: bool, width: f32, tab:
     })
     v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 28.0 }, align: .Center, gap: 4.0, style: st }, { mut v =>
         v.on_click(.WorkTab { action: .Select { index } })
+        if !live {
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if !(ev.kind is .End) { return .None }
+                let stride = ev.rect.w + 4.0
+                if ev.dx > -stride * 0.5 && ev.dx < stride * 0.5 {
+                    return .Some(.WorkTab { action: .Select { index } })
+                }
+                let offset = (index.to_f32() + 0.5) + ev.dx / stride
+                let target = std.num.min(last, std.num.max(0.0f32, offset).to_u64())
+                .Some(.WorkTab { action: .Move { index, target } })
+            })
+        }
         let verb = text_style(mut v, method_ink(dark, tab.method), 11.0, ui.FACE_SEMIBOLD)
         v.text("verb", fit_line(tab.method, 7u64), verb)
         let ink = text_style(mut v, if active { t.text } else { t.muted }, 12.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
-        v.text_box("name", title, .Fill, .Fixed { pt: 22.0 }, ink)
+        v.text_box("name", if pinned { "◆ ${title}" } else { title.clone() }, .Fill, .Fixed { pt: 22.0 }, ink)
         if tab.dirty {
             let mark = v.style(ui.Style { bg: .Some(if active { accent_ink(dark) } else { t.muted }), corners: .Capsule })
             v.rect("modified", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: mark })
@@ -153,7 +165,7 @@ priv fn draw_work_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             let verb_width = std.num.min(display_cells(tab.method), 7u64).to_f32() * 8.0
             let limit = ((width - 54.0 - verb_width) / 7.0).to_u64()
             let title = tab_label(captions, index - start, index, limit)
-            draw_tab(mut v, index, s.tabs.active == index, width, tab, title, s.dark_mode, live)
+            draw_tab(mut v, index, s.tabs.active == index, width, tab, title, s.dark_mode, live, index < s.tabs.pinned, count - 1u64)
         }
         v.spacer("space", .Fill, .Fixed { pt: 1.0 })
         if shown < count {
@@ -196,7 +208,7 @@ priv fn tab_hover_hint(mut v: ui.View<Msg>, s: State) {
             let tab = tab_caption(s, i)
             center = ((i - strip.first).to_f32() + 0.5) * tab_stride(v.width(), count, shown)
             let verb = if v.hover_within(id.child("close")) { "关闭 " } else { "" }
-            let status = if tab.dirty { "  ·  未保存" } else { "" }
+            let status = if tab.dirty { "  ·  未保存" } else if i < s.tabs.pinned { "  ·  已固定" } else { "  ·  拖动排序" }
             text = "${verb}#${i + 1u64}  ${tab.method}  ${tab.name}${status}"
             break
         }

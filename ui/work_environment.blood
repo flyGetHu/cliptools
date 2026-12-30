@@ -2,7 +2,10 @@ namespace cliptools.ui
 
 priv fn missing_for_project(s: State, project: str) -> Vec<str> {
     if s.api.page != .Tests {
-        return cliptools.http.missing_variables(http_request_from_state(s), active_vars(s.api))
+        let scope = active_scope(s.api)
+        let req = request_fields(s, false)
+        apply_defaults(mut req, scope)
+        return cliptools.http.missing_fields(req, scope.vars, s.http_body)
     }
     let keys: Vec<str> = []
     let seen = Set.new<str>()
@@ -82,8 +85,7 @@ priv fn draw_request_context(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         let keys = missing_for_project(s, s.api.project)
         if !keys.is_empty() { variable_hint(mut v, s, t, keys, s.api.project) }
         else if s.http_url.contains("{{") {
-            let target = target_origin(s.http_url, active_vars(s.api))
-            small_label(mut v, "target", "发送至    ${target}", t)
+            draw_variables(mut v, s, t)
         }
     }
 }
@@ -94,4 +96,54 @@ priv fn sensitive_name(name: str) -> bool {
         if key.contains(part) { return true }
     }
     false
+}
+
+// Complete only the unfinished suffix. Never overwrite text beyond an
+// unknown caret or insert the value itself in the request template.
+priv fn variable_suffix(url: str) -> Option<u64> {
+    let start = 0u64
+    loop {
+        let i = url.find_from("{{", start) ?? return .None
+        start = i + 2u64
+        start = (url.find_from("}}", start) ?? return .Some(start)) + 2u64
+    }
+}
+
+priv fn draw_variables(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let vars = active_scope(s.api).vars
+    if variable_suffix(s.http_url) is .Some(start) {
+        let prefix = s.http_url[start..s.http_url.len].clone()
+        let leading = s.http_url[0u64..start].clone()
+        v.row("complete", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+            small_label(mut v, "title", "环境变量", t)
+            let shown = 0u64
+            for row in vars {
+                if !row.enabled || row.name.contains("::") || !row.name.starts_with(prefix) { continue }
+                let value = "${leading}${row.name}}}"
+                action_button(mut v, "var_${shown}", fit_line(row.name, 16u64), .Secondary, false, .CompleteUrl { value }, s.dark_mode)
+                shown += 1u64
+                if shown == 3u64 { break }
+            }
+            if shown == 0u64 { small_label(mut v, "none", "没有匹配的变量", t) }
+        })
+        return
+    }
+    let target = target_origin(s.http_url, vars)
+    v.row("variables", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
+        let st = text_style(mut v, accent_ink(s.dark_mode), 12.0, ui.FACE_MEDIUM)
+        let detail = "发送至    ${target}"
+        let shown = 0u64
+        for row in vars {
+            let token = "{{${row.name}}}"
+            if !row.enabled || row.name.contains("::") || !s.http_url.contains(token) { continue }
+            let key = "token_${shown}"
+            v.text(key, fit_line(token, 18u64), st)
+            if v.hover_within(v.scope_id().child(key)) {
+                detail = if sensitive_name(row.name) { "••••••" } else { one_line(row.value, 52u64) }
+            }
+            shown += 1u64
+            if shown == 3u64 { break }
+        }
+        small_label(mut v, "target", fit_line(detail, 48u64), t)
+    })
 }

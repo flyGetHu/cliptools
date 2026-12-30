@@ -117,6 +117,9 @@ void ct_editor_theme(uint32_t dark) {
     }
 }
 
+static BOOL json_assist;
+void ct_editor_json(uint32_t enabled) { json_assist = enabled != 0; }
+
 static void indent(HWND h) {
     LONG pos = caret(h);
     LONG start = (LONG)SendMessageW(h,EM_LINEINDEX,SendMessageW(h,EM_EXLINEFROMCHAR,0,pos),0);
@@ -151,7 +154,7 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
             return SendMessageW(h,WM_PASTE,0,0);
         if (document && key==VK_RETURN && !down(VK_CONTROL)) {
             if (p->fold_end) fold(p,0,0);
-            if (p==&panes[BODY]) SendMessageW(h,EM_REPLACESEL,TRUE,(LPARAM)L"\r");
+            if (p==&panes[BODY] && !json_assist) SendMessageW(h,EM_REPLACESEL,TRUE,(LPARAM)L"\r");
             else indent(h);
             return 0;
         }
@@ -163,6 +166,15 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
             key==VK_RETURN || key==VK_TAB || key=='N' || key=='W' || key=='P' || key=='F' || (key=='S' && !down(VK_SHIFT)) || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'||key=='E'))))) {
             if (key=='F' && !down(VK_SHIFT)) SetForegroundWindow(panel);
             return SendMessageW(panel,msg,key,lp);
+        }
+    }
+    if (json_assist && p==&panes[BODY] && !p->composing && msg==WM_CHAR && (key=='{' || key=='[')) {
+        CHARRANGE sel;
+        SendMessageW(h,EM_EXGETSEL,0,(LPARAM)&sel);
+        if (sel.cpMin==sel.cpMax) {
+            SendMessageW(h,EM_REPLACESEL,TRUE,(LPARAM)(key=='{'?L"{}":L"[]"));
+            SendMessageW(h,EM_SETSEL,sel.cpMin+1,sel.cpMin+1);
+            return 0;
         }
     }
     if (p==&panes[SECRET] && msg==WM_CHAR && key==1) return 0;
@@ -421,7 +433,23 @@ void ct_editor_reveal(uint32_t index, const uint8_t *prefix, uint64_t len) {
     SendMessageW(p->edit,EM_SCROLLCARET,0,0);
 }
 
-uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
+// Position tokens stay in memory and use platform-local character offsets.
+uint64_t ct_editor_position(uint32_t index, uint32_t restore, uint64_t value) {
+    if (index>=SLOT_COUNT || !panes[index].edit) return 0;
+    HWND edit=panes[index].edit;
+    POINT scroll={0,(LONG)(value>>32)};
+    CHARRANGE range={(LONG)value,(LONG)value};
+    if (restore) {
+        SendMessageW(edit,EM_EXSETSEL,0,(LPARAM)&range);
+        SendMessageW(edit,EM_SETSCROLLPOS,0,(LPARAM)&scroll);
+        return value;
+    }
+    SendMessageW(edit,EM_EXGETSEL,0,(LPARAM)&range);
+    SendMessageW(edit,EM_GETSCROLLPOS,0,(LPARAM)&scroll);
+    return ((uint64_t)(uint32_t)scroll.y<<32) | (uint32_t)range.cpMin;
+}
+
+static uint32_t find_direction(uint32_t index,const uint8_t *data,uint64_t len, int backwards) {
     if (index!=SOURCE && index!=VISIT && index!=BODY && index!=PREVIEW) return 0;
     Pane *p=&panes[index];
     WCHAR *s=decode(data,len);
@@ -429,12 +457,12 @@ uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
     if (p->fold_end) fold(p,0,0);
     FINDTEXTEXW f={.lpstrText=s};
     SendMessageW(p->edit,EM_EXGETSEL,0,(LPARAM)&f.chrg);
-    f.chrg.cpMin=f.chrg.cpMax;
-    f.chrg.cpMax=-1;
-    LRESULT pos=SendMessageW(p->edit,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&f);
+    if (!backwards) f.chrg.cpMin=f.chrg.cpMax;
+    f.chrg.cpMax=backwards ? 0 : -1;
+    LRESULT pos=SendMessageW(p->edit,EM_FINDTEXTEXW,backwards ? 0 : FR_DOWN,(LPARAM)&f);
     if (pos<0) {
-        f.chrg.cpMin=0;
-        pos=SendMessageW(p->edit,EM_FINDTEXTEXW,FR_DOWN,(LPARAM)&f);
+        f.chrg.cpMin=backwards ? GetWindowTextLengthW(p->edit) : 0;
+        pos=SendMessageW(p->edit,EM_FINDTEXTEXW,backwards ? 0 : FR_DOWN,(LPARAM)&f);
     }
     free(s);
     if (pos<0) return 0;
@@ -442,6 +470,13 @@ uint32_t ct_editor_find(uint32_t index,const uint8_t *data,uint64_t len) {
     SendMessageW(p->edit,EM_SCROLLCARET,0,0);
     return 1;
 }
+uint32_t ct_editor_find(uint32_t index, const uint8_t *data, uint64_t len) {
+    return find_direction(index, data, len, 0);
+}
+uint32_t ct_editor_previous(uint32_t index, const uint8_t *data, uint64_t len) {
+    return find_direction(index, data, len, 1);
+}
+
 void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
     if (index>=SLOT_COUNT || !editable_document(&panes[index])) return;
     Pane *p=&panes[index];

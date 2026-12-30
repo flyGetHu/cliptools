@@ -16,5 +16,9 @@ void ct_editor_set(uint32_t, uint32_t, const uint8_t *, uint64_t) { }
 void ct_editor_diff_marks(const uint8_t *, uint64_t) { }
 void ct_editor_reveal(uint32_t, const uint8_t *, uint64_t) { }
 void ct_editor_error(uint32_t, const uint8_t *, uint64_t) { }
+uint64_t ct_editor_position(uint32_t, uint32_t, uint64_t) { return 0; }
+uint32_t ct_editor_previous(uint32_t, const uint8_t *, uint64_t) { return 0; }
 uint32_t ct_editor_find(uint32_t, const uint8_t *, uint64_t) { return 0; }
 void ct_editor_theme(uint32_t) { }
+
+void ct_editor_json(uint32_t) { }

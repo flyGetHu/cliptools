@@ -30,6 +30,9 @@ pub struct Workbench {
 }
 
 priv fn work_update(mut s: State, move action: WorkMsg) {
+    if action is .Resize { .. } || action is .Sidebar { .. } || action is .ToggleTree { overlay: false } {
+        schedule_http_draft(mut s)
+    }
     match move action {
         .Search => {
             s.tree.updates = false

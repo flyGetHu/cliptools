@@ -50,6 +50,7 @@ pub enum ApiMsg {
     EnvProject { value: str }
     EnvName { value: str }
     RemoveEnv
+    ToggleScope
     AddVar
     VarKey { index: u64, value: str }
     VarValue { index: u64, value: str }
@@ -123,9 +124,12 @@ priv fn env_index(api: ApiPanel) -> Option<u64> {
     project_env(api.library, api.project)
 }
 
-priv fn active_vars(api: ApiPanel) -> Vec<cliptools.http.Pair> {
-    if env_index(api) is .Some(i) { return api.library.envs[i].vars.clone() }
-    []
+priv fn active_scope(api: ApiPanel) -> FolderScope {
+    if env_index(api) is .Some(i) {
+        let folder = if api.loaded.path.is_empty() { api.folder.clone() } else { parent_folder(api.loaded.path) }
+        return folder_scope(api.library.envs[i], folder)
+    }
+    FolderScope {}
 }
 
 priv fn leave_api_page(mut s: State) {
@@ -410,6 +414,7 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
             s.api.page = .Remove
             s.api.delete_env = true
         }
+        .ToggleScope => s.api.env.scoped = !s.api.env.scoped
         .AddVar => s.api.env.vars.push(cliptools.http.Pair {})
         .VarKey { index, value } => {
             if index < s.api.env.vars.len() { s.api.env.vars[index].name = value }
@@ -420,7 +425,7 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         .DeleteVar { index } => { s.work.reveal = .None; let _ = s.api.env.vars.remove(index) ?? cliptools.http.Pair {} }
         .Disconnect => s.api.ws_close = true
         .Export => s.api.export = true
-        .AddQuery => s.api.query.push(cliptools.http.Pair {})
+        .AddQuery => { s.focus_new_row = true; s.focus_field_ticks = 2u64; s.api.query.push(cliptools.http.Pair {}) }
         .QueryName { index, value } => {
             if index < s.api.query.len() { s.api.query[index].name = value; sync_query(mut s) }
         }

@@ -16,7 +16,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         return
     }
+    if s.inspector.open && !(msg is .Inspect { .. }) && !(msg is .QuitApp) {
+        if msg is .Escape { s.inspector = Inspector {} }
+        return
+    }
     match move msg {
+        .Inspect { action } => inspect_action(mut s, action)
         .Noop => ()
         .OpenRelease => s.releases.pending = true
         .Project { action } => project_update(mut s, move action)
@@ -391,16 +396,17 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .HttpRawToggle => s.http_raw = !s.http_raw
         .HttpMethodChanged { value } => { invalidate_response(mut s); s.http_method = value; s.http_error = ""; mark_http_draft(mut s) }
+        .CompleteUrl { value } => { edit_address(mut s, move value); s.focus_field_ticks = 2u64 }
         .HttpUrlChanged { value } => edit_address(mut s, move value)
         .HttpHeaderName { index, value } => { update_header_name(mut s, index, value); mark_http_draft(mut s) }
         .HttpHeaderValue { index, value } => { update_header_value(mut s, index, value); mark_http_draft(mut s) }
         .HttpHeaderToggle { index } => { toggle_header(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
-        .HttpHeaderAdd => { s.http_headers.push(cliptools.http.Pair {}); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpHeaderAdd => { s.focus_new_row = true; s.focus_field_ticks = 2u64; s.http_headers.push(cliptools.http.Pair {}); s.http_error = ""; mark_http_draft(mut s) }
         .HttpHeaderRemove { index } => { s.revealed_header = .None; remove_header(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
         .HttpFormName { index, value } => { update_form_name(mut s, index, value); mark_http_draft(mut s) }
         .HttpFormValue { index, value } => { update_form_value(mut s, index, value); mark_http_draft(mut s) }
         .HttpFormToggle { index } => { toggle_form(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
-        .HttpFormAdd => { s.http_form.push(cliptools.http.Pair {}); s.http_error = ""; mark_http_draft(mut s) }
+        .HttpFormAdd => { s.focus_new_row = true; s.focus_field_ticks = 2u64; s.http_form.push(cliptools.http.Pair {}); s.http_error = ""; mark_http_draft(mut s) }
         .HttpFormRemove { index } => { remove_form(mut s, index); s.http_error = ""; mark_http_draft(mut s) }
         .BodyFind => {
             s.body_finding = !s.body_finding
@@ -416,6 +422,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.body_find_text = value
         }
         .BodyFindNext => s.body_find_next = !s.body_find_text.is_empty()
+        .BodyAssist => { s.positions.json = !s.positions.json; s.focus_body = true }
         .BodyFormat => format_body(mut s)
         .RespFind => {
             s.resp_finding = !s.resp_finding
@@ -430,7 +437,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.resp_find_miss = false
             s.resp_find_text = value
         }
-        .RespFindNext => s.resp_find_next = !s.resp_find_text.is_empty()
+        .RespFindNext => { s.backwards = false; s.resp_find_next = !s.resp_find_text.is_empty() }
+        .RespFindPrevious => { s.backwards = true; s.resp_find_next = !s.resp_find_text.is_empty() }
         .HttpBodyTypePicked { index } => {
             if index <= BODY_MULTIPART && index != s.http_body_type {
                 s.body_finding = false
@@ -552,6 +560,16 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             http_view_id().child("http_response_card").child("resp_find_bar").child("query")
         } else if s.feature == FEATURE_HTTP && s.http_list_mode != HTTP_LIST_RESPONSE && !s.http_request_expanded {
             http_view_id().child("http_history_card").child("history_search")
+        } else if s.focus_new_row && s.feature == FEATURE_HTTP {
+            if s.focus_field_ticks == 1u64 { s.focus_new_row = false }
+            let scroll = http_view_id().child("http_request_card").child("http_request_scroll_${s.http_tab}")
+            if s.http_tab == TAB_HEADERS && !s.http_headers.is_empty() {
+                scroll.child("header_${s.http_headers.len() - 1u64}").child("hdr_name")
+            } else if s.http_tab == TAB_BODY && !s.http_form.is_empty() {
+                scroll.child("form_${s.http_form.len() - 1u64}").child("form_name")
+            } else if s.http_tab == TAB_QUERY && !s.api.query.is_empty() {
+                scroll.index(s.api.query.len() - 1u64).child("key")
+            } else { primary_field_id(s.feature) }
         } else { primary_field_id(s.feature) }
         if !target.is_none() {
             cmds.focus(target)

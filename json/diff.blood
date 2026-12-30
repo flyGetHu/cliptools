@@ -60,7 +60,7 @@ priv fn follow_path(mut p: Cursor, path: str, part: str, start: u64) -> str {
     path[part.len..path.len].clone()
 }
 
-priv fn field_path(parent: str, key: str) -> str {
+pub fn field_path(parent: str, key: str) -> str {
     if key.is_empty() || key.contains(".") || key.contains("[") || key.contains("]") || key.contains("\"") {
         "${parent}[${cliptools.json_quote(key)}]"
     } else { "${parent}.${key}" }

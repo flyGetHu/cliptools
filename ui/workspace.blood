@@ -3,6 +3,11 @@ namespace cliptools.ui
 priv fn workspace_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
     let changed = false
     s.clock_ms = cliptools.epoch_ms().to_i64()
+    if s.inspector.pending {
+        let text = preview_request(s)
+        s.inspector = Inspector { open: true, title: "请求预览 · 未发送", text }
+        changed = true
+    }
     if s.work.minimize {
         s.work.minimize = false
         cliptools.Platform.workspace_minimize()
@@ -11,7 +16,7 @@ priv fn workspace_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Pl
         s.work.import_curl = cliptools.take_workspace_curl()
         if !s.work.import_curl.is_empty() { changed = true }
     }
-    if !s.work.import_curl.is_empty() && !project_popup_open(s) && !tab_dialog_open(s) && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
+    if !s.inspector.open && s.image_view.is_none() && !s.work.import_curl.is_empty() && !project_popup_open(s) && !tab_dialog_open(s) && !s.http_pending_send && !s.http_sending && s.api.ws_state == WS_IDLE &&
         !s.api.commit && !s.work.run_pending && !s.suite.active && (s.api.page == .Editor || s.api.page == .Tests || s.api.page == .Library) {
         if s.api.page == .Tests && !s.suite.started { restore_result(mut s) }
         let command = std.mem.take(mut s.work.import_curl)
