@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,12 +47,16 @@ def sign_mac_app(app, identity):
         flags = ["--options", "runtime", "--timestamp"]
         if keychain:
             flags += ["--keychain", keychain]
-    for path in (app / "Contents/Helpers/cliptools-grpc", app):
+    for path in (app / "Contents/Helpers/cliptools-update", app):
         run("codesign", "--force", "--sign", identity, *flags, path)
 
 
 def toolchain(system):
-    tools = {"blood": output("blood", "--version"), "go": output("go", "version"),
+    if system == "Windows":
+        cxx = artifacts.digest(Path(shutil.which("cl.exe") or "cl.exe"))
+    else:
+        cxx = output("clang++" if system == "Darwin" else "c++", "--version").splitlines()[0]
+    tools = {"blood": output("blood", "--version"), "cxx": cxx,
              "python": platform.python_version()}
     if system == "Darwin":
         tools["mac_sign_identity"] = mac_sign_identity()
@@ -61,40 +66,27 @@ def toolchain(system):
     if system == "Linux":
         for library in ("gtksourceview-4", "gdk-x11-3.0"):
             tools[library] = output("pkg-config", "--modversion", library)
-    go_host = output("go", "env", "GOOS", "GOARCH", cwd=ROOT / "platform/grpc",
-                     env=dict(os.environ, GOWORK="off")).splitlines()
-    expected = {"Windows": "windows", "Darwin": "darwin", "Linux": "linux"}[system]
-    arch = artifacts.target(system, "", [])["arch"]
-    if go_host != [expected, {"x86_64": "amd64"}.get(arch, arch)] or (system == "Windows" and arch != "x86_64"):
-        raise ValueError(f"Expected the native Go target for {system} {arch}, got {go_host}")
     return tools
 
 
-def build_helper(system, stage):
-    env = dict(os.environ, GOWORK="off")
-    if system == "Linux":
-        env["CGO_ENABLED"] = "0"
-    grpc = ROOT / "platform/grpc"
-    helper = stage / ("cliptools-grpc.exe" if system == "Windows" else "cliptools-grpc")
-    run("go", "build", "-buildvcs=false", "-mod=readonly", "-trimpath", f"-ldflags=-s -w -X cliptools/grpc/updater.Version={artifacts.version(ROOT)}",
-        "-o", helper, ".", cwd=grpc, env=env)
-    fmt = "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}"
-    modules = output("go", "list", "-mod=readonly", "-deps", "-f", fmt, ".", cwd=grpc, env=env)
-    goroot = Path(output("go", "env", "GOROOT", cwd=grpc, env=env))
-    license_file = goroot / "LICENSE"
-    if not license_file.is_file():
-        license_file = goroot.parent / "LICENSE"  # Homebrew libexec
-    notices = [b"Go\n", license_file.read_bytes()]
-    for module in sorted(set(modules.splitlines()) - {""}):
-        name, path = module.split("|", 1)
-        directory = Path(path)
-        license_file = next((directory / n for n in ("LICENSE", "LICENSE.md", "LICENCE")
-                             if (directory / n).is_file()), None)
-        if not license_file:
-            raise ValueError(f"Missing license for {name}")
-        notices.extend([f"\n{name}\n".encode(), license_file.read_bytes()])
-        notices.extend(f.read_bytes() for f in sorted(directory.glob("NOTICE*")) if f.is_file())
-    (stage / "grpc-notices.txt").write_bytes(b"\n".join(notices))
+def build_helper(system, stage, test=False):
+    # 0.2.40 on Linux extracts only these two exact archive paths.
+    name = {"Linux": "cliptools-grpc", "Windows": "cliptools-update.exe", "Darwin": "cliptools-update"}[system]
+    helper = stage / name
+    source = ROOT / "platform/updater/main.cpp"
+    flags = ["-DCT_TEST"] if test else []
+    flags.append(f"-DCT_VERSION={artifacts.version(ROOT)}")
+    if system == "Windows":
+        # Use the compiler paired with the installed MSVC STL and embed its runtime.
+        with tempfile.TemporaryDirectory(dir=stage) as tmp:
+            run("cl.exe", "/nologo", "/std:c++17", "/EHsc", "/MT", "/O2", "/W4", "/utf-8",
+                "/D_WIN32_WINNT=0x0a00", *flags, source, f"/Fe:{helper}",
+                "winhttp.lib", "bcrypt.lib", "ole32.lib", cwd=tmp)
+    else:
+        libs = ["-lcurl", "-lcrypto"] if system == "Linux" else ["-lcurl"]
+        run("c++" if system == "Linux" else "clang++", "-std=c++17", "-O2", "-Wall", "-Wextra",
+            "-Werror", *flags, source, "-o", helper, *libs, cwd=stage)
+    return helper
 
 
 def blood_notices():
@@ -109,7 +101,7 @@ def blood_notices():
 def linux_archive(stage, host, version):
     name = f"cliptools-{version}-linux-{host['arch']}.tar.gz"
     files = {host["binary"]: stage / host["binary"], "cliptools-grpc": stage / "cliptools-grpc",
-             "notices/grpc.txt": stage / "grpc-notices.txt", "README.md": ROOT / "README.md"}
+             "README.md": ROOT / "README.md"}
     files.update({f"notices/Blood/{p.name}": p for p in blood_notices()})
     with tarfile.open(stage / name, "w:gz") as bundle:
         for path, file in files.items():
@@ -163,8 +155,8 @@ def runtime_names(host):
     if host["system"] == "Darwin":
         return ["cliptools", "cliptools.app"]
     if host["system"] == "Windows":
-        return ["cliptools.exe", "cliptools-grpc.exe", "cliptools.pdb", "grpc-notices.txt"]
-    return [host["binary"], "cliptools-grpc", "grpc-notices.txt"]
+        return ["cliptools.exe", "cliptools-update.exe", "cliptools.pdb"]
+    return [host["binary"], "cliptools-grpc"]
 
 
 def validate_runtime(stage, host, version):
@@ -174,7 +166,7 @@ def validate_runtime(stage, host, version):
         if info.get("CFBundleIdentifier") != "com.flygethu.cliptools.native" or \
                 any(info.get(k) != version for k in ("CFBundleVersion", "CFBundleShortVersionString")):
             raise ValueError("Unexpected macOS bundle identity")
-        for path in ("MacOS/cliptools", "Helpers/cliptools-grpc", "Resources/grpc-notices.txt"):
+        for path in ("MacOS/cliptools", "Helpers/cliptools-update"):
             if not (contents / path).is_file():
                 raise ValueError(f"Missing bundle file: {path}")
             if not path.startswith("Resources/") and not os.access(contents / path, os.X_OK):
@@ -185,7 +177,7 @@ def validate_runtime(stage, host, version):
         exists = path.is_dir() if name == "cliptools.app" else path.is_file()
         if not exists or not path.stat().st_size:
             raise ValueError(f"Missing runtime output: {name}")
-        if name not in ("cliptools.app", "grpc-notices.txt", "cliptools.pdb") and not os.access(path, os.X_OK):
+        if name not in ("cliptools.app", "cliptools.pdb") and not os.access(path, os.X_OK):
             raise ValueError(f"Output is not executable: {name}")
 
 

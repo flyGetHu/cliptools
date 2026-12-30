@@ -91,20 +91,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 @contextmanager
-def health(tmp, module):
-    binary = tmp / ("health.exe" if os.name == "nt" else "health")
-    subprocess.run(["go", "build", "-buildvcs=false", "-mod=readonly", "-trimpath",
-                    "-o", binary, "./testdata/health.go"], cwd=module, check=True)
-    with subprocess.Popen([binary], stdout=subprocess.PIPE, text=True) as grpc:
-        try:
-            address = grpc.stdout.readline().strip()
-            assert address.startswith("grpc://127.0.0.1:")
-            yield address
-        finally:
-            grpc.terminate()
-
-
-@contextmanager
 def server(handler=Handler, tls=None):
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as httpd:
         if tls:
@@ -118,13 +104,13 @@ def server(handler=Handler, tls=None):
             thread.join()
 
 
-def exercise(tmp, module, binary, handler=Handler):
+def exercise(tmp, binary, handler=Handler):
     """Exercise the same loopback services from either Unix desktop."""
     key, cert = tmp / "loopback.key", tmp / "loopback.crt"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                     "-subj", "/CN=localhost", "-keyout", key, "-out", cert], check=True, stderr=subprocess.PIPE)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
-    with health(tmp, module) as grpc, server(handler) as api, server(handler, tls) as secure:
-        subprocess.run([binary, api, grpc, module / "testdata/health.proto", tmp, secure],
+    with server(handler) as api, server(handler, tls) as secure:
+        subprocess.run([binary, api, tmp, secure],
                        check=True, timeout=35)

@@ -20,8 +20,8 @@ priv fn tools() -> str {
             "request":{
               "type":"object","additionalProperties":false,"required":["method","url"],
               "properties":{
-                "method":{"type":"string","description":"HTTP method (GET, POST, ...), WS or GRPC"},
-                "url":{"type":"string","description":"HTTP(S), ws(s)://host/path or grpc(s)://host:port/package.Service/Method"},
+                "method":{"type":"string","description":"HTTP method (GET, POST, ...), or WS"},
+                "url":{"type":"string","description":"HTTP(S), ws(s)://host/path"},
                 "headers":{"type":"array","items":PAIR_SCHEMA},
                 "bodyType":{"type":"string","enum":["none","raw","form"]},
                 "body":{"type":"string","description":"Raw body, JSON text, or WebSocket message"},
@@ -35,10 +35,10 @@ priv fn tools() -> str {
                 "insecure":{"type":"boolean","const":false}
               }
             },
-            "expectStatus":{"type":"string","description":"HTTP 100-599, GRPC 0-16 or WS 101. Omit to skip."},
+            "expectStatus":{"type":"string","description":"HTTP 100-599 or WS 101. Omit to skip."},
             "expectText":{"type":"string","description":"Expected literal substring in response. Omit to skip."},
             "expectJson":{"type":"object","additionalProperties":false,"required":["path","value"],
-              "description":"HTTP and GRPC only. Compare one JSON scalar by type and value. Numbers must match the original notation.",
+              "description":"HTTP only. Compare one JSON scalar by type and value. Numbers must match the original notation.",
               "properties":{
                 "path":{"type":"string","minLength":1,"description":"Root $, object keys and array indices, e.g. $.items[0].status"},
                 "value":{"type":"string","minLength":1,"description":"JSON source text, e.g. \"ready\" (including quotes), 1, true or null"}
@@ -107,7 +107,7 @@ priv fn check_pairs(request: cliptools.json.Value, key: str, limit: u64) fails {
                 fail issue("请求头名称或值无效")
             }
             let lower = std.text.ascii_lower_str(name)
-            if lower == "x-cliptools-proto" { fail issue("请在 Cliptools 内手动指定本地 .proto 文件") }
+            if lower == "x-cliptools-proto" { fail issue("不支持旧版协议请求头") }
             let sensitive: Vec<str> = ["authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token"]
             if sensitive.contains(lower) && !is_variable(value) {
                 let parts = value.split(" ")
@@ -126,7 +126,7 @@ priv fn parse_request(value: cliptools.json.Value) -> cliptools.http.HttpRequest
     }
     let method = string_field(value, "method") ?? fail issue("请提供 method")
     let url = string_field(value, "url") ?? fail issue("请提供 url")
-    if !cliptools.http.valid_header_name(method) { fail issue("请求方法无效") }
+    if std.text.ascii_upper_str(method) == "GRPC" || !cliptools.http.valid_header_name(method) { fail issue("请求方法无效") }
     if url.trim().is_empty() || !cliptools.http.valid_header_value(url) { fail issue("请求地址无效") }
     check_pairs(value, "headers", 256u64)?
     check_pairs(value, "form", 1024u64)?
@@ -154,7 +154,7 @@ priv fn parse_request(value: cliptools.json.Value) -> cliptools.http.HttpRequest
     if value.object_get("bodyType") is .Some(kind) {
         let allowed: Vec<str> = ["none", "raw", "form"]
         if !allowed.contains(cliptools.http.str_of(kind) ?? "") { fail issue("bodyType 无效") }
-    } else if !body.is_empty() || request.method == "GRPC" || request.method == "WS" {
+    } else if !body.is_empty() || request.method == "WS" {
         request.body_type = .Raw
     } else if !request.form.is_empty() {
         request.body_type = .Form

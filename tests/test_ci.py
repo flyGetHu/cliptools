@@ -21,9 +21,7 @@ class ReleaseTest(unittest.TestCase):
         self.dest = self.build / "ci"
         self.build.mkdir()
         (self.root / "package.blood").write_text('version: "1.2.3"\n')
-        (self.root / "platform/grpc").mkdir(parents=True)
-        for name in ("package.lock", "platform/grpc/go.mod", "platform/grpc/go.sum"):
-            (self.root / name).write_bytes(b"fixture")
+        (self.root / "package.lock").write_bytes(b"fixture")
         self.source = artifacts.source_id(self.root)
 
     def test_release_tag_must_match_exact_version(self):

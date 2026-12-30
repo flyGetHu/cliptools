@@ -18,7 +18,6 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_CLIPBOARD })
             v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_JSON })
             v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_HTTP })
-            v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods { cmd: true }, .FeaturePicked { feature: FEATURE_VAULT })
             v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .OpenSettings)
         }
         // In a narrow workspace the project tree can cover the request, but the tabs stay visible.
@@ -51,13 +50,6 @@ pub fn draw(_wid: ui.app.Main, s: State, mut v: ui.View<Msg>) {
                 }
             } else {
                 v.key(ui.KeyIn.Delete, ui.Mods {}, .ClearQuery)
-            }
-        } else if s.feature == FEATURE_VAULT && s.vault.open {
-            if s.vault.page == .List {
-                v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true }, .FocusPrimary)
-                v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods { cmd: true }, .Vault { action: .New })
-            } else if s.vault.page == .Detail && !s.vault.draft.archived {
-                v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .Vault { action: .Run { op: .Copy } })
             }
         } else if s.feature == FEATURE_JSON {
             v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods { cmd: true, shift: true }, .JsonDiffToggle)
@@ -192,8 +184,6 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
             if show_hints { json_hk.clone() } else { "" }, s.feature == FEATURE_JSON, .FeaturePicked { feature: FEATURE_JSON }, s.dark_mode)
         nav_tab(mut v, "tab_http", "API 调试", .Some(.OpenWindow),
             if show_hints { http_hk.clone() } else { "" }, false, .FeaturePicked { feature: FEATURE_HTTP }, s.dark_mode)
-        nav_tab(mut v, "tab_vault", "密钥", if show_icons { .Some(.Key) } else { .None },
-            "", s.feature == FEATURE_VAULT, .FeaturePicked { feature: FEATURE_VAULT }, s.dark_mode)
         v.spacer("toolbar_gap", .Fill, .Fixed { pt: 1.0 })
         if s.visible && !s.focus_pending && !s.had_foreground {
             let hint_st = v.style(ui.Style {
@@ -221,16 +211,13 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     } else if s.feature == FEATURE_HTTP {
         if s.api.page == .Editor { draw_http(s, mut v) } else { draw_library_page(mut v, s) }
     } else {
-        if s.feature == FEATURE_VAULT { draw_vault(s.vault, s.dark_mode, mut v) }
-        else { draw_settings(s, mut v) }
+        draw_settings(s, mut v)
     }
     v.rect("foot_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
     v.row("app_status", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }, { mut v =>
         shortcut_hint(mut v, "esc_action", "Esc", esc_action_label(s), t)
         if s.feature == FEATURE_CLIPBOARD {
             clip_footer(s, mut v, t)
-        } else if s.feature == FEATURE_VAULT {
-            vault_footer(mut v, s, t)
         } else {
             v.spacer("status_gap", .Fill, .Fixed { pt: 1.0 })
             if s.feature == FEATURE_JSON && s.json_diff_open {

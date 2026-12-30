@@ -75,7 +75,7 @@ static CGImageRef shotImage(const Shot *s, CGImageRef image, unsigned end) {
         size_t w=CGImageGetWidth(part), h=CGImageGetHeight(part);
         if (w!=(size_t)s->crop.w || h!=(size_t)s->crop.h) { CGImageRelease(part); return NULL; }
         CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,kCGImageAlphaPremultipliedLast);
+        CGContextRef ctx=CGBitmapContextCreate(NULL,w,h,8,0,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
         CGColorSpaceRelease(space);
         if (!ctx) { CGImageRelease(part); return NULL; }
         CGContextDrawImage(ctx,CGRectMake(0,0,w,h),part);

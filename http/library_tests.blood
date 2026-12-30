@@ -115,3 +115,16 @@ test "storage compatibility future project payload cannot be mistaken for a writ
         assert std.sys.Fs.read_text(file)? == future
     }
 }
+
+test "legacy protocol records survive editing a neighboring HTTP request" {
+    let legacy = SavedRequest {
+        path: "P/Legacy"
+        request: HttpRequest { method: "GRPC", url: "grpc://localhost/service/method", headers: [Pair.new("X-Cliptools-Proto", "legacy.proto")] }
+        expect_status: "0"
+    }
+    let mixed = Library { entries: [legacy.clone(), SavedRequest { path: "P/Live", request: HttpRequest { url: "https://example.org" } }] }
+    let loaded = decode_library(cliptools.json.parse(encode_library(mixed))?)?
+    loaded.entries[1].request.method = "POST"
+    let saved = decode_library(cliptools.json.parse(encode_library(loaded))?)?
+    assert saved.entries[0] == legacy && saved.entries[1].request.method == "POST"
+}

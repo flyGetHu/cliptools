@@ -18,7 +18,6 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version.' }
 $files = [ordered]@{
     'cliptools.exe' = Join-Path $build 'cliptools.exe'
     'Quickstart.md' = Join-Path $PSScriptRoot 'Quickstart.md'
-    'notices/grpc.txt' = Join-Path $build 'grpc-notices.txt'
     'notices/JetBrainsMono-OFL.txt' = Join-Path $root 'platform\win\fonts\JetBrainsMono-OFL.txt'
     'notices/Blood/LICENSE' = Join-Path $bloodRoot 'LICENSE'
     'notices/Blood/THIRD-PARTY-NOTICES.md' = Join-Path $bloodRoot 'THIRD-PARTY-NOTICES.md'

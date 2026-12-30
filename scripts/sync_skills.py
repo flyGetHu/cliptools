@@ -1,4 +1,4 @@
-"""Publish the two cliptools user skills to this account's Codex installation."""
+"""Publish the cliptools HTTP skill to this account's Codex installation."""
 
 import argparse
 import hashlib
@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "skills"
-SKILLS = ("cliptools-vault", "cliptools-http")
+SKILLS = ("cliptools-http",)
 FILES = ("SKILL.md", "agents/openai.yaml")
 MANIFEST = ".cliptools-skills.json"
 
@@ -68,10 +68,10 @@ def sync(target, check):
     index = target / MANIFEST
     reject_link(index)
     previous = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
-    if not isinstance(previous, dict) or set(previous) - set(SKILLS):
+    if not isinstance(previous, dict) or set(previous) - set(SKILLS) - {"cliptools-vault"}:
         raise ValueError(f"无法识别同步记录 {index}")
 
-    # Check both destinations before writing either. Never adopt a different
+    # Check all files before writing. Never adopt a different
     # skill with the same name or overwrite a local edit to an installed copy.
     updates = {}
     expected = {}

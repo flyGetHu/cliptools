@@ -110,13 +110,6 @@ priv fn handle_escape(mut s: State) {
         } else {
             s.visible = false
         }
-    } else if s.feature == FEATURE_VAULT {
-        if s.vault.page is .List && s.vault.shown.is_empty() && s.vault.query.is_empty() {
-            s.visible = false
-        } else {
-            vault_update(mut s.vault, .Back)
-            if s.vault.page == .List { s.focus_field_ticks = 3u64 }
-        }
     } else if s.feature == FEATURE_SETTINGS {
         if s.retention_choice is .Some(_) {
             s.retention_choice = .None
@@ -197,7 +190,6 @@ priv fn handle_hotkey(mut s: State, id: u32) {
 // Only a hidden-to-visible transition needs a new monitor and a return target.
 priv fn show_feature(mut s: State, target: u64) {
     if s.workspace { return }
-    s.vault.shown = ""
     if target == FEATURE_HTTP { s.work.launch = .Some(""); return }
     s.image_view = .None
     s.text_view = false
@@ -206,7 +198,6 @@ priv fn show_feature(mut s: State, target: u64) {
     close_json_diff(mut s)
     s.confirm_quit = false
     s.http_clear_confirm = false
-    if target == FEATURE_VAULT { s.vault.pending = .Some(.Refresh) }
     s.feature = target
     s.focus_field_ticks = 3u64
     s.confirm_clear = false
@@ -230,13 +221,6 @@ priv fn handle_entry_click(mut s: State, id: i64) {
 }
 
 pub fn esc_action_label(s: State) -> str {
-    if s.feature == FEATURE_VAULT && !s.help_open {
-        if !s.vault.shown.is_empty() { return "隐藏密钥" }
-        if s.vault.fields_open { return "收起字段" }
-        if !(s.vault.page is .List) { return "返回列表" }
-        if !s.vault.query.is_empty() { return "清空搜索" }
-        return "收起"
-    }
     if s.help_open { return "关闭快捷键速查" }
     if s.confirm_settings_reset { return "取消重置设置" }
     if s.confirm_quit { return "取消退出确认" }

@@ -238,7 +238,6 @@ priv fn draft_turn(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform 
         s.visible = true
         s.focus_pending = !s.workspace
         s.focus_field_ticks = 0u64
-        s.vault.shown = ""
     }
     true
 }

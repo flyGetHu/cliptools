@@ -1,4 +1,3 @@
-// HTTP and gRPC share the polling and result ABI used by http/client.blood.
 #import "mac_transport.h"
 #include <curl/curl.h>
 
@@ -104,7 +103,7 @@ static NSData *encode_response(CURL *curl, Response *response) {
     NSData *original = [decoded isEqualToData:raw] ? nil : raw;
     uint32_t urlLen = effective ? (uint32_t)strlen(effective) : 0;
     // All supported Mac targets use little-endian integers. Keep the 48-byte
-    // header in sync with decode_response and the Go client's response.encode.
+    // header in sync with decode_response.
     uint32_t flags[] = {(uint32_t)status, binary, response->truncated, response->count};
     uint64_t metrics[] = {(uint64_t)micros / 1000, raw.length};
     uint32_t lengths[] = {urlLen, (uint32_t)response->headers.length, (uint32_t)preview.length,
@@ -257,7 +256,6 @@ int32_t ct_http_start(const uint8_t *method, uint64_t methodLen, const uint8_t *
         request.timeoutMS = timeoutMS;
         request.follow = follow != 0;
         request.insecure = insecure != 0;
-        BOOL grpc = [request.method isEqualToString:@"GRPC"];
         if (!request.method.length || !request.url.length || !request.headers || (bodyLen && !body) ||
             timeoutMS < 100 || timeoutMS > 300000 ||
             [request.method rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
@@ -265,12 +263,11 @@ int32_t ct_http_start(const uint8_t *method, uint64_t methodLen, const uint8_t *
             atomic_store(&state, HTTP_FAILED);
             return 0;
         }
-        if (hasBody || grpc) request.body = [NSData dataWithBytes:body length:bodyLen];
+        if (hasBody) request.body = [NSData dataWithBytes:body length:bodyLen];
         atomic_store(&state, HTTP_RUNNING);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             @autoreleasepool {
-                if (grpc) ct_mac_grpc(request);
-                else send_http(request);
+                send_http(request);
                 if (atomic_load(&request->cancelled)) [request fail:CT_REQUEST_CANCELLED message:@"请求已取消"];
                 atomic_store(&state, request.code ? HTTP_FAILED : HTTP_DONE);
             }
@@ -304,7 +301,7 @@ void ct_http_result_free(void) {
         case CT_CONNECT_FAILED: ct_mac_event("request_connect_failed"); break;
         case CT_CERTIFICATE_FAILED: ct_mac_event("request_tls_failed"); break;
         case CT_REDIRECT_LIMIT: ct_mac_event("request_redirect_limit"); break;
-        default: ct_mac_event([current.method isEqualToString:@"GRPC"] ? "grpc_client_failed" : "request_failed");
+        default: ct_mac_event("request_failed");
     }
     current = nil;
 }

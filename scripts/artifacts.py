@@ -14,7 +14,7 @@ import uuid
 MANIFEST = "cliptools-build.json"
 VERSION = re.compile(rb'(?m)^[ \t]*version:[ \t]*"([^"\r\n]*)"')
 SOURCE_DIRS = (".agents", ".github", "docs", "http", "installer", "json", "mcp", "platform", "scripts", "skills", "tests", "ui")
-SOURCE_TYPES = set(".blood .cmd .md .lock .py .ps1 .sh .yaml .yml .c .h .m .go .mod .sum .proto .ico .isl .iss .plist .ttf .txt".split())
+SOURCE_TYPES = set(".blood .cmd .md .lock .py .ps1 .sh .yaml .yml .c .h .m .cpp .hpp .ico .isl .iss .plist .ttf .txt".split())
 
 
 def digest(path):
@@ -84,7 +84,7 @@ def source_files(root):
 def source_id(root):
     index = {p.relative_to(root).as_posix(): digest(p) for p in source_files(root)}
     encoded = json.dumps(index, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    locks = {name: index[name] for name in ("package.lock", "platform/grpc/go.mod", "platform/grpc/go.sum")}
+    locks = {name: index[name] for name in ("package.lock",)}
     return {"version": version(root), "sha256": hashlib.sha256(encoded).hexdigest(),
             "files": len(index), "locks": locks}
 

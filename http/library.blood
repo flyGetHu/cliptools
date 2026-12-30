@@ -42,6 +42,7 @@ pub fn valid_expect_status(method: str, status: str) -> bool {
     if status.is_empty() { return true }
     let code = std.text.parse_u64(status) ?? return false
     if "${code}" != status { return false }
+    // Keep legacy status assertions readable when saving unrelated project changes.
     if method == "GRPC" { code <= 16u64 }
     else if method == "WS" { code == 101u64 }
     else { code >= 100u64 && code <= 599u64 }

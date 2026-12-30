@@ -41,9 +41,9 @@ class SyncTest(unittest.TestCase):
         self.invoke("--check")
         self.assertEqual(
             sorted(p.name for p in self.output.iterdir() if p.is_dir()),
-            ["cliptools-http", "cliptools-vault"],
+            ["cliptools-http"],
         )
-        doc = "cliptools-vault/SKILL.md"
+        doc = "cliptools-http/SKILL.md"
         target = self.output / doc
         prior = target.stat().st_mtime_ns
         self.invoke()
@@ -56,9 +56,18 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(target.read_bytes(), changed)
         self.invoke("--check")
 
-    def test_conflict_protects_both_skills(self):
+    def test_upgrade_keeps_retired_skill_files(self):
+        old = self.output / "cliptools-vault/SKILL.md"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"local edits")
+        (self.output / ".cliptools-skills.json").write_text('{"cliptools-vault": {}}')
         self.invoke()
-        doc = "cliptools-vault/SKILL.md"
+        self.invoke("--check")
+        self.assertEqual(old.read_bytes(), b"local edits")
+
+    def test_conflict_protects_both_files(self):
+        self.invoke()
+        doc = "cliptools-http/SKILL.md"
         original = (self.output / doc).read_bytes()
         (self.source / doc).write_bytes(original + b"\nNew example\n")
         other = self.output / "cliptools-http/agents/openai.yaml"
@@ -81,7 +90,7 @@ class SyncTest(unittest.TestCase):
     def test_destination_link_not_followed(self):
         self.output.mkdir(parents=True)
         try:
-            (self.output / "cliptools-vault").symlink_to(
+            (self.output / "cliptools-http").symlink_to(
                 self.script.parent, target_is_directory=True
             )
         except OSError:

@@ -29,11 +29,12 @@ blood check
 blood lint
 with_account blood env BLOOD_NO_VERDICT_CACHE=1 blood test --fail-fast
 
-go -C platform/grpc mod verify
-go -C platform/grpc vet ./...
-go -C platform/grpc test -count=1 ./...
 if [[ "${1:-}" == --shared ]]; then exit 0; fi
 bash installer/macos/build-app.sh
+for binary in build/cliptools.app/Contents/{MacOS/cliptools,Helpers/cliptools-update}; do
+    xcrun vtool -show-build "$binary" | tee "$tmp/target"
+    grep -Eq "minos (1[0-4]\.|15\.0(\.0)?$)" "$tmp/target"
+done
 python3 scripts/build.py check
 contents=build/cliptools.app/Contents
 # A binary extracted from a signed .app loses the Info.plist and resource seal
@@ -44,7 +45,7 @@ with_account data python3 tests/api_workspace.py "$tmp/cliptools.app/Contents/Ma
 
 flags=(-fobjc-arc -std=c23 -Wall -Wextra -Werror -mmacosx-version-min=15.0)
 clang "${flags[@]}" -fsyntax-only platform/mac/*.m
-for name in clipboard shot editor storage storage_workspace vault; do
+for name in clipboard shot editor storage storage_workspace; do
     clang "${flags[@]}" "tests/macos/$name.m" -o "$tmp/$name" -framework AppKit \
         -framework Foundation -framework Security -framework CoreGraphics \
         -framework UniformTypeIdentifiers -framework ImageIO -framework ScreenCaptureKit
@@ -53,5 +54,4 @@ done
 # The isolated paste simulation has no link to AppKit, AX or CoreGraphics.
 clang "${flags[@]}" -fblocks tests/macos/paste.m -framework Foundation -o "$tmp/paste"
 "$tmp/paste"
-python3 tests/vault/e2e.py "$contents/Helpers/cliptools-grpc" "$contents/MacOS/cliptools"
 python3 tests/macos/transport.py

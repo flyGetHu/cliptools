@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from scripts import artifacts
-from loopback import health, server
+from loopback import server
 
 
 def exercise(tmp):
@@ -43,19 +43,17 @@ def exercise(tmp):
     fixture = tmp / "fixture.exe"
     subprocess.run([cc, "-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX",
                     "-DCOBJMACROS", "-DUNICODE", "-D_UNICODE", "-D_WIN32_WINNT=0x0a00",
-                    ROOT / "tests/windows/transport.c", native / "win_http.c", native / "win_grpc.c",
+                    ROOT / "tests/windows/transport.c", native / "win_http.c",
                     native / "win_ws.c", "-lwinhttp", "-lole32", "-lshell32", "-o", fixture], cwd=tmp, check=True)
     subprocess.run([fixture], cwd=tmp, check=True, timeout=30)
     helper = tmp / "helper.exe"
-    assert artifacts.digest(helper) == artifacts.digest(build / "cliptools-grpc.exe")
+    assert artifacts.digest(helper) == artifacts.digest(build / "cliptools-update.exe")
     scratch = tmp / "scratch"
     scratch.mkdir()
     env = dict(os.environ, TMP=str(scratch), TEMP=str(scratch))
-    with health(tmp, ROOT / "platform/grpc") as grpc, server() as api:
-        subprocess.run([tmp / "transport.exe", api, grpc], cwd=tmp, env=env, check=True, timeout=50)
-    assert not list(scratch.glob("cliptools-*")), "gRPC worker left temporary files"
+    with server() as api:
+        subprocess.run([fixture, api], cwd=tmp, env=env, check=True, timeout=50)
     subprocess.run([sys.executable, ROOT / "tests/api_workspace.py", app], env=env, check=True, timeout=90)
-    subprocess.run([sys.executable, ROOT / "tests/vault/e2e.py", helper, app], env=env, check=True, timeout=180)
     assert not list(scratch.glob("cliptools-*")), "CLI left temporary files"
 
 

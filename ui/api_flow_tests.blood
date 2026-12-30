@@ -141,16 +141,16 @@ test "wide GET keeps headers reachable and transient feedback out of the respons
     }
 }
 
-test "API flow native WebSocket and gRPC drafts share editor slots and require an explicit send on every desktop" {
+test "API flow native WebSocket drafts share editor slots and require an explicit send on every desktop" {
     for host in 0u64..4u64 {
-        for method in ["WS", "GRPC"] {
+        for method in ["WS"] {
             let s = State {
                 workspace: true, feature: FEATURE_HTTP, visible: true
                 macos: host == 0u64, linux: host >= 2u64, detached_editors: host == 3u64
             }
             let commands = ui.Cmds.new<Msg>()
             update(mut s, .HttpChooseMethod { value: method.clone() }, mut commands)
-            let address = if method == "WS" { "ws://127.0.0.1:8000" } else { "grpc://127.0.0.1:8000" }
+            let address = "ws://127.0.0.1:8000"
             update(mut s, .HttpUrlChanged { value: address }, mut commands)
             update(mut s, .HttpBodyChanged { value: "{\n  \"id\": 7\n}" }, mut commands)
             assert body_visible(s) && !s.http_pending_send && s.api.ws_state == WS_IDLE

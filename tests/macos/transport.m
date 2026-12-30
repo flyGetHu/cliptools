@@ -1,6 +1,5 @@
 // Run with python3 tests/macos/transport.py. No real clipboard, settings or server needed.
 #import "../../platform/mac/mac_http.m"
-#import "../../platform/mac/mac_grpc.m"
 #import "../../platform/mac/mac_transfer.m"
 #import "../../platform/mac/mac_ws.m"
 #include <assert.h>
@@ -15,8 +14,6 @@ void ct_mac_event(const char *name) {
 }
 
 static NSString *server;
-static NSString *grpc;
-static NSString *proto;
 static NSData *payload;
 static NSData *original;
 static NSString *finalURL;
@@ -105,31 +102,6 @@ static void test_files(NSString *tmp) {
     puts("Upload snapshot, binary POST, original bytes and atomic export passed");
 }
 
-static void test_grpc(void) {
-    start(@"GRPC", grpc, @"", nil, NO);
-    await_response(0);
-    assert(!flags[0] && [body_text() containsString:@"SERVING"]);
-    NSString *header = [NSString stringWithFormat:@"X-Cliptools-Proto: %@\r\n", proto];
-    start(@"GRPC", grpc, header, nil, NO);
-    await_response(0);
-    assert(!flags[0] && [body_text() containsString:@"SERVING"]);
-    NSData *slow = [@"{\"service\":\"slow\"}" dataUsingEncoding:NSUTF8StringEncoding];
-    start(@"GRPC", grpc, @"", slow, NO);
-    usleep(200000);
-    ct_http_cancel();
-    await_response(CT_REQUEST_CANCELLED);
-    timeoutMS = 300;
-    start(@"GRPC", grpc, @"", slow, NO);
-    await_response(0);
-    assert(flags[0] == 4 && [body_text() containsString:@"DeadlineExceeded"]);
-    timeoutMS = 3000;
-    start(@"GRPC", grpc, @"", nil, NO);
-    await_response(0);
-    assert(flags[0] == 0 && [body_text() containsString:@"SERVING"]);
-    int status = 0;
-    assert(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
-    puts("gRPC reflection, local schema, cancellation, deadline and child cleanup passed");
-}
 
 static NSString *event(void) {
     for (int i = 0; i < 500 && !ct_ws_event_len(); ++i) usleep(10000);
@@ -189,15 +161,12 @@ static void test_tls(NSString *secure) {
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        assert(argc == 6);
+        assert(argc == 4);
         server = @(argv[1]);
-        grpc = @(argv[2]);
-        proto = @(argv[3]);
         test_http();
-        test_files(@(argv[4]));
-        test_grpc();
+        test_files(@(argv[2]));
         test_ws();
-        test_tls(@(argv[5]));
+        test_tls(@(argv[3]));
         ct_http_shutdown();
         ct_ws_shutdown();
         assert(logCount >= 6);

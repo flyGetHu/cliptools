@@ -1,4 +1,4 @@
-"""A failed Blood target must not replace the previous executable or its Go helper."""
+"""A failed Blood target must not replace the previous executable or its native updater."""
 import hashlib
 import os
 from pathlib import Path
@@ -19,9 +19,7 @@ def exercise(out):
     main = out / "cliptools"
     helper = out / "cliptools-grpc"
     shutil.copy2(ROOT / "build/cliptools", main)
-    # An unstripped older helper distinguishes accidental replacement even with identical Go sources.
-    subprocess.run(["go", "-C", ROOT / "platform/grpc", "build", "-buildvcs=false", "-mod=readonly",
-                    "-trimpath", "-o", helper, "."], env=dict(os.environ, CGO_ENABLED="0", GOWORK="off"), check=True)
+    helper.write_bytes(b"previous updater")
     initial = snapshot(out)
     assert initial["cliptools-grpc"] != hashlib.sha256((ROOT / "build/cliptools-grpc").read_bytes()).digest()
     version = (ROOT / "package.blood").read_bytes()

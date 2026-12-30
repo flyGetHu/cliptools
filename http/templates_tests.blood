@@ -27,7 +27,7 @@ test "protocol selection validates schemes and prevents literal header injection
     req.method = "GRPC"
     assert rejected(req)
     req.url = "grpcs://example.org/health.Check/Get"
-    assert cliptools.http.build_request(req)?.method == "GRPC"
+    assert rejected(req)
     req.method = "GET"
     req.url = "https://example.org"
     req.auth = cliptools.http.Auth { kind: .Bearer, token: "header\r\nX-Bad: 1" }
@@ -50,7 +50,7 @@ test "query editing keeps duplicate names fragment and environment markers" {
     assert cliptools.http.query_pairs("https://example.org/#?q=1").is_empty()
 }
 
-test "assertions distinguish HTTP error, unexpected body, truncated content and gRPC success" {
+test "assertions distinguish HTTP error, unexpected body, truncated content and historical zero status" {
     let r = cliptools.http.HttpResponse { status: 404u32, body: "not found" }
     assert cliptools.http.check_response("404", "found", r).starts_with("通过")
     assert cliptools.http.check_response("200", "", r).starts_with("未通过")

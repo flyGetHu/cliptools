@@ -12,11 +12,6 @@ static void prepare_fixture(void) {
     void *bytes = LockResource(LoadResource(app, info));
     DWORD size = SizeofResource(app, info);
     assert(bytes && size);
-    // Only the temporary harness receives a resource. Leave the packaged app unchanged.
-    assert(CopyFileW(L"fixture.exe", L"transport.exe", TRUE));
-    HANDLE update = BeginUpdateResourceW(L"transport.exe", FALSE);
-    assert(update && UpdateResourceW(update, RT_RCDATA, MAKEINTRESOURCEW(104), 0, bytes, size));
-    assert(EndUpdateResourceW(update, FALSE));
     FILE *helper = NULL;
     assert(!fopen_s(&helper, "helper.exe", "wb"));
     assert(fwrite(bytes, 1, size, helper) == size && !fclose(helper));
@@ -50,8 +45,8 @@ static void event(char kind) {
 
 int main(int argc, char **argv) {
     if (argc == 1) { prepare_fixture(); return 0; }
-    assert(argc == 3);
-    const char *api = argv[1], *grpc = argv[2], *slow = "{\"service\":\"slow\"}";
+    assert(argc == 2);
+    const char *api = argv[1];
     char url[256];
     snprintf(url, sizeof url, "%s/slow", api);
     start("GET", url, "", 3000, 0);
@@ -63,17 +58,6 @@ int main(int argc, char **argv) {
     reply(302, "/gzip");
     start("GET", url, "", 3000, 1);
     reply(200, "中文响应");
-    start("GRPC", grpc, "{}", 5000, 0);
-    reply(0, "SERVING");
-    start("GRPC", grpc, slow, 300, 0);
-    reply(4, "DeadlineExceeded");
-    start("GRPC", grpc, slow, 8000, 0);
-    Sleep(250);
-    assert(ct_http_poll() == 1);
-    ct_http_cancel();
-    reply(-7, NULL);
-    start("GRPC", grpc, "{}", 5000, 0);
-    reply(0, "SERVING");
     ct_http_shutdown();
 
     snprintf(url, sizeof url, "ws%s/slow", api + 4);
@@ -86,5 +70,5 @@ int main(int argc, char **argv) {
     ct_ws_close();
     event('C');
     ct_ws_shutdown();
-    puts("OK: WinHTTP redirect, WebSocket reconnect, packaged gRPC helper, deadline, cancel and retry");
+    puts("OK: WinHTTP redirect, WebSocket reconnect, cancel and retry");
 }

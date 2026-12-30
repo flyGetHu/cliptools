@@ -33,8 +33,7 @@ pub fn dismiss_undo(mut s: State) needs { std.sys.Fs } {
 }
 
 priv fn capture_suspended(s: State) -> bool {
-    s.capture_blocked || !s.settings.load_error.is_empty() || s.settings.settings.paused ||
-        (s.visible && s.feature == FEATURE_VAULT)
+    s.capture_blocked || !s.settings.load_error.is_empty() || s.settings.settings.paused
 }
 
 priv fn apply_pending_pin(mut s: State) -> bool needs { std.sys.Fs } {

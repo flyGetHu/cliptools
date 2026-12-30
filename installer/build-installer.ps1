@@ -4,8 +4,6 @@ param(
     [switch]$NoBump, # Compatibility: all builds now leave package.blood unchanged.
     [switch]$PortableOnly,
     [switch]$BuildOnly,
-    [switch]$GrpcOnly,
-    [string]$GrpcTargetPath,
     [string]$StageDir,
     [string]$StageMode,
     [string]$StageVersion,
@@ -37,13 +35,6 @@ function Find-Iscc {
 }
 
 if (!$StageDir) {
-    if ($GrpcTargetPath) {
-        throw 'In-place injection into an unverified EXE is unavailable. Use -BuildOnly and copy the complete EXE.'
-    }
-    if ($GrpcOnly) {
-        Write-Warning '-GrpcOnly now builds the complete executable with its matching helper.'
-        $BuildOnly = $true
-    }
     if ($BuildOnly -and $PortableOnly) { throw 'Choose -BuildOnly or -PortableOnly.' }
     $options = @('build')
     if ($PortableOnly) { $options += '--archive' }
@@ -169,8 +160,8 @@ public class CliptoolsIconResource {
 "@
 }
 
-$grpcResult = [CliptoolsIconResource]::InjectResources($exePath, $buildDir, @('cliptools-grpc.exe', 'grpc-notices.txt'), 104)
-if ($grpcResult -ne 'ok') { throw "gRPC resource injection failed: $grpcResult" }
+$updateResult = [CliptoolsIconResource]::InjectResources($exePath, $buildDir, @('cliptools-update.exe'), 104)
+if ($updateResult -ne 'ok') { throw "Updater resource injection failed: $updateResult" }
 $buildId = $StageId
 $iconResult = [CliptoolsIconResource]::Inject($exePath, $icoPath, $buildId)
 if ($iconResult -ne 'ok') {

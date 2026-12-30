@@ -13,6 +13,3 @@ typedef struct {
     uint32_t follow_redirects;
     uint32_t insecure;
 } HttpJob;
-
-// Returns a static diagnostic on failure, otherwise transfers the response to the caller.
-const char *ct_grpc_run(const HttpJob *request, volatile LONG *cancelled, uint8_t **output, size_t *length);

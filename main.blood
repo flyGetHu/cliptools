@@ -3,10 +3,8 @@ namespace cliptools
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         provide { cliptools.Platform } {
-            let status = cliptools.Platform.vault_cli()
-            if status >= 0i32 { return status.to_u8() }
-            // Only the private helper accepts the desktop management pipe.
-            if cliptools.has_arg("--vault-host") { return 1u8 }
+            if cliptools.has_arg("--vault") || cliptools.has_arg("--vault-mcp") || cliptools.has_arg("--vault-host") ||
+                cliptools.has_arg("env") || cliptools.has_arg("run") { return 1u8 }
             if cliptools.has_arg("--mcp") {
                 return cliptools.mcp.run(cliptools.ui.data_directory())
             }

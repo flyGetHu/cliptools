@@ -32,7 +32,6 @@ enum {
 - (void)fail:(int32_t)code message:(NSString *)message;
 @end
 
-void ct_mac_grpc(CTRequest *request);
 
 static inline NSString *transport_string(const uint8_t *bytes, uint64_t length) {
     if (bytes && length && memchr(bytes, 0, length)) return nil;

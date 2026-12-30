@@ -35,12 +35,7 @@ static void checkConcealedCopy(void) {
     assert(!ct_clip_write_concealed_text((const uint8_t *)"a\0b", 3));
     assert(!ct_clip_write_concealed_text((const uint8_t *)"\xff", 1));
     assert(ct_clip_sequence() == before);
-    ct_clear_vault_copy(before);
-    assert(![board().types containsObject:NSPasteboardTypeString]);
-    assert(ct_clip_write_concealed_text(bytes.bytes, bytes.length));
-    before = ct_clip_sequence();
     assert(ct_clip_write_text(bytes.bytes, bytes.length));
-    ct_clear_vault_copy(before);
     assert([[board() stringForType:NSPasteboardTypeString] isEqualToString:command]);
     assert(ct_clip_begin_capture() && !ct_clip_is_concealed());
     ct_clip_end_capture();

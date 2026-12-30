@@ -5,7 +5,6 @@ pub const FEATURE_CLIPBOARD: u64 = 0u64
 pub const FEATURE_JSON: u64 = 1u64
 pub const FEATURE_HTTP: u64 = 2u64
 pub const FEATURE_SETTINGS: u64 = 3u64
-pub const FEATURE_VAULT: u64 = 4u64
 
 pub const NO_HOTKEY_SAVE: u64 = 99u64
 pub const QUICK_PASTE_SLOTS: u64 = 9u64
@@ -30,7 +29,6 @@ pub enum AppExit {
 pub enum Msg {
     Noop
     FeaturePicked { feature: u64 }
-    Vault { action: VaultAction }
     FocusPrimary
     HidePanel
     Escape
@@ -205,7 +203,6 @@ pub struct ClipPosition {
 }
 
 pub struct State {
-    pub vault: VaultState = VaultState {}
     pub visible: bool = true,
     pub dark_mode: bool = true,
     pub initial_size: ui.Size = ui.Size { w: 0.0, h: 0.0 },

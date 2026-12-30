@@ -29,6 +29,7 @@ test "folder test review includes descendants but never preselects writes or man
     assert !suite.active && suite.rows[0].target == "https://example.org/users"
     assert suite.rows[0].selected && suite.rows[2].selected
     assert !suite.rows[1].selected && !suite.rows[4].selected
+    assert suite.rows[4].state == .Manual && !suite.rows[4].needs_expectation
     assert suite.rows[3].state == .Manual && suite.rows[5].state == .Manual
 }
 

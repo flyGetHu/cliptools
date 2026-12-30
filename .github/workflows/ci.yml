@@ -26,14 +26,13 @@ jobs:
           - target: linux-x86_64
             runner: ubuntu-24.04
           - target: macos-arm64
-            runner: macos-15
+            runner: macos-26
           - target: windows-x64
             runner: windows-2025
     env:
       BLOOD_TOOLCHAIN: local
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
-      GOFLAGS: -mod=readonly
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,10 +40,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26.12'
-          cache-dependency-path: platform/grpc/go.sum
+      - name: Target macOS 15 on Apple Silicon
+        if: runner.os == 'macOS'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
       - name: Configure Windows SDK and LLVM
         if: runner.os == 'Windows'
         shell: pwsh
@@ -78,7 +76,7 @@ jobs:
           echo "CLIPTOOLS_MAC_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
       - name: Test and build
         if: runner.os != 'Windows'
-        run: python3 scripts/verify.py --race
+        run: python3 scripts/verify.py
       - name: Remove temporary Mac signing keychain
         if: always() && runner.os == 'macOS' && github.event_name == 'push' && github.ref_type == 'tag' && vars.CLIPTOOLS_MAC_SIGN_IDENTITY != ''
         run: |

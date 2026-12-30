@@ -34,8 +34,8 @@ class VerificationTest(unittest.TestCase):
             for steps in (shared, desktop):
                 self.assertIn([sys.executable, "tests/test_ci.py"], steps)
                 self.assertIn([sys.executable, "tests/update_client.py"], steps)
-            self.assertIn([sys.executable, "tests/grpc_frames.py"], shared)
-            self.assertIn([sys.executable, "tests/grpc_frames.py"], desktop)
+            self.assertIn([sys.executable, "tests/updater.py"], shared)
+            self.assertIn([sys.executable, "tests/updater.py"], desktop)
             self.assertEqual("tests/linux/adapter.py" in sum(shared, []), system == "Linux")
             self.assertNotIn("tests/linux/window.py", sum(shared, []))
             self.assertNotIn("tests/windows/portable.py", sum(shared, []))

@@ -1,4 +1,4 @@
-"""Native HTTP, WebSocket and gRPC tests against disposable loopback services."""
+"""Native HTTP and WebSocket tests against disposable loopback services."""
 import os
 from pathlib import Path
 import shutil
@@ -40,14 +40,12 @@ class LinuxHandler(Handler):
 
 
 def run(tmp):
-    module = ROOT / "platform/grpc"
     binary = tmp / "transport"
     native = ROOT / "platform/linux"
     subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-std=c23", "-Wall", "-Wextra", "-Werror",
-                    ROOT / "tests/linux/transport.c", native / "linux_http.c", native / "linux_grpc.c",
+                    ROOT / "tests/linux/transport.c", native / "linux_http.c",
                     native / "linux_ws.c", "-lcurl", "-o", binary], check=True)
-    shutil.copy(ROOT / "build/cliptools-grpc", tmp / "cliptools-grpc")
-    exercise(tmp, module, binary, LinuxHandler)
+    exercise(tmp, binary, LinuxHandler)
 
 
 if __name__ == "__main__":

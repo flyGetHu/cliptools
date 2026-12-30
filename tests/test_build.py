@@ -41,7 +41,7 @@ class MacSigningTest(unittest.TestCase):
             output.return_value = f'  1) {identity} "Developer ID Application: Test (AB12345678)"'
             build.sign_mac_app(app, identity)
             output.assert_called_with("security", "find-identity", "-v", "-p", "codesigning", "temporary.keychain-db")
-            self.assertEqual([c.args[-1] for c in run.call_args_list], [app / "Contents/Helpers/cliptools-grpc", app])
+            self.assertEqual([c.args[-1] for c in run.call_args_list], [app / "Contents/Helpers/cliptools-update", app])
             for call in run.call_args_list:
                 self.assertEqual(call.args[:-1], ("codesign", "--force", "--sign", identity, "--options",
                                                  "runtime", "--timestamp", "--keychain", "temporary.keychain-db"))
@@ -55,10 +55,10 @@ class BuildTest(unittest.TestCase):
         self.out = self.root / "build"
         self.package = self.root / "package.blood"
         write(self.package, b'Package {\r\n    version: "0.2.29"\r\n}\r\n')
-        for name in ["package.lock", "main.blood", "platform/grpc/go.mod", "platform/grpc/go.sum", "installer/a.iss"]:
+        for name in ["package.lock", "main.blood", "platform/updater/main.cpp", "installer/a.iss"]:
             write(self.root / name, name.encode())
         self.host = artifacts.target("Windows", "cliptools.exe", ["cliptools.main"])
-        self.tools = {"blood": "test", "go": "test"}
+        self.tools = {"blood": "test", "cxx": "test"}
         self.failure = None
         self.generation = b"first"
         self.calls = []
@@ -75,9 +75,8 @@ class BuildTest(unittest.TestCase):
             raise RuntimeError(step)
 
     def helper(self, system, stage):
-        write(stage / "cliptools-grpc.exe", b"helper-" + self.generation)
+        write(stage / "cliptools-update.exe", b"helper-" + self.generation)
         self.hit("helper")
-        write(stage / "grpc-notices.txt", b"licenses")
 
     def compiler(self, *cmd):
         if cmd[1:3] == ("scripts/windows.py", "build"):
@@ -148,9 +147,9 @@ class BuildTest(unittest.TestCase):
         original = (self.out / artifacts.MANIFEST).read_bytes()
         self.calls.clear()
         for path in (self.root / "main.blood", self.root / "package.lock", self.root / "installer/a.iss",
-                     self.root / "platform/grpc/go.sum", self.out / "cliptools.exe", self.out / "cliptools-grpc.exe",
+                     self.root / "platform/updater/main.cpp", self.out / "cliptools.exe", self.out / "cliptools-update.exe",
                      self.out / "symbols" / meta["build_id"] / "cliptools.pdb",
-                     self.out / "sets" / meta["set"] / "grpc-notices.txt"):
+                     self.out / "sets" / meta["set"] / "cliptools-update.exe"):
             old = path.read_bytes()
             path.write_bytes(old + b"x")
             with self.subTest(path=path), self.assertRaises(ValueError):
@@ -158,7 +157,7 @@ class BuildTest(unittest.TestCase):
             path.write_bytes(old)
         with self.assertRaises(ValueError):
             build.assemble(self.out, dict(self.host, arch="other"), skip=True)
-        with patch.dict(self.tools, go="changed"), self.assertRaises(ValueError):
+        with patch.dict(self.tools, cxx="changed"), self.assertRaises(ValueError):
             build.assemble(self.out, self.host, skip=True)
         self.assertEqual(original, (self.out / artifacts.MANIFEST).read_bytes())
         self.assertFalse(self.calls)
