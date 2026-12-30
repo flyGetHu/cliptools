@@ -1,6 +1,6 @@
 ---
 name: cliptools-http
-description: 根据接口代码、接口文档或 cURL，在 cliptools 的 API 项目库查找、创建或完整替换 HTTP 测试请求，准备断言、联调用例和批测分组。也适用于该项目库中的 WebSocket 和 gRPC 用例。普通 HTTP 编程、实际发送请求或单独管理密钥时跳过。
+description: 根据接口代码、接口文档或 cURL，在 cliptools 的 API 项目库查找、创建或完整替换 HTTP 测试请求，准备断言、联调用例和批测分组。也适用于该项目库中的 WebSocket 用例。普通 HTTP 编程、实际发送请求或单独管理密钥时跳过。
 ---
 
 # 在 cliptools 准备接口用例
@@ -35,7 +35,7 @@ description: 根据接口代码、接口文档或 cURL，在 cliptools 的 API �
 
 - `request` 至少包含 `method`、`url`。查询参数放在 URL。JSON 正文用 `bodyType: "raw"`，`body` 传序列化后的字符串，按接口设置 Content-Type。表单用 `bodyType: "form"` 与 `form`，格式同 `headers`，不要同时传 `body`。
 - `expectStatus`、`expectText`、`expectJson` 与 `request` 同级。状态码用字符串，文本是字面子串。JSON 断言比较一个标量，`value` 是 JSON 原文的字符串表示。例中比较字符串 `ready`，数值 42 则写 `"42"`，布尔值写 `"true"`。
-- WebSocket 用 `WS`，状态码 `"101"`，不填 JSON 断言。gRPC 用 `GRPC`，地址包含服务和方法，状态码范围为 `"0"` 到 `"16"`。本地 `.proto` 在桌面指定。不要禁用 TLS 校验。
-- 源材料中的地址、令牌、Cookie、账号密码、业务敏感值都替换成项目变量或合成样例，检查 URL、头、表单、正文、断言及名称。敏感请求头用完整占位符或 `Bearer {{token}}`。不要为准备测试而读取真实密钥。同一任务若另需查询引用、维护密钥或给项目启动命令注入变量，再用 `$cliptools-vault` 处理那部分。API 环境不会自动从 KDBX 取值。
+- WebSocket 用 `WS`，状态码 `"101"`，不填 JSON 断言。不要禁用 TLS 校验。
+- 源材料中的地址、令牌、Cookie、账号密码、业务敏感值都替换成项目变量或合成样例，检查 URL、头、表单、正文、断言及名称。敏感请求头用完整占位符或 `Bearer {{token}}`。不要为准备测试而读取真实密钥。
 
 交付时列出新增或替换的路径、待补变量，以及未发送的状态。在桌面「用例变更」核对内容和目标环境后可手动发送或批测。另有执行任务时单独核对可用工具、授权和副作用，不能把保存成功当成接口已测通。

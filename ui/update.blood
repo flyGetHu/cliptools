@@ -19,12 +19,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Noop => ()
         .OpenRelease => s.releases.pending = true
-        .Vault { action } => {
-            let page = s.vault.page
-            let focus = action is .ClearSearch || action is .Turn { .. } || action is .Run { op: .List }
-            vault_update(mut s.vault, move action)
-            if focus || page != s.vault.page { s.focus_field_ticks = 3u64 }
-        }
         .Project { action } => project_update(mut s, move action)
         .WorkTree { action } => work_tree_update(mut s, move action)
         .TabBrowse { action } => browse_tabs(mut s, move action)
@@ -36,7 +30,6 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .QuitApp => s.exit_state = .Requested
         .DiscardAndQuit => ()
         .ToggleHelp => {
-            s.vault.shown = ""
             s.help_open = !s.help_open
             if !s.help_open { s.focus_field_ticks = 2u64 }
         }
@@ -531,11 +524,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .HttpImportCurlClipboard => s.pending_import_curl = true
     }
     if s.visible && !s.help_open && s.focus_field_ticks > 0u64 && s.feature != FEATURE_SETTINGS {
-        let target = if s.feature == FEATURE_VAULT {
-            let id = vault_focus(s.vault)
-            if id.is_none() { s.focus_field_ticks = 0u64 }
-            id
-        } else if project_popup_open(s) {
+        let target = if project_popup_open(s) {
             let card = ui.key("viewer_root").child("project_popup").child("place").child("card")
             if s.tree.popup.step == .Move { card.child("filter").child("search") } else { card.child("name") }
         } else if s.tabs.menu.open {

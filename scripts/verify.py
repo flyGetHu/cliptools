@@ -34,7 +34,7 @@ def commands(system, shared):
     yield [PYTHON, "tests/test_build.py"]
     yield [PYTHON, "tests/test_ci.py"]
     yield [PYTHON, "tests/test_native_workspace.py"]
-    yield [PYTHON, "tests/grpc_frames.py"]
+    yield [PYTHON, "tests/updater.py"]
     yield [PYTHON, "tests/update_client.py"]
     yield [PYTHON, "tests/shot.py"]
     if system == "Linux":
@@ -51,8 +51,6 @@ def commands(system, shared):
         yield [PYTHON, "scripts/linux.py", "test", "cliptools", "--fail-fast"]
     else:
         yield ["blood", "test", "--fail-fast"]
-    for args in (["mod", "verify"], ["vet", "./..."], ["test", "-count=1", "./..."]):
-        yield ["go", "-C", "platform/grpc", *args]
     if shared:
         return
     if system == "Linux":
@@ -70,7 +68,6 @@ def commands(system, shared):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shared", action="store_true", help="skip desktop builds and native integration tests")
-    parser.add_argument("--race", action="store_true", help="also run Go race detection (requires a supported host)")
     args = parser.parse_args()
     system = platform.system()
     if system not in ("Darwin", "Windows", "Linux"):
@@ -80,8 +77,6 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cliptools-verify-") as tmp:
         env = isolated_env(Path(tmp).resolve(), system)
         steps = list(commands(system, args.shared))
-        if args.race:
-            steps.append(["go", "-C", "platform/grpc", "test", "-race", "-count=1", "./..."])
         for step in steps:
             print("+", *step, flush=True)
             try:

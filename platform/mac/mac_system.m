@@ -118,7 +118,7 @@ uint32_t ct_autostart_set(uint32_t enabled) {
 
 static NSStatusItem *statusItem;
 static int32_t pendingCommand;
-enum { ShowClipboard = 1, ShowJSON, ShowAPI, QuitApp, ShowVault, TakeScreenshot };
+enum { ShowClipboard = 1, ShowJSON, ShowAPI, QuitApp, TakeScreenshot = 6 };
 
 @interface CTMenu : NSObject
 @end
@@ -138,9 +138,9 @@ enum { ShowClipboard = 1, ShowJSON, ShowAPI, QuitApp, ShowVault, TakeScreenshot 
         return;
     }
     NSMenu *menu = [NSMenu new];
-    const int commands[] = {ShowClipboard, ShowJSON, ShowAPI, ShowVault, TakeScreenshot, QuitApp};
+    const int commands[] = {ShowClipboard, ShowJSON, ShowAPI, TakeScreenshot, QuitApp};
     NSUInteger index = 0;
-    for (NSString *title in @[@"剪贴板", @"JSON", @"API 调试", @"密钥", @"截图", @"退出 cliptools"]) {
+    for (NSString *title in @[@"剪贴板", @"JSON", @"API 调试", @"截图", @"退出 cliptools"]) {
         int tag = commands[index++];
         if (tag == QuitApp) [menu addItem:NSMenuItem.separatorItem];
         NSMenuItem *item = [menu addItemWithTitle:title action:@selector(pick:) keyEquivalent:@""];

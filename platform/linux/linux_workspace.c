@@ -96,23 +96,7 @@ uint32_t ct_upload_boundary(uint8_t *out, uint64_t cap) {
     return 32;
 }
 
-// This entry-point hook runs before either --mcp or the interactive window.
-int32_t ct_vault_cli(void) {
-    umask(0077);
-    if (ct_has_arg((const uint8_t *)"--vault-mcp", 11) || ct_has_arg((const uint8_t *)"--vault", 7) ||
-        ct_has_arg((const uint8_t *)"env", 3) || ct_has_arg((const uint8_t *)"run", 3)) {
-        fputs("cliptools: Linux supports the API workspace and --mcp only\n", stderr);
-        return 1;
-    }
-    return -1;
-}
-
-// The common entry loop links all Platform methods. Unsupported services
-// fail closed. In particular never publish a private copy as ordinary text.
-uint64_t ct_vault_call(const uint8_t *, uint64_t, uint8_t *, uint64_t) { return 0; }
-void ct_vault_close(void) { }
-uint64_t ct_vault_input(uint32_t, uint8_t *, uint64_t) { return 0; }
-uint64_t ct_vault_credential(uint32_t, const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint8_t *, uint64_t) { return 0; }
+__attribute__((constructor)) static void private_files(void) { umask(0077); }
 uint32_t ct_clip_capture_blocked(void) { return 1; }
 void ct_log_start(const uint8_t *, uint64_t) { }
 void ct_log_event(const uint8_t *, uint64_t) { }
@@ -131,7 +115,6 @@ uint32_t ct_shot_active(void) { return 0; }
 uint32_t ct_clip_begin_capture(void) { return 0; }
 void ct_clip_end_capture(void) { }
 uint32_t ct_clip_sequence(void) { return 0; }
-void ct_clear_vault_copy(uint32_t) { }
 uint64_t ct_clip_read_format(int32_t, uint8_t *, uint64_t) { return 0; }
 uint64_t ct_clip_read_files(uint8_t *, uint64_t) { return 0; }
 uint64_t ct_clip_read_png(uint8_t *, uint64_t) { return 0; }

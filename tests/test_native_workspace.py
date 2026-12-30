@@ -35,7 +35,7 @@ class NativeWorkspaceTest(unittest.TestCase):
             app = work / "cliptools"
             self.assertFalse((app / "platform/linux").exists())
             self.assertTrue((app / "platform/win/win_panel.c").is_file())
-            self.assertTrue((app / "platform/grpc_frame.h").is_file())
+            self.assertTrue((app / "platform/update_channel.h").is_file())
             self.assertIn(f'#define CT_APP_VERSION "{artifacts.version(ROOT)}"',
                           (app / "platform/update.h").read_text())
             self.assertIn('#define CT_APP_VERSION ""', (ROOT / "platform/update.h").read_text())

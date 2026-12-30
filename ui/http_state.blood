@@ -156,7 +156,7 @@ pub fn http_load_request(mut s: State, request: cliptools.http.HttpRequest) {
     s.http_headers = request.headers.clone()
     s.http_body_type = if request.body_type is .Raw { BODY_RAW } else if request.body_type is .Form { BODY_FORM }
         else if request.body_type is .Multipart { BODY_MULTIPART } else { BODY_NONE }
-    if request.method == "WS" || request.method == "GRPC" { s.http_body_type = BODY_RAW; s.http_tab = TAB_BODY }
+    if request.method == "WS" { s.http_body_type = BODY_RAW; s.http_tab = TAB_BODY }
     s.body_error = ""
     s.body_finding = false
     s.body_find_next = false

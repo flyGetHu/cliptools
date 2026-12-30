@@ -238,7 +238,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             section_label(mut v, "name", fit_line(item.path, if v.width() < COMPACT_WIDTH { 27u64 } else { 56u64 }), t)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             if !row.preview_headers.is_empty() {
-                api_button(mut v, "headers", if suite.show_headers { "正文" } else if item.request.method == "GRPC" { "元数据" } else { "响应头" }, .Ghost, .CaseHeaders, s.dark_mode)
+                api_button(mut v, "headers", if suite.show_headers { "正文" } else { "响应头" }, .Ghost, .CaseHeaders, s.dark_mode)
             }
             api_button(mut v, "edit", if suite.edited { "打开当前请求" } else { "编辑请求" }, .Secondary, .Open { path: item.path.clone() }, s.dark_mode)
         })

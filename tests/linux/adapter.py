@@ -44,7 +44,7 @@ class AdapterTest(unittest.TestCase):
     def test_source_set(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            wanted = {"feature/sub/app.blood", "platform/grpc_frame.h", "platform/linux/native.c"}
+            wanted = {"feature/sub/app.blood", "platform/update_channel.h", "platform/linux/native.c"}
             for name in wanted | {".blood/cache/app.blood", "build/test.blood", "platform/mac/m.m", "feature/x.c"}:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)

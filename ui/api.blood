@@ -26,7 +26,6 @@ pub enum ApiMsg {
     Enter { path: str }
     Search { value: str }
     Path { value: str }
-    Proto { value: str }
     PostJson
     JsonBody
     PickFile
@@ -291,12 +290,6 @@ priv fn api_update(mut s: State, move action: ApiMsg) {
         .New => begin_load(mut s, "")
         .Back => leave_api_page(mut s)
         .Search { value } => s.api.search = value
-        .Proto { value } => {
-            if proto_index(s) is .Some(i) {
-                if value.is_empty() { remove_header(mut s, i) } else { update_header_value(mut s, i, value) }
-            } else if !value.is_empty() { s.http_headers.push(cliptools.http.Pair.new("X-Cliptools-Proto", value)) }
-            mark_http_draft(mut s)
-        }
         .PickFile => s.api.pick_file = true
         .FileField { value } => { s.api.file_field = value; mark_http_draft(mut s) }
         .DropFile => s.api.upload = .None
@@ -460,13 +453,6 @@ priv fn json_body(mut s: State) {
     s.http_body_type = BODY_RAW
     s.focus_body = true
     mark_http_draft(mut s)
-}
-
-priv fn proto_index(s: State) -> Option<u64> {
-    for i in 0u64..s.http_headers.len() {
-        if std.text.lower(s.http_headers[i].name.trim()) == "x-cliptools-proto" { return .Some(i) }
-    }
-    .None
 }
 
 priv fn sync_query(mut s: State) {

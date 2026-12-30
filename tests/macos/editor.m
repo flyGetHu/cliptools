@@ -178,10 +178,10 @@ static void testRouting(void) {
         modifierFlags:NSEventModifierFlagCommand | NSEventModifierFlagShift timestamp:0
         windowNumber:panel.windowNumber context:nil characters:@"M" charactersIgnoringModifiers:@"M"
         isARepeat:NO keyCode:kVK_ANSI_M];
-    NSEvent *vault = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+    NSEvent *removedShortcut = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
         modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:panel.windowNumber context:nil
         characters:@"4" charactersIgnoringModifiers:@"4" isARepeat:NO keyCode:kVK_ANSI_4];
-    assert(editorCommand(vault));
+    assert(!editorCommand(removedShortcut));
     for (NSNumber *flags in @[@(NSEventModifierFlagControl), @(NSEventModifierFlagControl | NSEventModifierFlagShift),
                                @(NSEventModifierFlagCommand)]) {
         NSEvent *tab = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint

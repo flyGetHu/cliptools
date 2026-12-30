@@ -2,7 +2,6 @@
 // No worker may keep a pointer into a Blood slice after ct_http_start.
 #define _GNU_SOURCE
 #include <curl/curl.h>
-#include "linux_grpc.h"
 #include <iconv.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,7 +17,7 @@ static struct {
     struct curl_slist *fields;
     Buffer headers, body, result;
     uint32_t count;
-    bool truncated, grpc;
+    bool truncated;
     const char *message;
 } job;
 
@@ -121,7 +120,6 @@ static bool encode(void) {
 }
 
 static void finish(int code, const char *message) {
-    if (job.grpc) linux_grpc_cancel();
     if (job.multi && job.curl) curl_multi_remove_handle(job.multi, job.curl);
     if (job.curl) curl_easy_cleanup(job.curl);
     if (job.multi) curl_multi_cleanup(job.multi);
@@ -203,12 +201,6 @@ int32_t ct_http_start(const uint8_t *method, uint64_t ml, const uint8_t *url, ui
     ct_http_result_free();
     if (!ml || !method || !ul || !url || (hl && !headers) || (bl && !body) || timeout < 100 || timeout > 300000 ||
         memchr(method, 0, ml) || memchr(url, 0, ul) || (hl && memchr(headers, 0, hl))) return -1;
-    if (ml == 4 && !memcmp(method, "GRPC", 4)) {
-        job.grpc = true;
-        if (linux_grpc_start(url, ul, headers, hl, body, bl, timeout, insecure)) job.state = RUNNING;
-        else finish(-1, "无法启动 gRPC，请检查同目录的 cliptools-grpc 及其权限");
-        return 0;
-    }
     char *m = strndup((const char *)method, ml), *u = strndup((const char *)url, ul);
     char *h = strndup(hl ? (const char *)headers : "", hl);
     job.curl = curl_easy_init();
@@ -224,12 +216,6 @@ int32_t ct_http_start(const uint8_t *method, uint64_t ml, const uint8_t *url, ui
 
 int32_t ct_http_poll(void) {
     if (job.state != RUNNING) return job.state;
-    if (job.grpc) {
-        int rc = linux_grpc_poll(&job.result.data, &job.result.n);
-        if (rc == 2) finish(0, "");
-        if (rc < 0) finish(rc, rc == -2 ? "gRPC 请求超时" : "gRPC 助手异常退出或响应过大");
-        return job.state;
-    }
     int running = 0, pending = 0;
     if (curl_multi_perform(job.multi, &running) != CURLM_OK) finish(-1, "HTTP 请求失败");
     else if (!running) {

@@ -31,7 +31,7 @@ priv fn choose_method(mut s: State, move value: str) {
     if value == "WS" { s.api.json_check = cliptools.http.JsonCheck {} }
     s.api.upload = .None
     s.http_method = value
-    if s.http_method == "WS" || s.http_method == "GRPC" {
+    if s.http_method == "WS" {
         s.http_body_type = BODY_RAW
         s.http_tab = TAB_BODY
     }
@@ -68,7 +68,6 @@ priv fn edit_address(mut s: State, move value: str) {
     s.api.query = query
     if changed_scheme {
         if scheme == "ws" || scheme == "wss" { choose_method(mut s, "WS") }
-        if scheme == "grpc" || scheme == "grpcs" { choose_method(mut s, "GRPC") }
     }
 }
 

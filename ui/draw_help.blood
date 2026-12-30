@@ -6,7 +6,6 @@ priv fn help_topic(s: State) -> str {
     if s.workspace { return "API 调试" }
     if s.text_view { return "全文" }
     if s.image_view is .Some(_) { return "图片" }
-    if s.feature == FEATURE_VAULT { return "密钥库" }
     if s.feature == FEATURE_JSON { return if s.json_diff_open { "JSON 对比" } else { "JSON" } }
     if s.feature == FEATURE_SETTINGS { return "设置" }
     "剪贴板"
@@ -58,7 +57,7 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                         panel_help(mut v, s)
                         if !s.text_view && s.image_view is .None {
                             help_group(mut v, "panel", "面板导航", t)
-                            help_row(mut v, "tools", "剪贴板 / JSON / API 调试 / 密钥", key_hint(s.macos, "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4"), t)
+                            help_row(mut v, "tools", "剪贴板 / JSON / API 调试", key_hint(s.macos, "Ctrl+1 / Ctrl+2 / Ctrl+3"), t)
                             help_row(mut v, "settings", "打开设置 / 切换焦点", key_hint(s.macos, "Ctrl+,  /  Tab"), t)
                             help_row(mut v, "back", "快捷键速查 / 逐层返回", "F1  /  Esc", t)
                         }
@@ -96,12 +95,6 @@ priv fn panel_help(mut v: ui.View<Msg>, s: State) {
         help_row(mut v, "multi", "多选并合并文本", key_hint(mac, "Shift + ↑ ↓  /  Shift + 单击"), t)
         help_row(mut v, "edit", "复制 / 切换收藏状态", key_hint(mac, "Ctrl+C  /  Ctrl+P"), t)
         help_row(mut v, "undo", "搜索为空时删除 / 撤销删除", if mac { "Fn + ⌫  /  ⌘Z" } else { "Delete  /  Ctrl+Z" }, t)
-    } else if s.feature == FEATURE_VAULT {
-        help_row(mut v, "find", "在已解锁的列表中搜索 / 新增", key_hint(mac, "Ctrl+F  /  Ctrl+N"), t)
-        help_row(mut v, "move", "选择密钥 / 翻页", "↑ ↓  /  PgUp PgDn", t)
-        help_row(mut v, "detail", "查看详情，保留密钥遮挡", key_hint(mac, "Enter"), t)
-        help_row(mut v, "copy", "在详情中复制当前字段", key_hint(mac, "Ctrl+Shift+C"), t)
-        help_row(mut v, "hide", "隐藏密钥、返回列表或清空搜索", "Esc", t)
     } else if s.feature == FEATURE_JSON {
         if s.json_diff_open {
             help_row(mut v, "move", "在差异表中选择 / 翻页", "↑ ↓  /  PgUp PgDn", t)

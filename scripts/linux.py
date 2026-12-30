@@ -130,7 +130,7 @@ def main():
             raise ValueError("Empty output name")
         # Leave a legacy link at its published path until the replacement is ready.
         binary = Path(output).absolute()
-    if binary.name in ("cliptools-grpc", "grpc-notices.txt", "sets", artifacts.MANIFEST, ".cliptools.lock") or \
+    if binary.name in ("cliptools-grpc", "sets", artifacts.MANIFEST, ".cliptools.lock") or \
             binary.name in ("", ".", "..") or any(a.startswith(("--emit", "--target", "--pgo")) for a in args):
         raise ValueError("Expected a native desktop executable and a distinct output name")
     host = artifacts.target("Linux", binary.name, args or ["cliptools.main"])

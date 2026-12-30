@@ -20,10 +20,6 @@ static void reply(int code, const char *text) {
     uint8_t raw[65536];
     size_t n = ct_http_result_read(raw, sizeof raw);
     assert(n >= 48 && n <= sizeof raw && memcmp(raw, &code, sizeof code) == 0 && memmem(raw, n, text, strlen(text)));
-    if (!code && !strcmp(text, "SERVING")) {
-        assert(memmem(raw, n, "x-test-service", 14));
-        assert(memmem(raw, n, "trailer.x-test-complete", 23));
-    }
 }
 
 static void event(char kind, const char *text) {
@@ -52,9 +48,9 @@ static void connect_ws(const char *host, const char *path, int skip) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 6);
-    const char *http = argv[1], *grpc = argv[2], *https = argv[5];
-    char path[512], headers[4096];
+    assert(argc == 4);
+    const char *http = argv[1], *https = argv[3];
+    char path[512];
     snprintf(path, sizeof path, "%s/slow", http);
     start("GET", path, "", "", 3000);
     assert(ct_http_poll() == 1);
@@ -71,39 +67,8 @@ int main(int argc, char **argv) {
     uint8_t raw[4096];
     size_t n = ct_http_result_read(raw, sizeof raw);
     assert(n <= sizeof raw && raw[44] == 8 && !memcmp(raw + n - 8, "\xd6\xd0\xce\xc4\xcf\xec\xd3\xa6", 8));
-    start("GRPC", grpc, "", "{}", 3000);
-    reply(0, "SERVING");
-    snprintf(headers, sizeof headers, "X-Cliptools-Proto: %s\r\n", argv[3]);
-    start("GRPC", grpc, headers, "{}", 3000);
-    reply(0, "SERVING");
-    snprintf(path, sizeof path, "%s", grpc);
-    *strchr(path + 7, '/') = 0;
-    start("GRPC", path, "", "", 3000);
-    reply(0, "grpc.health.v1.Health");
-    start("GRPC", grpc, "", "{\"service\":\"slow\"}", 150);
-    reply(4, "DeadlineExceeded");
-    start("GRPC", grpc, "", "{\"service\":\"slow\"}", 3000);
-    assert(ct_http_poll() == 1);
-    usleep(50000);
-    ct_http_cancel();
-    assert(ct_http_code() == -7 && ct_http_poll() == 3);
-    assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
-    start("GRPC", grpc, "", "{}", 3000);
-    reply(0, "SERVING");
-    // Cancel while the nonblocking pipe still has a multi-megabyte request to write.
-    char *pending = malloc(4 << 20);
-    assert(pending);
-    memset(pending, ' ', 4 << 20);
-    memcpy(pending, "{}", 2);
-    assert(!ct_http_start(STR("GRPC"), STR(grpc), STR(""), (uint8_t *)pending, 4 << 20, 1, 3000, 0, 0));
-    free(pending);
-    ct_http_cancel();
-    assert(ct_http_poll() == 3 && ct_http_code() == -7 && !ct_http_result_read(raw, sizeof raw));
-    assert(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
-    start("GRPC", grpc, "", "{}", 3000);
-    reply(0, "SERVING");
     ct_http_shutdown();
-    puts("OK: HTTP redirects and gzip, gRPC reflection, proto, metadata, deadline, cancel and retry");
+    puts("OK: HTTP redirects and gzip, cancel and retry");
     assert(!ct_ws_connect(STR("ws://user@localhost/"), NULL, 0, 1000, 0));
     assert(!ct_ws_connect(STR("ws://localhost/"), STR("X: ok\nbad"), 1000, 0));
     assert(!ct_ws_send(NULL, 0));

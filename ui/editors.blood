@@ -188,15 +188,6 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         } else {
             let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
         }
-        if s.feature == FEATURE_VAULT && s.vault.open && s.vault.page == .List &&
-            lw.session.scene.rect_of(vault_root().child("entries").child("rows")) is .Some(viewport) {
-            let rows = visible_rows(viewport.h, VAULT_ROW_HEIGHT)
-            if rows != s.vault.selection.visible {
-                s.vault.selection.visible = rows
-                s.vault.selection.fit(s.vault.rows.len())
-                changed = true
-            }
-        }
         // Keep the rendered slice when moving back from a distant tab.
         if s.workspace && lw.session.scene.rect_of(workspace_root().child("work_tabs")) is .Some(bar) {
             s.tabs.strip = tab_strip(s.tabs, bar.w)

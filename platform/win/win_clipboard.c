@@ -285,13 +285,6 @@ uint32_t ct_clip_write_concealed_text(const uint8_t *data, uint64_t len) {
     return write_text(data, len, 1);
 }
 
-void ct_clear_vault_copy(uint32_t expected) {
-    if (!expected || expected != written_sequence || !g_clip_owner || !clip_open()) return;
-    if (GetClipboardOwner() == g_clip_owner && GetClipboardSequenceNumber() == expected &&
-        IsClipboardFormatAvailable(fmt_excl()) && EmptyClipboard()) written_sequence = 0;
-    CloseClipboard();
-}
-
 static HGLOBAL utf8_global(const uint8_t *data, size_t len, int nul_terminate) {
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, len + (nul_terminate ? 1 : 0));
     if (!mem) return NULL;
@@ -1155,7 +1148,7 @@ void ct_clear_foreground(void) {
 }
 
 // ---------- tray icon ----------
-enum { TrayClipboard = 1, TrayJSON, TrayAPI, TrayQuit, TrayVault, TrayShot };
+enum { TrayClipboard = 1, TrayJSON, TrayAPI, TrayQuit, TrayShot = 6 };
 static HANDLE g_tray_thread = NULL;
 static HWND g_tray_hwnd = NULL;
 static volatile LONG g_tray_cmd = 0;
@@ -1212,7 +1205,6 @@ static LRESULT CALLBACK tray_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             AppendMenuW(menu, MF_STRING, TrayClipboard, L"剪贴板历史");
             AppendMenuW(menu, MF_STRING, TrayJSON, L"JSON 格式化");
             AppendMenuW(menu, MF_STRING, TrayAPI, L"API 调试");
-            AppendMenuW(menu, MF_STRING, TrayVault, L"密钥");
             AppendMenuW(menu, MF_STRING, TrayShot, L"截图");
             AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(menu, MF_STRING, TrayQuit, L"退出 cliptools");

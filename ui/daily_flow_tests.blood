@@ -274,12 +274,6 @@ test "contextual help keeps private values hidden and the current viewer in plac
         w.input_with(mut s, esc.clone(), root_test_draw, root_test_update)
         assert s.text_view && s.text_find_open && s.text_find_text == "id" && !s.help_open
         dispatch(mut s, .CloseTextViewer)
-        dispatch(mut s, .FeaturePicked { feature: FEATURE_VAULT })
-        s.vault.shown = "sample"
-        dispatch(mut s, .ToggleHelp)
-        w.invalidate()
-        let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
-        assert s.vault.shown.is_empty() && w.rect_of(sheet.child("help_密钥库").child("copy")) is .Some(_)
     }
 }
 

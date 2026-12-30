@@ -27,7 +27,7 @@ test "protocol selection validates schemes and prevents literal header injection
     req.method = "GRPC"
     assert rejected(req)
     req.url = "grpcs://example.org/health.Check/Get"
-    assert cliptools.http.build_request(req)?.method == "GRPC"
+    assert rejected(req)
     req.method = "GET"
     req.url = "https://example.org"
     req.auth = cliptools.http.Auth { kind: .Bearer, token: "header\r\nX-Bad: 1" }

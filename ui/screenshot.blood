@@ -10,7 +10,6 @@ priv fn request_shot(mut s: State, request: ShotRequest) {
     if s.workspace || s.linux || s.shot_running || s.pending_shot.is_some() ||
         s.recording != NO_HOTKEY_SAVE || s.exit_state is .Unsaved { return }
     if request is .Image { path } && path.is_empty() { return }
-    s.vault.shown = ""
     s.pending_shot = .Some(request.clone())
 }
 

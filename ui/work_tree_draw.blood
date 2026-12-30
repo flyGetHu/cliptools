@@ -154,7 +154,7 @@ priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: clipt
         let method_style = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, method_color, 0.11)), radius: 5.0, squircle: true })
         v.col("method", ui.Box { w: .Fixed { pt: 47.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: method_style }, { mut v =>
             let label = text_style(mut v, method_color, 10.5, ui.FACE_SEMIBOLD)
-            v.text("verb", if method == "GRPC" { "gRPC" } else { fit_line(method, 7u64) }, label)
+            v.text("verb", fit_line(method, 7u64), label)
         })
         v.col("item", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
             let color = if busy { t.muted } else if selected { accent_ink(s.dark_mode) } else { t.text }

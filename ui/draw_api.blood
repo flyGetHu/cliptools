@@ -7,8 +7,8 @@ priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         section_label(mut v, "heading", "快速开始", t)
         small_label(mut v, "hint", "先编辑，再手动发送", t)
     })
-    for method in ["POST", "WS", "GRPC"] {
-        let note = if method == "POST" { "创建带 JSON 正文的请求" } else if method == "WS" { "连接服务器，收发文本消息" } else { "发现服务或用 .proto 调用方法" }
+    for method in ["POST", "WS"] {
+        let note = if method == "POST" { "创建带 JSON 正文的请求" } else { "连接服务器，收发文本消息" }
         let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
         let hover = v.style(ui.Style {
             bg: .Some(ui.Color.clear())
@@ -61,16 +61,6 @@ priv fn draw_upload(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 }
 
 priv fn draw_parameters(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
-    if s.http_method == "GRPC" {
-        section_label(mut v, "lookup", "发现服务和方法", t)
-        small_label(mut v, "service", "仅填写主机和端口后点「调用」查看服务。在地址后加 /包名.服务 查看方法。", t)
-        small_label(mut v, "tls", "grpc:// 使用明文连接，grpcs:// 使用 TLS。流式输入用 JSON 数组。", t)
-        section_label(mut v, "schema", "本地 .proto 文件", t)
-        let spec = field_spec(mut v, t, .Fill)
-        let path = if proto_index(s) is .Some(i) { s.http_headers[i].value.clone() } else { "" }
-        v.field("file", "输入 .proto 绝对路径，留空时使用服务器反射", path, spec, |move value| .Api { action: .Proto { value } })
-        return
-    }
     v.row("top", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
         small_label(mut v, "hint", "修改参数会同步更新地址中的查询字符串", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
@@ -90,14 +80,13 @@ priv fn draw_parameters(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 }
 
 priv fn draw_assertions(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
-    let grpc = s.http_method == "GRPC"
     let ws = s.http_method == "WS"
-    let code = if ws { "101" } else if grpc { "0" } else { "200" }
+    let code = if ws { "101" } else { "200" }
     section_label(mut v, "title", "响应断言", t)
     small_label(mut v, "hint", "发送后自动检查，留空的条件会跳过。保存请求时会一并保存断言。", t)
     let spec = field_spec(mut v, t, .Fill)
     v.row("code", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
-        small_label(mut v, "label", if grpc { "gRPC 状态" } else if ws { "握手状态" } else { "预期状态码" }, t)
+        small_label(mut v, "label", if ws { "握手状态" } else { "预期状态码" }, t)
         v.field("value", "例如 ${code}", s.api.expect_status, spec, |move value| .Api { action: .Status { value } })
     })
     v.row("body", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>

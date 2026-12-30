@@ -11,7 +11,7 @@ test "preview shows only the resolved destination and never credentials or queri
 
 test "folder test review includes descendants but never preselects writes or manual requests" {
     let lib = cliptools.http.Library {}
-    for method in ["GET", "POST", "OPTIONS", "WS", "GRPC"] {
+    for method in ["GET", "POST", "OPTIONS", "WS"] {
         lib.entries.push(cliptools.http.SavedRequest {
             path: "App/v1/users/${method}"
             request: cliptools.http.HttpRequest { method: method.clone(), url: "{{root}}/users" }

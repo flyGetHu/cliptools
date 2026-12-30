@@ -11,18 +11,13 @@ from loopback import exercise
 
 
 def run(tmp):
-    module = ROOT / "platform/grpc"
     contents = tmp / "Fixtures.app/Contents"
     binary = contents / "MacOS/transport"
-    helper = contents / "Helpers/cliptools-grpc"
     binary.parent.mkdir(parents=True)
-    helper.parent.mkdir()
     subprocess.run(["clang", "-std=c23", "-Wall", "-Wextra", "-Werror", "-fobjc-arc",
                     "-mmacosx-version-min=15.0", "-framework", "AppKit", "-framework", "Foundation",
                     "-lcurl", ROOT / "tests/macos/transport.m", "-o", binary], check=True)
-    subprocess.run(["go", "build", "-buildvcs=false", "-mod=readonly", "-trimpath",
-                    "-o", helper, "."], cwd=module, check=True)
-    exercise(tmp, module, binary)
+    exercise(tmp, binary)
 
 
 if __name__ == "__main__":

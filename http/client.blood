@@ -147,14 +147,10 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
     let url = encode_url(request_url(request.url))
     let scheme = scheme_lower(url)
     let ws = request.method == "WS"
-    let grpc = request.method == "GRPC"
+    if std.text.ascii_upper_str(request.method) == "GRPC" { fail_http("旧版 gRPC 请求已停止支持，请改用 HTTP 或 WebSocket")? }
     if ws {
         if !valid_url(url) || (scheme != "ws" && scheme != "wss") {
             fail_http("WebSocket 地址须以 ws:// 或 wss:// 开头")?
-        }
-    } else if grpc {
-        if !valid_url(url) || (scheme != "grpc" && scheme != "grpcs") {
-            fail_http("请输入 grpc:// 或 grpcs:// 地址，可加 /包名.服务/方法")?
         }
     } else if !valid_url(url) || (scheme != "http" && scheme != "https") {
         fail_http("URL 无效，请输入完整的 http:// 或 https:// 地址")?
@@ -189,7 +185,7 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
                 fail_http("请求头值无效: ${pair.name}")?
             }
             let lower = std.text.ascii_lower_str(name)
-            if lower == "x-cliptools-proto" && !grpc { fail_http("请先移除仅供 gRPC 使用的 X-Cliptools-Proto 请求头")? }
+            if lower == "x-cliptools-proto" { fail_http("请先移除旧版 X-Cliptools-Proto 请求头")? }
             if lower != "content-length" && lower != "transfer-encoding" {
                 headers.push(Pair.new(name, value))
             }
@@ -246,13 +242,13 @@ pub fn build_request(request: HttpRequest) -> BuiltRequest fails { HttpError } {
         }
     } else if request.body_type is .Multipart {
         if has_content_type { fail_http("文件上传会自动设置 Content-Type，请移除手动填写的同名请求头")? }
-        if ws || grpc { fail_http("文件上传仅支持 HTTP")? }
+        if ws { fail_http("文件上传仅支持 HTTP")? }
     } else if request.body_type is .None {
         has_body = false
     } else {
         fail_http("不支持的请求体类型")?
     }
-    if !has_accept_encoding && !ws && !grpc {
+    if !has_accept_encoding && !ws {
         headers.push(Pair.new("Accept-Encoding", "gzip, deflate"))
     }
     let blob = ""

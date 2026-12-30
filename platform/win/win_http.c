@@ -7,7 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
-#include "win_grpc.h"
+#include "win_http_job.h"
 
 #define CT_HTTP_MAX_BODY (4u * 1024u * 1024u)
 
@@ -232,22 +232,6 @@ static DWORD WINAPI timeout_watchdog(LPVOID param) {
 
 static DWORD WINAPI http_worker(LPVOID param) {
     HttpJob *job = (HttpJob *)param;
-    if (job->method_len == 4 && memcmp(job->method, "GRPC", 4) == 0) {
-        Buf reply = {0};
-        const char *error = ct_grpc_run(job, &g_cancelled, &reply.data, &reply.len);
-        if (InterlockedCompareExchange(&g_cancelled, 0, 0)) {
-            buf_free(&reply);
-            set_error(-7, "request cancelled");
-        } else if (error) {
-            set_error(-1, "%s", error);
-        } else {
-            reply.cap = reply.len;
-            lock();
-            g_result = reply;
-            unlock();
-        }
-        finish_job(job);
-        return 0;
     }
     wchar_t *methodw = NULL, *urlw = NULL, *headersw = NULL;
     wchar_t *hostw = NULL, *pathw = NULL;

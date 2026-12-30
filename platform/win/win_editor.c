@@ -159,7 +159,7 @@ static LRESULT CALLBACK editor_proc(HWND h, UINT msg, WPARAM key, LPARAM lp) {
             if (p->fold_end) fold(p,0,0);
             return SendMessageW(h,key=='Y'||down(VK_SHIFT)?EM_REDO:EM_UNDO,0,0);
         }
-        if (key==VK_ESCAPE || key==VK_F1 || (down(VK_CONTROL) && ((key>='1' && key<='4') || key==VK_OEM_COMMA ||
+        if (key==VK_ESCAPE || key==VK_F1 || (down(VK_CONTROL) && ((key>='1' && key<='3') || key==VK_OEM_COMMA ||
             key==VK_RETURN || key==VK_TAB || key=='N' || key=='W' || key=='P' || key=='F' || (key=='S' && !down(VK_SHIFT)) || (down(VK_SHIFT) && (key=='C'||key=='H'||key=='M'||key=='E'))))) {
             if (key=='F' && !down(VK_SHIFT)) SetForegroundWindow(panel);
             return SendMessageW(panel,msg,key,lp);

@@ -91,9 +91,10 @@ test "MCP JSON field assertions round-trip without being exposed by list_request
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()
         let phase = Phase.Ready
-        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_request","arguments":{"path":"Svc/Ping","request":{"method":"GRPC","url":"{{base}}/ping"},"expectJson":{"path":"$.status","value":"\"ready\""}}}}"#
+        let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"save_request","arguments":{"path":"Svc/Ping","request":{"method":"POST","url":"{{base}}/ping"},"expectJson":{"path":"$.status","value":"\"ready\""}}}}"#
         let invalid = [
-            call.replace("GRPC", "WS"),
+            call.replace("POST", "WS"),
+            call.replace("POST", "GRPC"),
             call.replace("$.status", "$."),
             call.replace("\"value\"", "\"other\""),
             call.replace("\"value\"", "\"extra\":true,\"value\""),

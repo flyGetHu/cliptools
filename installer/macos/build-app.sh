@@ -56,7 +56,6 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$resources/cliptools.icns"
 
-helper="$contents/Helpers/cliptools-grpc"
-mv "$out/cliptools-grpc" "$helper"
-mv "$out/grpc-notices.txt" "$resources/grpc-notices.txt"
+helper="$contents/Helpers/cliptools-update"
+mv "$out/cliptools-update" "$helper"
 # The driver signs the nested helper and then the complete bundle before verification.
