@@ -200,7 +200,12 @@ int main(int argc,char **argv) {
     for (int i=0;i<800*600;++i) src[4*i+(i/800<90)]=255;
     shot_down(s,(ShotPoint){100,30},0);
     shot_up(s,(ShotPoint){300,150});
-    shot_key(s,'R',0);
+    assert(s->tool==SH_RECT);
+    SendMessageW(win->hwnd,WM_KEYDOWN,VK_SPACE,0);
+    assert(s->space && shot_down(s,(ShotPoint){160,60},0)==SH_STAY && s->drag==SH_MOVE);
+    SendMessageW(win->hwnd,WM_KEYUP,VK_SPACE,0);
+    shot_up(s,(ShotPoint){160,60});
+    assert(!s->space && !s->count && s->tool==SH_RECT);
     shot_down(s,(ShotPoint){110,40},0);
     shot_up(s,(ShotPoint){280,130});
     type_text(win);

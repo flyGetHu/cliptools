@@ -129,7 +129,7 @@ static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) 
     const unsigned brand=0xff47bcff;
     if (s->source==SH_DESKTOP) {
         sh_box(c,r,1.5f*u,brand);
-        if (s->selected && !s->tool && s->drag==SH_IDLE) {
+        if (sh_crop_controls(s) && s->drag==SH_IDLE) {
             for (int j=0;j<3;++j) for (int i=0;i<3;++i) {
                 if (i==1 && j==1) continue;
                 float x=r.x+i*.5f*r.w, y=r.y+j*.5f*r.h;
@@ -163,15 +163,17 @@ static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) 
             static const char *const tips[]={"","箭头  A","矩形  R","画笔  P","文字  T","马赛克  M","切换颜色","切换粗细",
                 "撤销","保存 PNG","钉住  B","取消","复制  Enter"};
             const char *tip=tips[hover];
+            if (hover==SH_RECT && s->source==SH_DESKTOP) tip="矩形 R · 空格移选区";
             if (hover==SH_COLOR && s->tool==SH_MOSAIC) tip=s->mosaic_brush?"切换到框选":"切换到涂抹";
             if (hover==SH_WIDTH && s->tool==SH_MOSAIC) tip="切换颗粒大小";
             if (hover==SH_WIDTH && s->tool==SH_TEXT) tip="切换字号";
             if (hover==SH_UNDO && s->editing) tip="取消文字";
             if (hover==SH_TACK && s->editing) tip="确认并钉住";
             if (hover==SH_DONE && s->editing) tip="确认并复制";
-            float x=sh_clamp(bar.x+(22+36*(hover-1)-52)*u,4*u,s->width-108*u);
+            float width=(hover==SH_RECT && s->source==SH_DESKTOP ? 154:104)*u;
+            float x=sh_clamp(bar.x+(22+36*(hover-1))*u-width/2,4*u,s->width-width-4*u);
             float y=bar.y>38*u ? bar.y-34*u : bar.y+bar.h+6*u;
-            sh_pill(c,(ShotRect){x,y,104*u,27*u},tip,u);
+            sh_pill(c,(ShotRect){x,y,width,27*u},tip,u);
         }
     }
 }

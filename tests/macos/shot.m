@@ -189,7 +189,14 @@ int main(void) {
         uint32_t before=ct_clip_sequence();
         [view act:shot_down(s,(ShotPoint){100,30},0)];
         [view act:shot_up(s,(ShotPoint){300,150})];
-        [view act:shot_key(s,'R',0)];
+        assert(s->tool==SH_RECT);
+        for (int down=1;down>=0;--down) {
+            NSEvent *space=[NSEvent keyEventWithType:down?NSEventTypeKeyDown:NSEventTypeKeyUp
+                location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:shotPanel.windowNumber
+                context:nil characters:@" " charactersIgnoringModifiers:@" " isARepeat:NO keyCode:kVK_Space];
+            if (down) [view keyDown:space]; else [view keyUp:space];
+            assert(s->space==down && s->tool==SH_RECT);
+        }
         [view act:shot_down(s,(ShotPoint){110,40},0)];
         [view act:shot_up(s,(ShotPoint){280,130})];
         testShotTextInput(view);

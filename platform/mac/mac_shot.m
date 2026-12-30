@@ -261,6 +261,7 @@ static CTShotWindow *shotPanel;
 }
 - (void)windowDidResignKey:(NSNotification *)note {
     (void)note;
+    state->space=0;
     if (!saving) [self finish:NO];
 }
 - (void)windowDidChangeScreen:(NSNotification *)note {
@@ -564,25 +565,55 @@ static CTShotWindow *shotPanel;
     self.needsDisplay=YES;
 }
 - (void)mouseDown:(NSEvent *)e {
-    if (!waiting) [self act:shot_down(state,[self point:e.locationInWindow],e.clickCount==2)];
+    if (!waiting) {
+        ShotAction action=shot_down(state,[self point:e.locationInWindow],e.clickCount==2);
+        if (state->drag==SH_MOVE) [NSCursor.closedHandCursor set];
+        [self act:action];
+    }
 }
 - (void)mouseDragged:(NSEvent *)e {
     if (!waiting && shot_move(state,[self point:e.locationInWindow])) self.needsDisplay=YES;
 }
-- (void)mouseMoved:(NSEvent *)e { [self mouseDragged:e]; }
+- (void)updateShotCursor {
+    if (waiting || editor) return;
+    ShotPoint p=state->mouse;
+    NSCursor *cursor=NSCursor.crosshairCursor;
+    if (sh_button(state,p) || sh_full_hit(state,p)) cursor=NSCursor.pointingHandCursor;
+    else if (sh_edges(state,p)) cursor=(sh_edges(state,p)&3)?NSCursor.resizeLeftRightCursor:NSCursor.resizeUpDownCursor;
+    else if (sh_move_cursor(state)) cursor=NSCursor.openHandCursor;
+    else if (state->tool==SH_TEXT && sh_in(sh_display(state),p)) cursor=NSCursor.IBeamCursor;
+    [cursor set];
+}
+- (void)mouseMoved:(NSEvent *)e { [self mouseDragged:e]; [self updateShotCursor]; }
 - (void)mouseUp:(NSEvent *)e {
-    if (!waiting) [self act:shot_up(state,[self point:e.locationInWindow])];
+    if (!waiting) {
+        ShotAction action=shot_up(state,[self point:e.locationInWindow]);
+        [self updateShotCursor];
+        [self act:action];
+    }
 }
 - (void)rightMouseDown:(NSEvent *)e { (void)e; [self act:waiting ? SH_CANCEL : shot_key(state,27,0)]; }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
 - (void)keyDown:(NSEvent *)e {
     if (e.isARepeat) return;
     if (e.keyCode==kVK_Escape) { [self cancelOperation:nil]; return; }
+    if (e.keyCode==kVK_Space && !waiting && !editor && state->source==SH_DESKTOP) {
+        state->space=1;
+        self.needsDisplay=YES;
+        if (state->drag==SH_IDLE) [self updateShotCursor];
+        return;
+    }
     NSString *chars=e.charactersIgnoringModifiers.uppercaseString;
     int key=chars.length==1 ? [chars characterAtIndex:0] : 0;
     if (key==NSEnterCharacter) key=13;
     if (!waiting) [self act:shot_key(state,key,(e.modifierFlags & NSEventModifierFlagCommand)!=0)];
     else if (key==27) [self finish:YES];
+}
+- (void)keyUp:(NSEvent *)e {
+    if (e.keyCode!=kVK_Space) { [super keyUp:e]; return; }
+    state->space=0;
+    self.needsDisplay=YES;
+    if (state->drag==SH_IDLE) [self updateShotCursor];
 }
 - (void)cancelOperation:(id)sender {
     (void)sender;
