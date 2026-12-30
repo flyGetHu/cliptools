@@ -706,15 +706,17 @@ static void act(WinShot *win, ShotAction action) {
 }
 
 static LPCWSTR cursor_for(const Shot *s) {
+    if (s->drag==SH_MOVE) return IDC_SIZEALL;
+    if (s->drag==SH_INK && s->tool==SH_RECT) return IDC_CROSS;
     if (sh_button(s,s->mouse) || sh_full_hit(s,s->mouse)) return IDC_HAND;
-    if (s->tool==SH_TEXT && sh_in(sh_display(s),s->mouse)) return IDC_IBEAM;
     switch (sh_edges(s,s->mouse)) {
         case 1: case 2: return IDC_SIZEWE;
         case 4: case 8: return IDC_SIZENS;
         case 5: case 10: return IDC_SIZENWSE;
         case 6: case 9: return IDC_SIZENESW;
     }
-    if (s->selected && !s->tool && s->source==SH_DESKTOP && sh_in(sh_display(s),s->mouse)) return IDC_SIZEALL;
+    if (sh_move_cursor(s)) return IDC_SIZEALL;
+    if (s->tool==SH_TEXT && sh_in(sh_display(s),s->mouse)) return IDC_IBEAM;
     return IDC_CROSS;
 }
 static void reveal_shot(WinShot *win) {
@@ -778,6 +780,7 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_ACTIVATE:
+            if (LOWORD(wp)==WA_INACTIVE) s->space=0;
             if (LOWORD(wp)==WA_INACTIVE && !win->saving) PostMessageW(hwnd,WM_APP+1,0,0);
             break;
         case WM_APP+1:
@@ -820,9 +823,21 @@ static LRESULT CALLBACK shot_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_CAPTURECHANGED:
             if (s->drag!=SH_IDLE) act(win,shot_key(s,27,0));
             return 0;
+        case WM_KEYUP:
+            if (wp!=VK_SPACE || !s->space) break;
+            s->space=0;
+            if (s->tool && s->tool!=SH_RECT) InvalidateRect(hwnd,NULL,FALSE);
+            if (!win->pending) SetCursor(LoadCursorW(NULL,cursor_for(s)));
+            return 0;
         case WM_RBUTTONDOWN: case WM_KEYDOWN:
             if (msg==WM_KEYDOWN && (lp & (1L<<30))) return 0;
             if (msg==WM_RBUTTONDOWN) wp=VK_ESCAPE;
+            else if (wp==VK_SPACE && !win->pending && !s->editing && s->source==SH_DESKTOP) {
+                s->space=1;
+                if (s->tool && s->tool!=SH_RECT) InvalidateRect(hwnd,NULL,FALSE);
+                SetCursor(LoadCursorW(NULL,cursor_for(s)));
+                return 0;
+            }
             if (win->pending) {
                 if (wp==VK_ESCAPE) finish(win,1);
             } else {

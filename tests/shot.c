@@ -64,12 +64,49 @@ static void window_and_region(Shot *s, float dpi) {
     assert(s->selected && s->crop.x==130 && s->crop.y==120 && s->crop.w==550 && s->crop.h==480);
     drag(s,130,120,60,90);
     assert(s->crop.w==620 && s->crop.h==510);
+    s->space=1;
     drag(s,400,300,-50,10);
+    s->space=0;
     assert(s->crop.x==0 && s->crop.y==0);
     drag(s,620,510,9000,9000);
     assert(s->crop.w==1600 && s->crop.h==1000);
     assert(shot_key(s,27,0)==SH_BACK);
     assert(shot_key(s,27,0)==SH_CANCEL);
+}
+static void default_rectangle(Shot *s, float dpi) {
+    shot_init(s,1600,1000,dpi);
+    drag(s,100,100,700,500);
+    ShotPoint p={300,250};
+    assert(s->tool==SH_RECT && !sh_move_cursor(s));
+    drag(s,500,400,220,200);
+    assert(s->count==1 && s->marks[0].tool==SH_RECT && s->crop.x==100);
+    assert(shot_key(s,'Z',1)==SH_STAY && !s->count && s->tool==SH_RECT);
+    s->space=1;
+    assert(sh_move_cursor(s));
+    assert(shot_down(s,p,0)==SH_STAY && s->drag==SH_MOVE);
+    s->space=0;
+    assert(shot_up(s,(ShotPoint){340,270})==SH_STAY);
+    assert(s->crop.x==140 && s->crop.y==120 && !s->count && s->tool==SH_RECT);
+    drag(s,140,120,120,110);
+    assert(s->crop.w==620 && s->crop.h==410 && !s->count);
+    drag(s,250,200,440,370);
+    assert(s->count==1 && s->tool==SH_RECT);
+    // The first click of a double-click must not add an empty rectangle.
+    drag(s,p.x,p.y,p.x,p.y);
+    assert(shot_down(s,p,1)==SH_COPY && s->count==1 && s->used==2);
+    assert(press(s,SH_RECT)==SH_STAY && s->tool==SH_NONE);
+    assert(shot_key(s,'A',0)==SH_STAY && s->tool==SH_ARROW);
+    s->space=1;
+    shot_down(s,p,0);
+    shot_move(s,(ShotPoint){400,350});
+    assert(shot_key(s,27,0)==SH_STAY && s->crop.x==120 && s->crop.y==110);
+    assert(s->count==1 && s->tool==SH_ARROW);
+    shot_source(s,SH_WINDOW,600,400);
+    assert(!s->space && s->tool==SH_RECT);
+    drag(s,620,390,850,520);
+    assert(s->count==1 && shot_down(s,(ShotPoint){650,400},1)==SH_COPY);
+    shot_source(s,SH_HISTORY,600,400);
+    assert(!s->tool);
 }
 static void annotate(Shot *s) {
     shot_init(s,1920,1080,1);
@@ -203,7 +240,8 @@ static void protect_annotations(Shot *s, ShotSource source) {
     if (source==SH_DESKTOP) drag(s,100,100,700,500);
     else shot_source(s,source,600,400);
     ShotRect r=sh_display(s);
-    shot_key(s,'R',0);
+    if (source==SH_HISTORY) shot_key(s,'R',0);
+    assert(s->tool==SH_RECT);
     drag(s,r.x+40,r.y+40,r.x+250,r.y+210);
     shot_key(s,'T',0);
     assert(shot_down(s,(ShotPoint){r.x+50,r.y+50},0)==SH_EDIT);
@@ -252,7 +290,7 @@ static void full_button(Shot *s, float dpi) {
     shot_down(s,p,0);
     assert(shot_key(s,27,0)==SH_STAY && shot_up(s,p)==SH_STAY && !s->selected);
     drag(s,p.x,p.y,p.x,p.y);
-    assert(s->selected && s->crop.w==1600 && s->crop.h==1000 && !sh_full_hit(s,p));
+    assert(s->selected && s->tool==SH_RECT && s->crop.w==1600 && s->crop.h==1000 && !sh_full_hit(s,p));
     assert(shot_down(s,p,1)==SH_STAY && shot_up(s,p)==SH_STAY);
     assert(shot_key(s,13,0)==SH_COPY);
     shot_init(s,1600,1000,dpi);
@@ -265,7 +303,7 @@ static void mosaic(Shot *s) {
     shot_init(s,800,600,1);
     assert(shot_key(s,'M',0)==SH_STAY && !s->tool);
     drag(s,30,50,330,230);
-    assert(shot_key(s,'M',1)==SH_STAY && !s->tool);
+    assert(shot_key(s,'M',1)==SH_STAY && s->tool==SH_RECT);
     assert(press(s,SH_MOSAIC)==SH_STAY && s->tool==SH_MOSAIC);
     assert(!s->mosaic_brush && sh_mosaic_step(s)==14);
     int original_color=s->color;
@@ -454,6 +492,7 @@ int main(void) {
     assert(s);
     window_and_region(s,1); window_and_region(s,1.25f); window_and_region(s,2);
     full_button(s,1); full_button(s,1.25f); full_button(s,2);
+    default_rectangle(s,1); default_rectangle(s,1.25f); default_rectangle(s,2);
     annotate(s); history(s); text_marks(s);
     protect_annotations(s,SH_DESKTOP);
     protect_annotations(s,SH_HISTORY);

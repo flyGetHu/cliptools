@@ -40,7 +40,7 @@ typedef struct {
     ShotPoint mouse, anchor;
     ShotButton tool, pressed;
     ShotDrag drag;
-    int selected, edges, hidden, color, weight;
+    int selected, edges, space, hidden, color, weight;
     int editing, font, discard_pending;
     int mosaic_size, mosaic_brush;
     unsigned mosaic_revision;      // invalidates the flattened preview through the last mosaic
@@ -109,7 +109,8 @@ static inline void shot_source(Shot *s, ShotSource source, int w, int h) {
     s->ox = (s->width-w*s->zoom)*.5f;
     s->oy = (s->height-h*s->zoom)*.5f;
     s->candidate = 0; s->count = s->used = s->chars = 0; s->editing=0;
-    s->drag = SH_IDLE; s->tool = SH_NONE; s->hidden = 0; s->notice = NULL;
+    s->drag = SH_IDLE; s->space = 0;
+    s->tool = source == SH_WINDOW ? SH_RECT : SH_NONE; s->hidden = 0; s->notice = NULL;
     s->discard_pending=0;
 }
 static inline void shot_init(Shot *s, int w, int h, float dpi) {
@@ -225,8 +226,18 @@ static inline int sh_commit_text(Shot *s, const uint16_t *text, size_t n, float 
     return 1;
 }
 
+// Only a desktop crop can be repositioned. The move gesture is latched
+// on mouse down, so releasing Space mid-drag cannot start a mark.
+static inline int sh_crop_controls(const Shot *s) {
+    return s->selected && s->source==SH_DESKTOP && !s->editing &&
+           (!s->tool || s->tool==SH_RECT || s->space);
+}
+static inline int sh_move_cursor(const Shot *s) {
+    return s->drag==SH_MOVE || (s->drag==SH_IDLE && sh_crop_controls(s) &&
+           (!s->tool || s->space) && sh_in(sh_display(s),s->mouse));
+}
 static inline int sh_edges(const Shot *s, ShotPoint p) {
-    if (!s->selected || s->tool || s->source != SH_DESKTOP) return 0;
+    if (!sh_crop_controls(s)) return 0;
     ShotRect r = sh_display(s);
     float hit = 6*s->dpi;
     if (!sh_in((ShotRect){r.x-hit,r.y-hit,r.w+2*hit,r.h+2*hit},p)) return 0;
@@ -279,7 +290,9 @@ static inline ShotAction sh_cancel(Shot *s) {
         return SH_STAY;
     }
     if (s->editing) return SH_DISCARD;
-    if (!s->discard_pending && (s->tool || s->count)) {
+    // An untouched default rectangle must not add an extra Escape.
+    int default_rect=s->tool==SH_RECT && s->source!=SH_HISTORY;
+    if (!s->discard_pending && ((s->tool && !default_rect) || s->count)) {
         s->tool=SH_NONE;
         s->discard_pending=s->count!=0;
         s->notice=s->discard_pending ? "再按 Esc 或右键放弃标注" : NULL;
@@ -305,7 +318,7 @@ static inline ShotAction shot_key(Shot *s, int key, int primary) {
     // An established crop is a privacy boundary, including before the first mark.
     if (!primary && key=='F' && s->source==SH_DESKTOP && !s->selected) {
         s->crop=(ShotRect){0,0,s->width,s->height};
-        s->selected=1; s->hidden=0; s->candidate=0; s->notice=NULL;
+        s->selected=1; s->tool=SH_RECT; s->hidden=0; s->candidate=0; s->notice=NULL;
     }
     if (!s->selected) return SH_STAY;
     if (key==13 || (primary && key=='C')) return SH_COPY;
@@ -339,11 +352,13 @@ static inline ShotAction shot_down(Shot *s, ShotPoint p, int twice) {
         s->drag=SH_SELECT;
         return SH_STAY;
     }
-    if (twice && sh_in(sh_display(s),p) && !s->tool) return SH_COPY;
+    if (twice && !s->space && sh_in(sh_display(s),p) &&
+        (!s->tool || (s->tool==SH_RECT && s->source!=SH_HISTORY))) return SH_COPY;
     s->edges=sh_edges(s,p);
     if (s->edges) s->drag=SH_RESIZE;
     else if (sh_in(sh_display(s),p)) {
-        if (s->tool) {
+        if (s->space && s->source==SH_DESKTOP) s->drag=SH_MOVE;
+        else if (s->tool) {
             if (s->count==512 || s->used+(s->tool==SH_TEXT?1:2)>65536) {
                 s->notice="标注已达上限，请先撤销"; return SH_STAY;
             }
@@ -434,7 +449,7 @@ static inline ShotAction shot_up(Shot *s, ShotPoint p) {
         if (s->crop.w<2 || s->crop.h<2) { sh_hover(s); return SH_STAY; }
         s->crop.x=roundf(s->crop.x); s->crop.y=roundf(s->crop.y);
         s->crop.w=roundf(s->crop.w); s->crop.h=roundf(s->crop.h);
-        s->selected=1;
+        s->selected=1; s->tool=SH_RECT;
     } else if (drag==SH_INK) {
         ShotPoint q=s->points[s->used-1];
         if (s->tool==SH_MOSAIC) {
