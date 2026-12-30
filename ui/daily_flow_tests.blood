@@ -310,3 +310,64 @@ test "Mac key hints distinguish Return and the physical Control used by API tabs
     assert key_hint(false, "Ctrl+Enter") == "Ctrl+Enter"
     assert key_hint(false, "Shift + Enter") == "Shift + Enter"
 }
+
+test "clipboard wheel bubbles from a row, eases and keeps quick paste aligned" {
+    let s = sample_history(false)
+    s.clip_rows = 2u64
+    let w = ui.Scene.new<Msg>(560.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let list = ui.key("root").child("clip").child("clip_body").child("clip_list_col").child("clip_list")
+    let row = w.rect_of(list.index(0u64)) ?? ui.Rect.zero()
+    assert row.h > 0.0
+    w.input_with(mut s, .Wheel { x: row.x + 32.0, y: row.y + 12.0, dy: 40.0 }, root_test_draw, root_test_update)
+    assert s.clip_window_start == 1u64 && s.clip_selected == 2i64
+    assert tick_history(mut s.history_scroll, 1u64)
+    assert tick_history(mut s.history_scroll, 90000001u64)
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let mid = w.rect_of(list.index(1u64)) ?? ui.Rect.zero()
+    assert mid.y > row.y && mid.y < row.y + row.h
+    dispatch(mut s, .HistoryWheel { clipboard: true, dy: 40.0, precise: false })
+    assert tick_history(mut s.history_scroll, 900000001u64)
+    assert s.history_scroll.ease.is_none()
+    dispatch(mut s, .QuickPaste { index: 0u64 })
+    assert s.pending_paste_entry == 3i64
+    s.pending_paste_entry = 0i64
+    dispatch(mut s, .HistoryWheel { clipboard: true, dy: -40.0, precise: false })
+    assert tick_history(mut s.history_scroll, 1000000000u64)
+    assert tick_history(mut s.history_scroll, 1090000000u64)
+    w.invalidate()
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, root_test_draw)
+    let moving = w.rect_of(list.index(2u64)) ?? ui.Rect.zero()
+    assert moving.y > row.y && moving.y < row.y + row.h
+    click_test_button(mut w, mut s, moving)
+    assert s.last_click_id == 3i64 && s.history_scroll.ease.is_none()
+}
+
+test "HTTP trackpad follows pixels, clamps at edges and resets on keyboard input" {
+    let s = State { http_rows: 2u64 }
+    for i in 0u64..4u64 {
+        s.http_store.entries.push(cliptools.http.HttpHistoryEntry { id: i.to_i64() + 1i64 })
+        s.http_list_indices.push(i)
+    }
+    dispatch(mut s, .HistoryWheel { clipboard: false, dy: -100.0, precise: true })
+    dispatch(mut s, .HistoryWheel { clipboard: false, dy: 10.0, precise: true })
+    let at = history_window(s, false)
+    assert at.top == -10.0 && at.end == 3u64 && s.history_scroll.ease.is_none()
+    dispatch(mut s, .HistoryWheel { clipboard: false, dy: 38.0, precise: true })
+    assert s.http_list_window_start == 1u64 && s.http_list_selected == 2i64
+    dispatch(mut s, .HistoryWheel { clipboard: false, dy: 1000.0, precise: false })
+    assert s.http_list_window_start == 2u64 && s.history_scroll.ease.is_some()
+    dispatch(mut s, .HttpHistoryMove { delta: -1i64 })
+    assert s.http_list_selected == 2i64 && s.history_scroll.ease.is_none()
+}
+
+test "preview boundaries keep whole graphemes in both character and byte budgets" {
+    for cluster in ["é", "🇨🇳", "👨‍👩‍👧‍👦", "👍🏽", "中"] {
+        let text = "a${cluster}z"
+        assert one_line(text, 2u64) == "a${cluster}…"
+        assert cliptools.preview_bytes(text, cluster.len) == 1u64
+        assert cliptools.excerpt(text, cluster.len + 1u64, 1u64, 1u64) == "…${cluster}…"
+    }
+}

@@ -3,7 +3,6 @@
 namespace cliptools.mcp
 
 priv const MAX_MESSAGE: u64 = 8u64 * 1024u64 * 1024u64
-priv const CURRENT_PROTOCOL: str = "2025-11-25"
 priv const INVALID_REQUEST: i64 = -32600i64
 priv const INVALID_PARAMS: i64 = -32602i64
 priv const UNKNOWN_METHOD: i64 = -32601i64
@@ -32,30 +31,40 @@ priv fn string_field(value: cliptools.json.Value, key: str) -> Option<str> {
 }
 
 priv fn handle(mut phase: Phase, data_dir: str, line: str) -> str needs { std.sys.Fs, cliptools.Platform } {
-    let message = try { cliptools.json.parse(line)? } catch { cliptools.json.Error { .. } =>
-        return rpc_error("null", PARSE_ERROR, "Invalid JSON")
+    let message = try { jsonrpc.parse_message(line)? } catch { jsonrpc.Error { kind, .. } => {
+            if kind is .ParseError { return rpc_error("null", PARSE_ERROR, "Invalid JSON") }
+            return rpc_error("null", INVALID_REQUEST, "Invalid JSON-RPC request")
+        }
     }
-    let method = string_field(message, "method") ?? ""
-    if (string_field(message, "jsonrpc") ?? "") != "2.0" || method.is_empty() {
-        return rpc_error("null", INVALID_REQUEST, "Invalid JSON-RPC request")
+    let req = match move message {
+        .Notification { notification } => {
+            if notification.method == "notifications/initialized" && phase == .Negotiating { phase = .Ready }
+            return ""
+        }
+        .Response { .. } => return ""
+        .Request { request } => request
     }
-    let raw_id = message.object_get("id")
-    if raw_id is .None {
-        if method == "notifications/initialized" && phase == .Negotiating { phase = .Ready }
-        return ""
-    }
-    let value = raw_id ?? return ""
-    let id = match value {
-        .Str { .. } => cliptools.json.format_compact(value)
-        .Number { .. } => cliptools.json.format_compact(value)
-        _ => return rpc_error("null", INVALID_REQUEST, "Invalid id")
-    }
-    let params = message.object_get("params") ?? cliptools.json.Value.Object { fields: [] }
+    if req.id.is_null() || req.method.is_empty() { return rpc_error("null", INVALID_REQUEST, "Invalid request") }
+    let encoded = std.bytes.Bytes.new()
+    jsonrpc.encode_id_into(req.id, mut encoded)
+    let id = encoded.into_str_lossy()
+    let method = req.method
+    let params = if req.params is .Some(raw) {
+        let parsed = try { cliptools.json.parse(raw)? } catch { cliptools.json.Error { .. } =>
+            return rpc_error(id, INVALID_PARAMS, "Invalid params")
+        }
+        if !(parsed is .Object { .. }) { return rpc_error(id, INVALID_PARAMS, "Expected object params") }
+        parsed
+    } else { cliptools.json.Value.Object { fields: [] } }
     if method == "ping" { return result(id, "{}") }
     if method == "initialize" && phase == .Initial {
         let requested = string_field(params, "protocolVersion") ?? return rpc_error(id, INVALID_PARAMS, "Missing protocolVersion")
-        let versions: Vec<str> = ["2024-11-05", "2025-03-26", "2025-06-18", CURRENT_PROTOCOL]
-        let version = if versions.contains(requested) { requested } else { CURRENT_PROTOCOL }
+        // Retain the two historical clients. A stateless protocol must
+        // never bypass this server's initialized notification gate.
+        let legacy = requested == "2024-11-05" || requested == "2025-03-26"
+        let version = if legacy { requested }
+            else if mcp.Version.parse(requested) is .Some(v) && v.era() is .Handshake { v.to_str() }
+            else { mcp.Version.latest_handshake().to_str() }
         phase = .Negotiating
         return result(id, "{\"protocolVersion\":\"${version}\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"cliptools-mcp\",\"version\":\"1.0.0\"}}")
     }

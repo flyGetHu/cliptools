@@ -38,7 +38,7 @@ pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Platform } {
     let png = clipboard_png()
     if png.len() != 0u64 {
         let parts: Vec<Vec<u8>> = [png.clone()]
-        let dims = png_dimensions(png.clone())
+        let dims = png_dimensions(png.view_of())
         return .Some(NewEntry {
             kind: .Image
             image_png: .Some(png)

@@ -54,6 +54,15 @@ typedef struct {
 static inline int shot_valid(int w, int h) {
     return w > 0 && h > 0 && w <= 32768 && h <= 32768 && (uint64_t)w*h <= 64u*1024*1024;
 }
+// Validate the exact pixel rectangle before either platform allocates
+// a surface or converts coordinates to integers.
+static inline int shot_crop_valid(const Shot *s) {
+    ShotRect r=s->crop;
+    return s->selected && shot_valid(s->iw,s->ih) &&
+        r.x>=0 && r.y>=0 && r.w>=1 && r.h>=1 &&
+        r.x+r.w<=s->iw && r.y+r.h<=s->ih &&
+        r.x==floorf(r.x) && r.y==floorf(r.y) && r.w==floorf(r.w) && r.h==floorf(r.h);
+}
 static inline float sh_clamp(float f, float lo, float hi) {
     return fmaxf(lo, fminf(hi, f));
 }

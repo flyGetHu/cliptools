@@ -1,0 +1,36 @@
+namespace cliptools
+
+test "clipboard DIB handles bottom-up row padding and explicit alpha masks" {
+    let rows: Vec<u8> = Vec.filled(48u64, 0u8)
+    rows[0] = 40
+    rows[4] = 1
+    rows[8] = 2
+    rows[12] = 1
+    rows[14] = 24
+    rows[40] = 255
+    rows[46] = 255
+    let encoded = clipboard_image_png(rows.view_of(), true)
+    let decoded = image.decode(encoded.view_of(), image.Caps {})?
+    assert decoded.w == 1u32 && decoded.h == 2u32
+    assert decoded.pixels == [255u8, 0, 0, 255, 0, 0, 255, 255]
+    assert clipboard_image_png(rows.view_of()[0u64..41u64], true).is_empty()
+    assert clipboard_image_png([0u8, 0, 1], true).is_empty()
+
+    // BI_ALPHABITFIELDS stores four masks after the 40-byte header.
+    let masks: Vec<u8> = Vec.filled(60u64, 0u8)
+    masks[0] = 40
+    masks[4] = 1
+    masks[8] = 1
+    masks[12] = 1
+    masks[14] = 32
+    masks[16] = 6
+    for i in 0u64..4u64 {
+        masks[40u64 + i * 5u64] = 255
+        masks[56u64 + i] = ((i + 1u64) * 17u64).to_u8()
+    }
+    let alpha = clipboard_image_png(masks.view_of(), true)
+    assert image.decode(alpha.view_of(), image.Caps {})?.pixels == [17u8, 34, 51, 68]
+    // Negative height is invalid for this compression mode.
+    for i in 8u64..12u64 { masks[i] = 255 }
+    assert clipboard_image_png(masks.view_of(), true).is_empty()
+}

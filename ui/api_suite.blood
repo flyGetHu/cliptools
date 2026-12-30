@@ -164,7 +164,7 @@ pub fn case_preview(response: cliptools.http.HttpResponse, limit: u64) -> str {
         else if response.body.is_empty() { "响应正文为空" }
         else { response_preview(response) ?? response.body.clone() }
     if text.len > limit || response.truncated {
-        let end = text.floor_char_boundary(std.num.min(text.len, limit))
+        let end = cliptools.preview_bytes(text, limit)
         let excerpt = text[0u64..end].clone()
         excerpt.push("\n… 仅显示部分内容")
         return excerpt
@@ -181,7 +181,7 @@ pub fn retain_preview(mut suite: Suite, i: u64, response: cliptools.http.HttpRes
     let body = case_preview(response, limit)
     if body.len < limit && !response.headers.is_empty() {
         let headers = response_headers(response)
-        let end = headers.floor_char_boundary(std.num.min(headers.len, limit - body.len))
+        let end = cliptools.preview_bytes(headers, limit - body.len)
         let part = headers[0u64..end].clone()
         if end < headers.len { part.push("\n… 仅显示部分内容") }
         suite.retained += part.len

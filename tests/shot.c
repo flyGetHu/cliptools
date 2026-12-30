@@ -490,6 +490,12 @@ int main(void) {
     drag_damage();
     Shot *s=calloc(1,sizeof(*s));
     assert(s);
+    s->selected=1; s->iw=200; s->ih=100; s->crop=(ShotRect){190,90,10,10};
+    assert(shot_crop_valid(s));
+    s->crop.x=191; assert(!shot_crop_valid(s));
+    s->crop.x=-1; assert(!shot_crop_valid(s));
+    s->crop.x=0.5f; assert(!shot_crop_valid(s));
+    s->crop.x=NAN; assert(!shot_crop_valid(s));
     window_and_region(s,1); window_and_region(s,1.25f); window_and_region(s,2);
     full_button(s,1); full_button(s,1.25f); full_button(s,2);
     default_rectangle(s,1); default_rectangle(s,1.25f); default_rectangle(s,2);

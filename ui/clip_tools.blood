@@ -103,19 +103,18 @@ priv fn merged_selection(s: State) -> MergedSelection {
     let count = 0u64
     for entry in s.store.entries {
         if has_id(s.clip_multi, entry.id) {
-            let part = if entry.kind is .Files {
-                let joined = ""
+            let start = out.len
+            if entry.kind is .Files {
                 for f in entry.files {
-                    if joined.len > 0u64 { joined.push("\n") }
-                    joined.push(f)
+                    if out.len == start && f.is_empty() { continue }
+                    if out.len > 0u64 { out.push("\n") }
+                    out.push(f)
                 }
-                joined
-            } else { entry.text ?? "" }
-            if part.len > 0u64 {
-                if count > 0u64 { out.push("\n") }
-                out.push(part)
-                count += 1u64
+            } else if entry.text is .Some(text) && !text.is_empty() {
+                if out.len > 0u64 { out.push("\n") }
+                out.push(text)
             }
+            if out.len > start { count += 1u64 }
         }
     }
     MergedSelection { text: out, count }

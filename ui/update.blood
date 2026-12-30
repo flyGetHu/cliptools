@@ -2,6 +2,7 @@
 namespace cliptools.ui
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if !(msg is .HistoryWheel { .. }) && !(msg is .Noop) { s.history_scroll = HistoryScroll {} }
     if s.exit_state is .Approved { return }
     if s.exit_state is .Unsaved {
         match msg {
@@ -66,6 +67,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .EntryClicked { id } => {
             s.clip_multi = []
             handle_entry_click(mut s, id)
+            ensure_clip_visible(mut s)
             s.focus_field_ticks = 3u64
         }
         .ClipMultiToggle { id } => {
@@ -489,6 +491,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             refresh_http_list(mut s)
             s.focus_field_ticks = 3u64
         }
+        .HistoryWheel { clipboard, dy, precise } => history_wheel(mut s, clipboard, dy, precise)
         .HttpHistoryMove { delta } => move_http_selection(mut s, delta)
         .HttpHistoryPage { delta } => {
             http_list_page(mut s, delta)

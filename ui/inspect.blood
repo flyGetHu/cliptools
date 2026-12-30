@@ -68,7 +68,7 @@ priv fn text_difference(before: str, after: str) -> str {
     let a = std.bytes.of_str(before)
     let b = std.bytes.of_str(after)
     while i < before.len && i < after.len && a[i] == b[i] { i += 1u64 }
-    let start = before.floor_char_boundary(i)
+    let start = std.num.min(ui.doc.snap(before, i, .Before), ui.doc.snap(after, i, .Before))
     let old = one_line(before[start..before.len], 180u64)
     let new = one_line(after[start..after.len], 180u64)
     "首个差异在字节偏移 ${i}\n\n上次    ${old}\n本次    ${new}"
@@ -99,7 +99,7 @@ priv fn response_inspector(r: cliptools.http.HttpResponse, before: str) -> Inspe
     } catch {
         cliptools.json.Error { .. } => {
             view.title = "源码预览"
-            view.text = r.body[0u64..r.body.floor_char_boundary(std.num.min(r.body.len, 8192u64))].clone()
+            view.text = r.body[0u64..cliptools.preview_bytes(r.body, 8192u64)].clone()
             if view.text.len < r.body.len { view.text.push("\n… 返回查看原文") }
         }
     }

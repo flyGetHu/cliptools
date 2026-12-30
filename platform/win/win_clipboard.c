@@ -89,7 +89,6 @@ uint32_t ct_hotkey_code(const uint8_t *name, uint64_t len, uint32_t vk) {
 // Capture checks privacy flags, sizes and data under one clipboard lock.
 // A busy clipboard is retried by the next UI tick, without blocking the panel.
 static _Thread_local int capturing_clipboard;
-static _Thread_local CtBuf captured_png;
 static _Thread_local DWORD written_sequence;
 
 uint32_t ct_clip_begin_capture(void) {
@@ -100,7 +99,6 @@ uint32_t ct_clip_begin_capture(void) {
 
 void ct_clip_end_capture(void) {
     capturing_clipboard = 0;
-    buf_free(&captured_png);
     CloseClipboard();
 }
 
@@ -157,8 +155,29 @@ uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) {
 }
 
 uint64_t ct_clip_read_format(int which, uint8_t *out, uint64_t cap) {
-    UINT fmt = which == 1 ? fmt_html() : which == 2 ? fmt_rtf() : fmt_png();
+    UINT fmt;
+    switch (which) {
+        case 1: fmt = fmt_html(); break;
+        case 2: fmt = fmt_rtf(); break;
+        case 3: fmt = fmt_png(); break;
+        case 4: fmt = CF_DIBV5; break;
+        case 5: fmt = CF_DIB; break;
+        case 6: fmt = fmt_jpeg(); break;
+        default: return 0;
+    }
     if (!clip_open_read()) return 0;
+    // Probe without copying. Binary formats have no text terminator.
+    if (which >= 3) {
+        HANDLE h = GetClipboardData(fmt);
+        SIZE_T n = h ? GlobalSize(h) : 0;
+        if (out && cap && n) {
+            void *p = n <= cap ? GlobalLock(h) : NULL;
+            if (p) { memcpy(out, p, n); GlobalUnlock(h); }
+            else n = 0;
+        }
+        clip_close_read();
+        return n;
+    }
     CtBuf b = {0};
     int ok = get_global(fmt, &b);
     clip_close_read();
@@ -228,8 +247,6 @@ uint32_t ct_clip_is_concealed(void) {
     clip_close_read();
     return (uint32_t)result;
 }
-
-uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap);
 
 static HGLOBAL utf16_global(const uint8_t *data, size_t len) {
     wchar_t *w = utf8_to_wide(data, (size_t)len);
@@ -634,92 +651,6 @@ void ct_set_window_icon(uint64_t host_handle) {
     HICON hbig = app_icon_big();
     if (hsmall) (void)SendMessageW(h, WM_SETICON, (WPARAM)ICON_SMALL, (LPARAM)hsmall);
     if (hbig) (void)SendMessageW(h, WM_SETICON, (WPARAM)ICON_BIG, (LPARAM)hbig);
-}
-
-static int dib_to_png(const uint8_t *dib, size_t len, CtBuf *out) {
-    if (len < 40) return 0;
-    const BITMAPINFOHEADER *bi = (const BITMAPINFOHEADER *)dib;
-    if (bi->biSize < 40 || len < bi->biSize) return 0;
-    int w = bi->biWidth;
-    int h = bi->biHeight;
-    int top_down = h < 0;
-    UINT width = (UINT)w;
-    UINT height = (UINT)(top_down ? -h : h);
-    if (w <= 0 || height == 0 || width > 16384 || height > 16384) return 0;
-    if (bi->biBitCount != 24 && bi->biBitCount != 32) return 0;
-    if (bi->biCompression != BI_RGB && bi->biCompression != BI_BITFIELDS) return 0;
-    size_t bpp = bi->biBitCount / 8;
-    size_t row = ((size_t)w * bi->biBitCount + 31) / 32 * 4;
-    size_t offset = bi->biSize;
-    if (bi->biBitCount <= 8) offset += (size_t)(1u << bi->biBitCount) * 4;
-    if (bi->biCompression == BI_BITFIELDS && bi->biSize == 40) offset += 12;
-    if (offset + row * height > len) return 0;
-    CtBuf bgra = {0};
-    if (!buf_reserve(&bgra, (size_t)width * height * 4)) return 0;
-    bgra.len = (size_t)width * height * 4;
-    int any_alpha = 0;
-    for (UINT y = 0; y < height; y++) {
-        UINT src_y = top_down ? y : (height - 1 - y);
-        const uint8_t *src = dib + offset + (size_t)src_y * row;
-        uint8_t *dst = bgra.data + (size_t)y * width * 4;
-        for (UINT x = 0; x < width; x++) {
-            dst[x * 4 + 0] = src[x * bpp + 0];
-            dst[x * 4 + 1] = src[x * bpp + 1];
-            dst[x * 4 + 2] = src[x * bpp + 2];
-            dst[x * 4 + 3] = bpp == 4 ? src[x * 4 + 3] : 255;
-            if (bpp == 4 && src[x * 4 + 3] != 0) any_alpha = 1;
-        }
-    }
-    if (bpp == 4 && !any_alpha) {
-        for (size_t i = 0; i < bgra.len; i += 4) bgra.data[i + 3] = 255;
-    }
-    int ok = encode_png_from_bgra(bgra.data, width, height, width * 4, out);
-    buf_free(&bgra);
-    return ok;
-}
-
-static CtBuf read_png_locked(void) {
-    CtBuf result = {0};
-    CtBuf direct = {0};
-    int have = get_global(fmt_png(), &direct);
-    if (have && direct.len > 0) {
-        result = direct;
-    } else {
-        buf_free(&direct);
-        CtBuf dib = {0};
-        if (get_global(CF_DIBV5, &dib) || get_global(CF_DIB, &dib)) {
-            dib_to_png(dib.data, dib.len, &result);
-            buf_free(&dib);
-        }
-        if (result.len == 0) {
-            CtBuf jpg = {0};
-            if (get_global(fmt_jpeg(), &jpg) && jpg.len > 0) {
-                UINT w = 0, h = 0;
-                CtBuf bgra = {0};
-                if (decode_png_to_bgra(jpg.data, jpg.len, &w, &h, &bgra) && w > 0 && h > 0) {
-                    encode_png_from_bgra(bgra.data, w, h, (size_t)w * 4, &result);
-                }
-                buf_free(&bgra);
-            }
-            buf_free(&jpg);
-        }
-    }
-    return result;
-}
-
-uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
-    if (!clip_open_read()) return 0;
-    // Blood first probes the length, then requests the bytes under the same lock.
-    CtBuf image = captured_png.len ? captured_png : read_png_locked();
-    clip_close_read();
-    uint64_t need = image.len;
-    if (out && cap && need) {
-        if (cap < need) need = 0;
-        else memcpy(out, image.data, image.len);
-    }
-    if (capturing_clipboard) captured_png = image;
-    else buf_free(&image);
-    return need;
 }
 
 // A screenshot already owns the full-resolution BGRA surface. Reuse it for

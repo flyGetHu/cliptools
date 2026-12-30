@@ -18,6 +18,7 @@ pub fn response_preview(response: cliptools.http.HttpResponse) -> Option<str> {
 }
 
 pub fn refresh_http_list(mut s: State) {
+    if !s.history_scroll.clipboard { s.history_scroll = HistoryScroll {} }
     let favorites_only = s.http_list_mode == HTTP_LIST_FAVORITES
     let rows: Vec<u64> = []
     let query = std.text.lower(s.http_search.trim())

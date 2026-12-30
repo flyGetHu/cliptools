@@ -105,8 +105,8 @@ uint32_t ct_fonts_prepare(const uint8_t *, uint64_t) { return 0; }
 void ct_panel_size_init(const uint8_t *, uint64_t) { }
 void ct_panel_reset_size(void) { }
 uint32_t ct_panel_take_resized(void) { return 0; }
-uint32_t ct_quick_slot(void) { return 0; }
-int32_t ct_panel_wheel(float, float, float, float) { return 0; }
+uint32_t ct_quick_slot(uint32_t) { return 0; }
+
 uint64_t ct_record_key(uint32_t, uint8_t *, uint64_t) { return 0; }
 uint64_t ct_app_icon_rgba(uint32_t, uint8_t *, uint64_t) { return 0; }
 // Linux only hosts the API workspace. No capture or clipboard side effects.
@@ -117,7 +117,7 @@ void ct_clip_end_capture(void) { }
 uint32_t ct_clip_sequence(void) { return 0; }
 uint64_t ct_clip_read_format(int32_t, uint8_t *, uint64_t) { return 0; }
 uint64_t ct_clip_read_files(uint8_t *, uint64_t) { return 0; }
-uint64_t ct_clip_read_png(uint8_t *, uint64_t) { return 0; }
+
 #ifdef CT_GTK
 #include <gdk-pixbuf/gdk-pixbuf.h>
 

@@ -126,7 +126,6 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
         s.reset_source = false
         let root = ui.key("root").child("json_view")
         let changed = false
-        let slot = cliptools.Platform.quick_slot()
         let diff = s.feature == FEATURE_JSON && s.json_diff_open
         let paired = diff && s.json_diff_mode == DIFF_EDIT
         // Keep the source's native selection and undo history while comparing.
@@ -142,7 +141,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             cliptools.Platform.editor_reading(if panes.reading { 1u32 } else { 0u32 })
         }
         if !s.visible || s.exit_state is .Unsaved || s.help_open || s.inspector.open || project_popup_open(s) || tab_dialog_open(s) || s.image_view is .Some(_) || s.text_view {
-            let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
+            let _ = cliptools.Platform.quick_slot(0u32)
             cliptools.Platform.editor_hide(panes.source.slot)
             cliptools.Platform.editor_hide(cliptools.BODY_EDITOR)
             cliptools.Platform.editor_hide(cliptools.SECRET_EDITOR)
@@ -176,18 +175,14 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 ensure_clip_visible(mut s)
                 changed = true
             }
+            let slot = cliptools.Platform.quick_slot(1u32)
             if slot > 0u32 {
                 let commands = ui.Cmds.new<Msg>()
                 update(mut s, .QuickPaste { index: slot.to_u64() - 1u64 }, mut commands)
                 changed = true
             }
-            let lines = cliptools.Platform.panel_wheel(r.x, r.y, r.w, r.h)
-            if lines != 0i32 {
-                scroll_history(mut s, lines.to_i64())
-                changed = true
-            }
         } else {
-            let _ = cliptools.Platform.panel_wheel(0.0, 0.0, 0.0, 0.0)
+            let _ = cliptools.Platform.quick_slot(0u32)
         }
         // Keep the rendered slice when moving back from a distant tab.
         if s.workspace && lw.session.scene.rect_of(workspace_root().child("work_tabs")) is .Some(bar) {

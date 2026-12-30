@@ -91,8 +91,11 @@ uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) {
     }
 }
 
-enum { CT_HTML = 1, CT_RTF = 2 };
+enum { CT_HTML = 1, CT_RTF = 2, CT_PNG = 3 };
+static uint64_t read_png(uint8_t *out, uint64_t cap);
+
 uint64_t ct_clip_read_format(int32_t which, uint8_t *out, uint64_t cap) {
+    if (which == CT_PNG) return read_png(out, cap);
     @autoreleasepool {
         NSPasteboardItem *item = (capture ?: board().pasteboardItems).firstObject;
         if (which == CT_HTML) {
@@ -124,7 +127,7 @@ uint64_t ct_clip_read_files(uint8_t *out, uint64_t cap) {
     }
 }
 
-uint64_t ct_clip_read_png(uint8_t *out, uint64_t cap) {
+static uint64_t read_png(uint8_t *out, uint64_t cap) {
     @autoreleasepool {
         if (capturedImage) return ct_copy(capturedImage, out, cap);
         NSPasteboardItem *item = (capture ?: board().pasteboardItems).firstObject;

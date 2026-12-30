@@ -222,16 +222,16 @@ pub fn clip_footer(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
 }
 
 priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: bool) {
-    let first = s.clip_window_start
-    let end = std.num.min(first + s.clip_rows, s.clip_entries.len())
+    let at = history_window(s, true)
     v.col("clip_body", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, { mut v =>
         let sheet = panel_style(mut v, t, 4.0)
         v.col("clip_list_col", ui.Box { w: .Fill, h: .Fill, style: sheet }, { mut v =>
-            v.col("clip_list", ui.Box { w: .Fill, h: .Fill }, { mut v =>
-                for i in first..end {
+            v.list("clip_list", ui.Box.fill(), at, { mut v =>
+                for i in at.first..at.end {
                     draw_entry_block(s, mut v, s.clip_entries[i], i)
                 }
             })
+            history_input(mut v, true)
         })
         if s.clip_multi.len() > 1u64 {
             v.row("clip_multi_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
@@ -361,8 +361,8 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, entry: cliptools.Clipboa
         })
         if entry.pinned { icon(mut v, .Star, if selected { t.text } else { favorite_ink(s.dark_mode) }) }
         else { v.spacer("star_space", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
-        let slot = index - s.clip_window_start + 1u64
-        if slot <= QUICK_PASTE_SLOTS {
+        if index >= s.clip_window_start && index < s.clip_window_start + std.num.min(s.clip_rows, QUICK_PASTE_SLOTS) {
+            let slot = index - s.clip_window_start + 1u64
             let cap = v.style(ui.Style {
                 bg: .Some(if selected { t.text.with_alpha(0.17) } else { ui.Color.over_srgb(t.surface, t.text, 0.06) })
                 radius: 6.0
