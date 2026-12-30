@@ -24,7 +24,7 @@ void ct_mac_notice(NSString *text) { fprintf(stderr, "%s\n", text.UTF8String); }
 
 static void run_child(void) {
     const char *path = getenv("CLIPTOOLS_DATA_DIR");
-    assert(path && ct_single_instance((const uint8_t *)path, strlen(path)));
+    assert(path && ct_single_instance((const uint8_t *)path, strlen(path), 1));
     assert(role == Workspace);
     assert(!ct_workspace_open(NULL, 0));
     ct_workspace_minimize();
@@ -71,7 +71,7 @@ static void run_parent(bool immediateQuit) {
     assert(mkdtemp(path));
     assert(!chmod(path, 0500));
     assert(!setenv("CLIPTOOLS_DATA_DIR", path, 1));
-    assert(ct_single_instance((const uint8_t *)path, strlen(path)));
+    assert(ct_single_instance((const uint8_t *)path, strlen(path), 0));
     if (immediateQuit) {
         assert(!setenv("CT_TEST_SLOW_START", "1", 1));
         assert(ct_workspace_open(NULL, 0));
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc == 2 && !strcmp(argv[1], "--repeat")) {
             const char *path = getenv("CLIPTOOLS_DATA_DIR");
-            return ct_single_instance((const uint8_t *)path, strlen(path));
+            return ct_single_instance((const uint8_t *)path, strlen(path), 0);
         }
         if (argc == 2 && !strcmp(argv[1], "--foreign")) {
             // Even the same executable and user cannot import/close without

@@ -77,8 +77,6 @@ static int clip_open(void) {
     }
     return 0;
 }
-uint32_t ct_is_linux(void) { return 0; }
-uint32_t ct_is_macos(void) { return 0; }
 uint32_t ct_clip_capture_blocked(void) { return 0; }
 uint32_t ct_hotkey_code(const uint8_t *name, uint64_t len, uint32_t vk) {
     (void)name;
@@ -734,10 +732,10 @@ static void allow_instance_foreground(void) {
     CloseHandle(process);
 }
 
-uint32_t ct_single_instance(const uint8_t *key, uint64_t len) {
+uint32_t ct_single_instance(const uint8_t *key, uint64_t len, uint32_t http_window) {
     if (g_instance_mutex) return 1;
     uint64_t h = fnv1a_bytes(key, (size_t)len);
-    const wchar_t *workspace = ct_workspace_init(h);
+    const wchar_t *workspace = ct_workspace_init(h, http_window);
     wchar_t mname[96];
     swprintf_s(mname, ARRAYSIZE(mname), L"Local\\cliptools_mutex_%ls%016llx",
                workspace ? L"http_" : L"", (unsigned long long)h);
@@ -776,23 +774,6 @@ uint32_t ct_instance_activate_poll(void) {
 #define CT_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define CT_APPROVAL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 #define CT_AUTOSTART_VALUE L"cliptools"
-
-uint32_t ct_has_arg(const uint8_t *arg, uint64_t len) {
-    if (!arg || len == 0u) return 0u;
-    wchar_t *want = utf8_to_wide(arg, (size_t)len);
-    if (!want) return 0u;
-    int argc = 0;
-    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    uint32_t found = 0u;
-    if (argv) {
-        for (int i = 1; i < argc; i++) {
-            if (wcscmp(argv[i], want) == 0) { found = 1u; break; }
-        }
-        LocalFree((HLOCAL)argv);
-    }
-    free(want);
-    return found;
-}
 
 static int autostart_delete_value(const wchar_t *subkey) {
     HKEY key = NULL;
@@ -870,38 +851,6 @@ uint32_t ct_system_dark(void) {
 }
 
 // ---------- foreground, paste, centering ----------
-uint32_t ct_tick_ms(void) { return (uint32_t)GetTickCount(); }
-
-uint64_t ct_epoch_ms(void) {
-    FILETIME ft;
-    GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER u;
-    u.LowPart = ft.dwLowDateTime;
-    u.HighPart = ft.dwHighDateTime;
-    return (uint64_t)((u.QuadPart - 116444736000000000ULL) / 10000ULL);
-}
-
-uint64_t ct_format_local_time(uint64_t epoch_ms, uint8_t *out, uint64_t cap) {
-    ULARGE_INTEGER u;
-    u.QuadPart = 116444736000000000ULL + epoch_ms * 10000ULL;
-    FILETIME utc;
-    utc.dwLowDateTime = u.LowPart;
-    utc.dwHighDateTime = u.HighPart;
-    FILETIME local;
-    SYSTEMTIME st;
-    if (!FileTimeToLocalFileTime(&utc, &local) || !FileTimeToSystemTime(&local, &st)) return 0;
-    char buf[64];
-    int n = snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u",
-                     (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
-                     (unsigned)st.wHour, (unsigned)st.wMinute);
-    if (n <= 0) return 0;
-    if (out && cap > 0) {
-        size_t copy = (size_t)n < (size_t)cap ? (size_t)n : (size_t)cap;
-        memcpy(out, buf, copy);
-    }
-    return (uint64_t)n;
-}
-
 uint32_t ct_foreground_is_ours(void) {
     HWND fg = GetForegroundWindow();
     // The panel and native editors share the UI thread. The tray menu does not.

@@ -60,18 +60,6 @@ int64_t ct_upload_pick(uint8_t *name, uint64_t nameCap, uint8_t *data, uint64_t 
     }
 }
 
-uint32_t ct_upload_boundary(uint8_t *out, uint64_t cap) {
-    uint8_t bytes[16];
-    if (!out || cap < sizeof(bytes) * 2) return 0;
-    arc4random_buf(bytes, sizeof(bytes));
-    const char *hex = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(bytes); ++i) {
-        out[i * 2] = hex[bytes[i] >> 4];
-        out[i * 2 + 1] = hex[bytes[i] & 15];
-    }
-    return sizeof(bytes) * 2;
-}
-
 static NSString *response_name(NSData *data) {
     const uint8_t *bytes = data.bytes;
     if (data.length && (memchr(bytes, 0, data.length) ||

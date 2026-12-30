@@ -23,7 +23,7 @@ pub fn Store.record(mut store: Store, entry: NewEntry, now_ms: i64) -> RecordOut
             fail StoreError { message: "无法检查图片文件" }
         }
         created_blob = !exists
-        try { std.sys.Fs.write_atomic(blob_path, png.clone())? } catch { std.sys.IoError { .. } =>
+        try { std.sys.Fs.write_atomic(blob_path, png.view_of())? } catch { std.sys.IoError { .. } =>
             fail StoreError { message: "写入图片文件失败" }
         }
         new_blob_path = .Some(blob_path)

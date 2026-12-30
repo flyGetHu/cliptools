@@ -1,13 +1,18 @@
 namespace cliptools.platform_tests
 
 test "native platform helpers respond" {
-    provide { cliptools.Platform } {
+    provide { std.sys.Clock.Live, cliptools.Platform } {
         assert cliptools.tick_ms() > 0u32
+        let now = cliptools.epoch_ms()
+        assert now > 0u64
+        let local = cliptools.format_local_time(now)
+        assert local.len == (if std.os.target() is .Windows { 16u64 } else { 19u64 })
+        assert cliptools.format_local_time(std.u64.MAX).is_empty()
         let _ = cliptools.clip_sequence()
         let key = cliptools.parse_shortcut("ctrl+shift+v")?
         let code = cliptools.Platform.hotkey_code(std.bytes.of_str(key.key_name()), key.virtual_key())
         // kVK_ANSI_V on macOS, VK_V on Windows.
-        let expected = if cliptools.Platform.is_macos() != 0u32 { 9u32 } else { 86u32 }
+        let expected = if std.os.target() is .MacOs { 9u32 } else { 86u32 }
         assert code == expected
     }
 }

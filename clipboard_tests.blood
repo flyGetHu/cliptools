@@ -34,3 +34,27 @@ test "clipboard DIB handles bottom-up row padding and explicit alpha masks" {
     for i in 8u64..12u64 { masks[i] = 255 }
     assert clipboard_image_png(masks.view_of(), true).is_empty()
 }
+
+test "streamed entry hashes preserve existing history IDs and image names" {
+    assert ensure_hash(NewEntry { text: .Some("test") }) == "de249f5248ecaa75"
+    let rich = NewEntry { kind: .RichText, text: .Some("a"), html: .Some("<b>hi</b>"), rtf: .Some("{rtf}") }
+    assert ensure_hash(rich) == "147f7d115236b37c"
+    let png: Vec<u8> = []
+    for i in 0u64..128u64 { png.push(i.to_u8()) }
+    assert ensure_hash(NewEntry { kind: .Image, image_png: .Some(png) }) == "33d9bf2a76facf41"
+    assert ensure_hash(NewEntry { kind: .Files, files: ["/a", "/b"] }) == "1a2ba5de80b5d677"
+}
+
+test "HTML references stay inside text nodes" {
+    assert html_to_text("<p>&copy;&nbsp;&euro; &amp;lt; &#x1F600;</p>") == "© € &lt; 😀"
+    assert html_to_text("&lt;br&gt; &unknown;") == "<br> &unknown;"
+    assert html_to_text("&co<b>py;</b>") == "&copy;"
+}
+
+test "streamed hash separates fields and kinds" {
+    let first = NewEntry { kind: .RichText, text: .Some("ab"), html: .Some("c") }
+    let second = NewEntry { kind: .RichText, text: .Some("a"), html: .Some("bc") }
+    assert ensure_hash(first) != ensure_hash(second)
+    assert ensure_hash(NewEntry { kind: .Text, text: .Some("abc") }) !=
+        ensure_hash(NewEntry { kind: .RichText, text: .Some("abc") })
+}

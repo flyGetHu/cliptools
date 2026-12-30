@@ -16,8 +16,8 @@ LOCK = (ROOT / "package.lock").read_text()
 class AdapterTest(unittest.TestCase):
     def test_dependency_drift(self):
         paths = native_workspace.locked_paths(LOCK)
-        self.assertEqual(len(paths), 15)
-        self.assertTrue({"pkg/image", "pkg/jsonrpc", "pkg/mcp"} <= {path for _, path in paths})
+        self.assertEqual(len(paths), 16)
+        self.assertTrue({"pkg/html", "pkg/image", "pkg/jsonrpc", "pkg/mcp"} <= {path for _, path in paths})
         block = re.search(r"LockedDep\s*\{[^{}]*\}", LOCK)[0]
         for label, text in [
             ("missing", LOCK.replace(block, "")),

@@ -50,15 +50,3 @@ int64_t ct_upload_pick(uint8_t *name, uint64_t name_cap, uint8_t *data, uint64_t
     if (!GetOpenFileNameW(&dialog)) return CommDlgExtendedError() ? PICK_FAILED : PICK_CANCELLED;
     return snapshot(path, name, (int)name_cap, data, cap);
 }
-
-uint32_t ct_upload_boundary(uint8_t *out, uint64_t cap) {
-    GUID id;
-    if (!out || cap < 2 * sizeof(id) || FAILED(CoCreateGuid(&id))) return 0;
-    const uint8_t *bytes = (const uint8_t *)&id;
-    const char *hex = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof(id); ++i) {
-        out[2 * i] = hex[bytes[i] >> 4];
-        out[2 * i + 1] = hex[bytes[i] & 15];
-    }
-    return 2 * sizeof(id);
-}

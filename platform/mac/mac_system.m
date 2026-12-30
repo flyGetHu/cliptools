@@ -4,32 +4,11 @@
 #import "../win/cliptools_icon.h"
 #include <time.h>
 
-uint32_t ct_is_linux(void) { return 0; }
-uint32_t ct_is_macos(void) { return 1; }
-
-uint32_t ct_tick_ms(void) {
-    return (uint32_t)(clock_gettime_nsec_np(CLOCK_MONOTONIC) / NSEC_PER_MSEC);
-}
-
-uint64_t ct_epoch_ms(void) {
-    return clock_gettime_nsec_np(CLOCK_REALTIME) / NSEC_PER_MSEC;
-}
-
-uint64_t ct_format_local_time(uint64_t ms, uint8_t *out, uint64_t cap) {
-    time_t t = (time_t)(ms / 1000);
-    struct tm local;
-    char buf[32];
-    if (!localtime_r(&t, &local)) return 0;
-    size_t n = strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &local);
-    if (out && cap >= n) memcpy(out, buf, n);
-    return n;
-}
-
 static FILE *logFile;
 
 void ct_mac_event(const char *name) {
     if (!logFile) return;
-    fprintf(logFile, "%llu pid=%d %s\n", (unsigned long long)ct_epoch_ms(), getpid(), name);
+    fprintf(logFile, "%llu pid=%d %s\n", (unsigned long long)(clock_gettime_nsec_np(CLOCK_REALTIME) / NSEC_PER_MSEC), getpid(), name);
     fflush(logFile);
 }
 

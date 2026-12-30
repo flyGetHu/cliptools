@@ -3,7 +3,6 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <limits.h>
-#include <openssl/rand.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,30 +18,13 @@ extern uint64_t ct_library_lock(const uint8_t *, uint64_t);
 extern void ct_library_unlock(uint64_t);
 
 static uint64_t window, instance;
-uint32_t ct_is_linux(void) { return 1; }
-uint32_t ct_is_macos(void) { return 0; }
-uint32_t ct_has_arg(const uint8_t *arg, uint64_t len) {
-    FILE *f = fopen("/proc/self/cmdline", "re");
-    if (!f) return 0;
-    char *word = NULL;
-    size_t cap = 0;
-    ssize_t n;
-    bool found = false;
-    while ((n = getdelim(&word, &cap, 0, f)) > 0) {
-        if ((uint64_t)n == len + 1 && !memcmp(word, arg, len)) { found = true; break; }
-    }
-    free(word);
-    fclose(f);
-    return found;
-}
-
 uint64_t ct_app_path(uint8_t *out, uint64_t cap) {
     if (!out || !cap) return 0;
     ssize_t n = readlink("/proc/self/exe", (char *)out, cap);
     return n > 0 && (uint64_t)n < cap ? (uint64_t)n : 0;
 }
 
-uint32_t ct_single_instance(const uint8_t *path, uint64_t len) {
+uint32_t ct_single_instance(const uint8_t *path, uint64_t len, uint32_t) {
     if (!path || !len || len >= PATH_MAX || memchr(path, 0, len)) return 0;
     char file[PATH_MAX];
     int n = snprintf(file, sizeof file, "%.*s/http-window.lock", (int)len, path);
@@ -67,34 +49,6 @@ uint32_t ct_system_dark(void) {
 uint32_t ct_hotkey_code(const uint8_t *, uint64_t, uint32_t fallback) { return fallback; }
 uint64_t ct_clip_read_text(uint8_t *out, uint64_t cap) { return blood_ui_clipboard_read(window, out, cap); }
 uint32_t ct_clip_write_text(const uint8_t *data, uint64_t len) { return blood_ui_clipboard_write(window, data, len) != 0; }
-
-static uint64_t millis(clockid_t id) {
-    struct timespec t;
-    if (clock_gettime(id, &t)) return 0;
-    return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-uint32_t ct_tick_ms(void) { return (uint32_t)millis(CLOCK_MONOTONIC); }
-uint64_t ct_epoch_ms(void) { return millis(CLOCK_REALTIME); }
-uint64_t ct_format_local_time(uint64_t ms, uint8_t *out, uint64_t cap) {
-    time_t t = (time_t)(ms / 1000);
-    struct tm local;
-    char buf[32];
-    if (!localtime_r(&t, &local)) return 0;
-    size_t n = strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &local);
-    if (out && cap >= n) memcpy(out, buf, n);
-    return n;
-}
-
-uint32_t ct_upload_boundary(uint8_t *out, uint64_t cap) {
-    uint8_t bytes[16];
-    if (!out || cap < 32 || RAND_bytes(bytes, sizeof bytes) != 1) return 0;
-    const char *hex = "0123456789abcdef";
-    for (size_t i = 0; i < sizeof bytes; ++i) {
-        out[2*i] = hex[bytes[i] >> 4];
-        out[2*i+1] = hex[bytes[i] & 15];
-    }
-    return 32;
-}
 
 __attribute__((constructor)) static void private_files(void) { umask(0077); }
 uint32_t ct_clip_capture_blocked(void) { return 1; }

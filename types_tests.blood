@@ -39,16 +39,6 @@ test "png dimensions read IHDR width and height" {
     assert dims.1 == 180u32
 }
 
-test "hash_parts separates fields and kinds" {
-    let a: Vec<Vec<u8>> = [std.bytes.of_str("ab"), std.bytes.of_str("c")]
-    let b: Vec<Vec<u8>> = [std.bytes.of_str("a"), std.bytes.of_str("bc")]
-    let h1 = cliptools.hash_parts(.Text, a)
-    let h2 = cliptools.hash_parts(.Text, b)
-    assert h1 != h2
-    let h3 = cliptools.hash_parts(.Image, [std.bytes.of_str("ab"), std.bytes.of_str("c")])
-    assert h1 != h3
-}
-
 test "history privacy flag accepts windows dword and string zero" {
     let dword_zero: [u8] = [0u8, 0u8, 0u8, 0u8]
     assert excludes_history(dword_zero)

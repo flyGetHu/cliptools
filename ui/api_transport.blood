@@ -5,7 +5,7 @@ priv const HTTP_FAILED: i32 = 3i32
 priv const SWITCHED: u32 = 101u32
 priv const WS_LOG_LIMIT: u64 = 1048576u64
 
-priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs { std.sys.Fs, cliptools.Platform } {
+priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs { std.sys.Clock, std.sys.Fs, cliptools.Platform } {
     let now = cliptools.epoch_ms()
     let saved_at = cliptools.format_local_time(now)
     if s.http_store.path.is_empty() { open_http_history(mut s) }
@@ -18,7 +18,7 @@ priv fn record_template(mut s: State, request: cliptools.http.HttpRequest) needs
     }
 }
 
-priv fn send_request(mut s: State) needs { std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpError } {
+priv fn send_request(mut s: State) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, cliptools.Platform } fails { cliptools.http.HttpError } {
     let template = http_request_from_state(s)
     if !cliptools.http.valid_expect_status(template.method, s.api.expect_status.trim()) {
         fail cliptools.http.HttpError { message: "预期状态码无效，请检查「测试」" }
@@ -133,7 +133,7 @@ priv fn socket_effects(mut s: State) -> bool needs { cliptools.Platform } {
     changed
 }
 
-priv fn transport_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
+priv fn transport_effects(mut s: State) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs, cliptools.Platform } {
     let changed = false
     if s.api.pick_file {
         s.api.pick_file = false

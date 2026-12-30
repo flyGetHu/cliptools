@@ -49,3 +49,21 @@ test "multipart includes framing and fields in the 4 MiB request limit" {
     let more = [Pair.new("k", "v")]
     assert (try { let _ = multipart_body("mark", more, "file", file)?; false } catch { HttpError { .. } => true })
 }
+
+test "multipart boundaries use 16 random bytes as lowercase hex" {
+    provide { std.sys.Random.Live } {
+        let first = upload_boundary()?
+        assert first.starts_with("----cliptools") && first.len == 45u64
+        assert std.enc.is_lower_hex(first[13u64..first.len])
+        assert first != upload_boundary()?
+    }
+}
+
+test "form decoding keeps malformed escapes and curl retains JS punctuation" {
+    assert form_encode("a +中*~") == "a+%2B%E4%B8%AD*%7E"
+    assert decode_form("%z+%2B%FF%") == "%z +�%"
+    assert encode_uri_component("!'()* /") == "!'()*%20%2F"
+    assert base64_encode("a") == "YQ=="
+    assert base64_encode("ab") == "YWI="
+    assert base64_encode([251u8,255,255]) == "+///"
+}

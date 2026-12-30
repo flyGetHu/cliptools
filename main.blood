@@ -3,12 +3,13 @@ namespace cliptools
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         provide { cliptools.Platform } {
-            if cliptools.has_arg("--vault") || cliptools.has_arg("--vault-mcp") || cliptools.has_arg("--vault-host") ||
-                cliptools.has_arg("env") || cliptools.has_arg("run") { return 1u8 }
-            if cliptools.has_arg("--mcp") {
+            let args = std.os.args()
+            if args.contains("--vault") || args.contains("--vault-mcp") || args.contains("--vault-host") ||
+                args.contains("env") || args.contains("run") { return 1u8 }
+            if args.contains("--mcp") {
                 return cliptools.mcp.run(cliptools.ui.data_directory())
             }
-            cliptools.ui.run()
+            cliptools.ui.run(args)
         }
     }
 }

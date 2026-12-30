@@ -64,10 +64,7 @@ priv fn inspect_diff(before: str, after: str) -> str {
 }
 
 priv fn text_difference(before: str, after: str) -> str {
-    let i = 0u64
-    let a = std.bytes.of_str(before)
-    let b = std.bytes.of_str(after)
-    while i < before.len && i < after.len && a[i] == b[i] { i += 1u64 }
+    let i = std.bytes.common_prefix_len(before, after)
     let start = std.num.min(ui.doc.snap(before, i, .Before), ui.doc.snap(after, i, .Before))
     let old = one_line(before[start..before.len], 180u64)
     let new = one_line(after[start..after.len], 180u64)
@@ -75,14 +72,10 @@ priv fn text_difference(before: str, after: str) -> str {
 }
 
 priv fn binary_prefix(bytes: [u8]) -> str {
-    let digits = "0123456789ABCDEF"
     let text = "十六进制预览（最多 256 字节）\n"
     for i in 0u64..std.num.min(bytes.len, 256u64) {
-        let hi = bytes[i].to_u64() / 16u64
-        let lo = bytes[i].to_u64() % 16u64
         if i % 16u64 == 0u64 { text.push("\n") }
-        text.push(digits[hi..hi + 1u64])
-        text.push(digits[lo..lo + 1u64])
+        std.text.push_hex_u64_upper(mut text, bytes[i].to_u64(), 2u64)
         text.push("  ")
     }
     text

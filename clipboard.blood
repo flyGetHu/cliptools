@@ -14,35 +14,25 @@ pub fn poll_clipboard(mut sequence: u32) -> Option<NewEntry> needs { cliptools.P
     entry
 }
 
+priv fn captured(move entry: NewEntry) -> Option<NewEntry> {
+    entry.content_hash = ensure_hash(entry)
+    .Some(entry)
+}
+
 /// Reads the current clipboard into a history record, or None when concealed or unsupported.
 pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Platform } {
     if clip_is_concealed() { return .None }
     let source = foreground_source()
     let files = clipboard_files()
     if files.len() != 0u64 {
-        let joined = std.bytes.Bytes.new()
-        let i = 0u64
-        while i < files.len() {
-            if i > 0u64 { joined.push_byte(0u8) }
-            joined.push_str(files[i])
-            i += 1u64
-        }
-        let parts: Vec<Vec<u8>> = [joined.into_vec()]
-        return .Some(NewEntry {
-            kind: .Files
-            files
-            source
-            content_hash: hash_parts(.Files, parts)
-        })
+        return captured(NewEntry { kind: .Files, files, source })
     }
     let png = clipboard_png()
     if png.len() != 0u64 {
-        let parts: Vec<Vec<u8>> = [png.clone()]
         let dims = png_dimensions(png.view_of())
-        return .Some(NewEntry {
+        return captured(NewEntry {
             kind: .Image
             image_png: .Some(png)
-            content_hash: hash_parts(.Image, parts)
             image_width: dims.0
             image_height: dims.1
             source
@@ -63,18 +53,13 @@ pub fn read_clipboard_entry() -> Option<NewEntry> needs { cliptools.Platform } {
     }
     let has_rich = html is .Some(_) || rtf is .Some(_)
     let kind = if has_rich { EntryKind.RichText } else { EntryKind.Text }
-    let parts: Vec<Vec<u8>> = []
-    if text.len() > 0u64 { parts.push(std.bytes.of_str(text)) }
-    if html is .Some(h) { parts.push(std.bytes.of_str(h)) }
-    if rtf is .Some(r) { parts.push(std.bytes.of_str(r)) }
     let text_opt: Option<str> = if text.len() > 0u64 { .Some(text) } else { .None }
-    .Some(NewEntry {
+    captured(NewEntry {
         kind
         text: text_opt
         html
         rtf
         source
-        content_hash: hash_parts(kind, parts)
     })
 }
 

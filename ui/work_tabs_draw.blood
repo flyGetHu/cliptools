@@ -16,7 +16,7 @@ priv fn request_caption(path: str, url: str, index: u64, method: str, dirty: boo
     let tab = TabCaption { method: method.clone(), name: "未命名 ${index + 1u64}", dirty }
     if cliptools.http.starts_curl_command(url) { return tab }
     let stop = std.num.min(url.find("?") ?? url.len, url.find("#") ?? url.len)
-    let clean = url[0u64..stop]
+    let clean = url[0u64..stop].clone()
     let leaf = file_basename(clean)
     if !leaf.is_empty() && !leaf.contains("@") && !leaf.ends_with(":") {
         tab.name = one_line(leaf, leaf.len)

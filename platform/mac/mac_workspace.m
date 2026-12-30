@@ -38,15 +38,6 @@ static os_unfair_lock inboxLock = OS_UNFAIR_LOCK_INIT;
 static bool activatePending, closePending;
 static NSMutableData *incoming;
 
-uint32_t ct_has_arg(const uint8_t *arg, uint64_t len) {
-    if (!arg || !len) return 0;
-    char **args = *_NSGetArgv();
-    for (int i = 1; i < *_NSGetArgc(); ++i) {
-        if (strlen(args[i]) == len && !memcmp(args[i], arg, len)) return 1;
-    }
-    return 0;
-}
-
 static uint64_t now_ms(void) {
     return clock_gettime_nsec_np(CLOCK_MONOTONIC) / NSEC_PER_MSEC;
 }
@@ -207,14 +198,13 @@ static void accept_messages(int socketFd) {
     }
 }
 
-uint32_t ct_single_instance(const uint8_t *key, uint64_t len) {
+uint32_t ct_single_instance(const uint8_t *key, uint64_t len, uint32_t workspace) {
     if (instanceLock >= 0) return 1;
     if (!key || !len || len >= PATH_MAX || memchr(key, 0, len)) return 0;
     @autoreleasepool {
         if (!init_endpoints(ct_string(key, len))) return 0;
     }
-    static const uint8_t flag[] = "--http-window";
-    role = ct_has_arg(flag, sizeof flag - 1) ? Workspace : Launcher;
+    role = workspace ? Workspace : Launcher;
     Endpoint *ep = &endpoints[role];
     int lockFd = -1;
     struct stat info;

@@ -411,12 +411,13 @@ priv fn draw_title(mut v: ui.View<Msg>, label: str, query: str, t: ui.Theme, dar
 }
 
 pub fn file_basename(path: str) -> str {
-    let start = 0u64
-    for i in 0u64..path.len {
-        let ch = path.byte(i)
-        if ch == 92u8 || ch == 47u8 { start = i + 1u64 }
-    }
-    path[start..path.len].clone()
+    // Clipboard lists can contain paths copied from either platform.
+    if path.ends_with("/") || path.ends_with("\\") { return "" }
+    let flavor = if path.contains("\\") { std.path.PathFlavor.Windows } else { std.path.PathFlavor.Posix }
+    if std.path.file_name_view_in(flavor, path) is .Some(name) { return name.to_owned() }
+    if path.ends_with("/..") || path.ends_with("\\..") { return ".." }
+    if path.ends_with("/.") || path.ends_with("\\.") { return "." }
+    path.clone()
 }
 
 priv fn entry_summary(entry: cliptools.ClipboardEntry) -> str {

@@ -35,7 +35,7 @@ pub struct HttpWorkDraft {
 }
 
 priv fn write_draft(path: str, text: str) needs { std.sys.Fs } fails { DraftError } {
-    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } catch { std.sys.IoError { .. } =>
+    try { std.sys.Fs.write_atomic(path, text)? } catch { std.sys.IoError { .. } =>
         fail DraftError { message: "写入草稿文件失败" }
     }
 }

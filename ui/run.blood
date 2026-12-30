@@ -46,18 +46,18 @@ pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     }
 }
 
-pub fn data_directory() -> str needs { std.sys.Env, cliptools.Platform } {
+pub fn data_directory() -> str needs { std.sys.Env } {
     let custom = std.sys.Env.var("CLIPTOOLS_DATA_DIR")
     if custom is .Some(path) && path.len > 0u64 {
         return path
     }
-    if cliptools.Platform.is_linux() != 0u32 {
+    if std.os.target() is .Linux {
         let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
         let home = std.sys.Env.var("HOME") ?? "."
         let dir = if base.starts_with("/") { base } else { std.path.join(home, ".local/share") }
         return std.path.join(dir, "com.flygethu.cliptools")
     }
-    if cliptools.Platform.is_macos() != 0u32 {
+    if std.os.target() is .MacOs {
         let home = std.sys.Env.var("HOME") ?? "."
         return std.path.join(home, "Library/Application Support/com.flygethu.cliptools/native")
     }
@@ -68,23 +68,23 @@ pub fn data_directory() -> str needs { std.sys.Env, cliptools.Platform } {
     std.path.join(base, "com.flygethu.cliptools")
 }
 
-pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Platform } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Platform } {
     let data_dir = data_directory()
-    if cliptools.Platform.is_linux() != 0u32 {
+    if std.os.target() is .Linux {
         try { std.sys.Fs.make_dir_all(data_dir)? } catch { std.sys.IoError { .. } => return 1u8 }
     }
-    if !cliptools.single_instance(data_dir) {
+    let linux = std.os.target() is .Linux
+    let workspace = linux || args.contains("--http-window")
+    if !cliptools.single_instance(data_dir, workspace) {
         return 0u8
     }
-    let linux = cliptools.Platform.is_linux() != 0u32
-    let workspace = linux || cliptools.has_arg("--http-window")
     let log_dir = if workspace { std.path.join(data_dir, "http-window") } else { data_dir.clone() }
-    cliptools.Platform.log_start(std.bytes.of_str(log_dir))
+    cliptools.Platform.log_start(log_dir)
     defer cliptools.Platform.workspace_close()
     defer cliptools.Platform.log_stop()
-    cliptools.Platform.panel_size_init(std.bytes.of_str(data_dir))
-    let _ = cliptools.Platform.fonts_prepare(std.bytes.of_str(data_dir))
-    let macos = cliptools.Platform.is_macos() != 0u32
+    cliptools.Platform.panel_size_init(data_dir)
+    let _ = cliptools.Platform.fonts_prepare(data_dir)
+    let macos = std.os.target() is .MacOs
     let settings = cliptools.SettingsStore.open(data_dir, macos)
     let state = new_state(cliptools.Store {}, move settings)
     state.macos = macos
@@ -110,7 +110,7 @@ pub fn run() -> u8 needs { std.sys.Fs, std.sys.Env, ui.WindowHost, cliptools.Pla
         // Refresh the registered command path after updates/moves.
         let _ = cliptools.autostart_set(true)
     }
-    let background_launch = cliptools.has_arg("--autostart")
+    let background_launch = args.contains("--autostart")
     state.visible = !background_launch
     state.focus_pending = !background_launch
     log_event(if background_launch { .Background } else { .Launch })
@@ -286,7 +286,7 @@ priv fn tray_feature(command: i32) -> Option<u64> {
 }
 
 /// Executes state-owned intents against OS services. Returns true when state changed visibly.
-pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Fs, ui.WindowHost, cliptools.Platform } {
+pub fn side_effects(mut s: State, handle: u64) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs, ui.WindowHost, cliptools.Platform } {
     let changed = false
 
     if s.panel_size_reset {

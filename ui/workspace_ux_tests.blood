@@ -67,7 +67,7 @@ test "analysis navigates escaped paths and compares without resending or changin
 }
 
 test "workspace timing sample on synthetic data" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, cliptools.Platform } {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, cliptools.Platform } {
         let path = std.sys.Env.var("CLIPTOOLS_BENCHMARK_FILE") ?? return
         let s = State { workspace: true, feature: FEATURE_HTTP }
         s.http_url = "https://example.test/a"
@@ -105,7 +105,7 @@ test "preview isolates shortcuts and JSON navigation from the native editor" {
 }
 
 test "directory rules round-trip in the protected library" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
+    provide { std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, cliptools.Platform } {
         let tmp = std.r#test.TempDir.with_prefix("cliptools-scoped")?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = std.r#test.TempDir.path(tmp).clone()

@@ -12,7 +12,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOOD_COMMIT = "c3b7430d145ebedb7248e0b92a86780d14c8c211"
-LOCKED = {"abi", "color", "gpu", "image", "jsonrpc", "mcp", "motion", "ui", "ui.app", "ui.authority",
+LOCKED = {"abi", "color", "gpu", "html", "image", "jsonrpc", "mcp", "motion", "ui", "ui.app", "ui.authority",
           "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
 
 
@@ -95,7 +95,7 @@ def prepare(work, platform_dir):
     from scripts.dependencies import toolchain_pin
     pin = f'    toolchain: "{toolchain_pin(ROOT)}"'
     replace(package, pin + "\n", "")
-    replace(package, ', source: .Blood', '', count=9)
+    replace(package, ', source: .Blood', '', count=10)
     replace(package, ', allow_callbacks: ["blood_ui_live_relayout_cb"]', '')
     packages = ", ".join(f'"{member}"' for member in members)
     workspace = 'Workspace {\n' + pin + '\n    members: [' + packages + '] }\n'

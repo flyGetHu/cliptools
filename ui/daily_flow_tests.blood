@@ -371,3 +371,10 @@ test "preview boundaries keep whole graphemes in both character and byte budgets
         assert cliptools.excerpt(text, cluster.len + 1u64, 1u64, 1u64) == "…${cluster}…"
     }
 }
+
+test "captions handle foreign paths and trailing separators" {
+    assert file_basename("C:\\用户\\hello.png") == "hello.png"
+    assert file_basename("/tmp/文件.txt") == "文件.txt"
+    assert file_basename("https://example.test/a/").is_empty()
+    assert file_basename("C:\\").is_empty()
+}
