@@ -4,7 +4,7 @@
 #undef win_publish_image
 #include <assert.h>
 
-const wchar_t *ct_workspace_init(uint64_t key) { (void)key; return NULL; }
+const wchar_t *ct_workspace_init(uint64_t key, uint32_t http_window) { (void)key; (void)http_window; return NULL; }
 void ct_workspace_allow_foreground(void) {}
 void ct_workspace_pump(BOOL active) { (void)active; }
 BOOL ct_is_workspace(void) { return FALSE; }

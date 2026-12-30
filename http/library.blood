@@ -213,7 +213,7 @@ pub fn save_library(data_dir: str, mut library: Library) needs { std.sys.Fs, cli
     if lock == 0u64 { fail HttpStoreError { message: "无法锁定项目库，请检查权限或稍后重试" } }
     defer cliptools.Platform.library_unlock(lock)
     let previous = read_http_file(path)?
-    let revision = if previous is .Some(old) { cliptools.xxhash64(std.bytes.of_str(old)) } else { 0u64 }
+    let revision = if previous is .Some(old) { cliptools.xxhash64(old) } else { 0u64 }
     if revision != library.revision {
         fail HttpStoreError { message: "项目库已更新，请刷新后重试" }
     }

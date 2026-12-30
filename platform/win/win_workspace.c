@@ -6,7 +6,6 @@
 #include <string.h>
 #include <wchar.h>
 
-extern uint32_t ct_has_arg(const uint8_t *arg, uint64_t len);
 extern void ct_log_event(const uint8_t *name, uint64_t len);
 extern void ct_workspace_import_unconfirmed(void);
 
@@ -24,9 +23,8 @@ static BYTE *outgoing;
 static DWORD outgoing_len;
 static BOOL check_import;
 
-const wchar_t *ct_workspace_init(uint64_t key) {
-    static const uint8_t flag[] = "--http-window";
-    workspace = ct_has_arg(flag, sizeof(flag) - 1) != 0;
+const wchar_t *ct_workspace_init(uint64_t key, uint32_t http_window) {
+    workspace = http_window != 0;
     swprintf_s(activation, ARRAYSIZE(activation), L"Local\\cliptools_http_activate_%016llx", key);
     swprintf_s(launcher, ARRAYSIZE(launcher), L"Local\\cliptools_launcher_%016llx", key);
     DWORD session = 0;

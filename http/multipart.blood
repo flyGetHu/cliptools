@@ -10,7 +10,7 @@ pub struct Upload {
 priv const PICK_CANCELLED: i64 = 0i64
 priv const PICK_TOO_LARGE: i64 = -2i64
 priv const NAME_CAP: u64 = 1024u64
-priv const BOUNDARY_BYTES: u64 = 32u64
+priv const BOUNDARY_BYTES: u64 = 16u64
 
 pub fn pick_file() -> Option<Upload> needs { cliptools.Platform } fails { HttpError } {
     let name = std.bytes.Bytes.zeroed(NAME_CAP)
@@ -69,13 +69,16 @@ priv fn multipart_body(boundary: str, fields: [Pair], field_name: str, upload: U
     std.bytes.Bytes.into_vec(move body)
 }
 
-pub fn start_multipart(req: BuiltRequest, fields: [Pair], field_name: str, upload: Upload) -> bool needs { cliptools.Platform } fails { HttpError } {
-    let id = std.bytes.Bytes.zeroed(BOUNDARY_BYTES)
-    let dst: [u8] = id.slice_mut(0u64, BOUNDARY_BYTES)
-    if cliptools.Platform.upload_boundary(mut dst).to_u64() != BOUNDARY_BYTES {
+priv fn upload_boundary() -> str needs { std.sys.Random } fails { HttpError } {
+    let bytes = try { std.sys.Random.bytes(BOUNDARY_BYTES)? } catch { std.os.Errno { .. } =>
         fail HttpError { message: "无法生成表单分隔符，请重试" }
     }
-    let boundary = "----cliptools${id.into_str_lossy()}"
+    if bytes.len() != BOUNDARY_BYTES { fail HttpError { message: "无法生成表单分隔符，请重试" } }
+    "----cliptools${std.enc.hex_str(bytes.view_of())}"
+}
+
+pub fn start_multipart(req: BuiltRequest, fields: [Pair], field_name: str, upload: Upload) -> bool needs { std.sys.Random, cliptools.Platform } fails { HttpError } {
+    let boundary = upload_boundary()?
     let body = multipart_body(boundary, fields, field_name, upload)?
     let headers = "${req.headers_blob}Content-Type: multipart/form-data; boundary=$boundary\r\n"
     start_payload(req, headers, body, true)

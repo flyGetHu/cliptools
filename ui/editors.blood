@@ -60,7 +60,7 @@ pub fn Editors.read_input(mut panes: Editors, mut s: State) -> bool needs { clip
 
 priv fn reveal_change(index: u32, text: str, path: str) needs { cliptools.Platform } fails { cliptools.json.Error } {
     let at = cliptools.json.diff_offset(text, path)?
-    cliptools.Platform.editor_reveal(index, std.bytes.of_str(text[0u64..at]))
+    cliptools.Platform.editor_reveal(index, text[0u64..at])
 }
 
 priv fn reveal_diff(mut s: State) needs { cliptools.Platform } {
@@ -80,7 +80,7 @@ priv fn show_editor(index: u32, box: Option<ui.Rect>, text: str, mut last: Optio
             let ok = cliptools.Platform.editor_show(index, r.x, r.y, r.w, r.h, if focus { 1u32 } else { 0u32 })
             if ok == 0u32 { return false }
             if last is .Some(prev) && prev == text { return true }
-            cliptools.Platform.editor_set(index, if last is .None { 1u32 } else { 0u32 }, std.bytes.of_str(text))
+            cliptools.Platform.editor_set(index, if last is .None { 1u32 } else { 0u32 }, text)
             last = .Some(text.clone())
             return true
         }
@@ -159,7 +159,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             } else { false }
             if shown && s.text_find_next {
                 s.text_find_next = false
-                let found = cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.text_find_text)) != 0u32
+                let found = cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, s.text_find_text) != 0u32
                 // List search can match just the source application.
                 s.text_find_miss = s.text_find_open && !found
                 if !s.text_find_open && !found { s.text_find_text = "" }
@@ -241,11 +241,11 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 s.focus_body = false
                 if s.body_error != panes.body_error {
                     panes.body_error = s.body_error.clone()
-                    cliptools.Platform.editor_error(cliptools.BODY_EDITOR, std.bytes.of_str(panes.body_error))
+                    cliptools.Platform.editor_error(cliptools.BODY_EDITOR, panes.body_error)
                 }
                 if s.body_find_next {
                     s.body_find_next = false
-                    let found = cliptools.Platform.editor_find(cliptools.BODY_EDITOR, std.bytes.of_str(s.body_find_text)) != 0u32
+                    let found = cliptools.Platform.editor_find(cliptools.BODY_EDITOR, s.body_find_text) != 0u32
                     s.body_find_miss = !found
                     changed = true
                 }
@@ -271,7 +271,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                     }
                     if s.json_diff_error != panes.diff_error {
                         panes.diff_error = s.json_diff_error.clone()
-                        cliptools.Platform.editor_error(cliptools.DIFF_EDITOR, std.bytes.of_str(panes.diff_error))
+                        cliptools.Platform.editor_error(cliptools.DIFF_EDITOR, panes.diff_error)
                     }
                 }
             } else {
@@ -296,11 +296,11 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 if !s.finding { s.focus_field_ticks = 0u64 }
                 if s.json_error != panes.source.error {
                     panes.source.error = s.json_error.clone()
-                    cliptools.Platform.editor_error(panes.source.slot, std.bytes.of_str(panes.source.error))
+                    cliptools.Platform.editor_error(panes.source.slot, panes.source.error)
                 }
                 if s.find_next {
                     s.find_next = false
-                    let found = cliptools.Platform.editor_find(panes.source.slot, std.bytes.of_str(s.find_text)) != 0u32
+                    let found = cliptools.Platform.editor_find(panes.source.slot, s.find_text) != 0u32
                     s.find_miss = !found
                     changed = true
                 }
@@ -335,8 +335,8 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
             } else { cliptools.Platform.editor_hide(cliptools.PREVIEW_EDITOR) }
             if s.http_response is .Some(_) && s.feature == FEATURE_HTTP && s.resp_find_next {
                 s.resp_find_next = false
-                let found = if s.backwards { cliptools.Platform.editor_previous(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32 }
-                    else { cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, std.bytes.of_str(s.resp_find_text)) != 0u32 }
+                let found = if s.backwards { cliptools.Platform.editor_previous(cliptools.PREVIEW_EDITOR, s.resp_find_text) != 0u32 }
+                    else { cliptools.Platform.editor_find(cliptools.PREVIEW_EDITOR, s.resp_find_text) != 0u32 }
                 s.resp_find_miss = !found
                 changed = true
             }

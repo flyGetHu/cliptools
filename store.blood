@@ -192,19 +192,7 @@ priv fn is_newer(a: ClipboardEntry, b: ClipboardEntry) -> bool {
 }
 
 priv fn sort_entries(mut entries: Vec<ClipboardEntry>) {
-    let i = 1u64
-    while i < entries.len() {
-        let j = i
-        while j > 0u64 {
-            if is_newer(entries[j], entries[j - 1u64]) {
-                entries.swap(j, j - 1u64)
-                j -= 1u64
-            } else {
-                break
-            }
-        }
-        i += 1u64
-    }
+    entries.sort_by(|a, b| if is_newer(a, b) { .Less } else if is_newer(b, a) { .Greater } else { .Equal })
 }
 
 priv fn insert_sorted(mut entries: Vec<ClipboardEntry>, entry: ClipboardEntry) {
@@ -277,24 +265,21 @@ priv fn persist(store: Store) needs { std.sys.Fs } fails { StoreError } {
 
 priv fn ensure_hash(entry: NewEntry) -> str {
     if entry.content_hash.len > 0u64 { return entry.content_hash.clone() }
-    let parts: Vec<Vec<u8>> = []
+    let h = entry_hash_start(entry.kind)
     if entry.kind is .Files {
-        let joined = ""
-        let i = 0u64
-        while i < entry.files.len() {
-            if i > 0u64 { joined.push("\u{0}") }
-            joined.push(entry.files[i])
-            i += 1u64
+        for i in 0u64..entry.files.len() {
+            if i > 0u64 { h.update([0u8]) }
+            h.update(entry.files[i])
         }
-        parts.push(std.bytes.of_str(joined))
+        h.update([255u8])
     } else if entry.kind is .Image {
-        if entry.image_png is .Some(png) { parts.push(png.clone()) }
+        if entry.image_png is .Some(png) { hash_part(mut h, png.view_of()) }
     } else {
-        if entry.text is .Some(t) { parts.push(std.bytes.of_str(t)) }
-        if entry.html is .Some(h) { parts.push(std.bytes.of_str(h)) }
-        if entry.rtf is .Some(r) { parts.push(std.bytes.of_str(r)) }
+        if entry.text is .Some(t) { hash_part(mut h, t) }
+        if entry.html is .Some(html) { hash_part(mut h, html) }
+        if entry.rtf is .Some(rtf) { hash_part(mut h, rtf) }
     }
-    hash_parts(entry.kind, parts)
+    std.text.fmt_hex_u64(h.finish(), 16u64)
 }
 
 priv fn delete_blob_if_owned(store: Store, path: str) needs { std.sys.Fs } {

@@ -285,7 +285,7 @@ JSON 和 API 草稿会在编辑后自动保存。主文件写入失败时会提�
 
 ```text
 package.cmd              Windows 构建、便携包及安装包入口
-package.blood            依赖、FFI 链接配置（ui / motion / ui.doc / image / jsonrpc / mcp 和 ct_* 原生适配层）
+package.blood            依赖、FFI 链接配置（ui / motion / ui.doc / image / html / jsonrpc / mcp 和 ct_* 原生适配层）
 main.blood               提供 Host / WindowHost / Platform，按 --mcp 选择本机服务或 ui.run
 types.blood              数据类型、HTML→文本、xxHash64、内容指纹
 settings.blood           设置读写（settings.json，当前格式，原子写入）

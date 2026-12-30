@@ -30,7 +30,7 @@ priv fn string_field(value: cliptools.json.Value, key: str) -> Option<str> {
     cliptools.http.str_of(value.object_get(key) ?? return .None)
 }
 
-priv fn handle(mut phase: Phase, data_dir: str, line: str) -> str needs { std.sys.Fs, cliptools.Platform } {
+priv fn handle(mut phase: Phase, data_dir: str, line: str) -> str needs { std.sys.Clock, std.sys.Fs, cliptools.Platform } {
     let message = try { jsonrpc.parse_message(line)? } catch { jsonrpc.Error { kind, .. } => {
             if kind is .ParseError { return rpc_error("null", PARSE_ERROR, "Invalid JSON") }
             return rpc_error("null", INVALID_REQUEST, "Invalid JSON-RPC request")
@@ -80,7 +80,7 @@ priv fn handle(mut phase: Phase, data_dir: str, line: str) -> str needs { std.sy
     } catch { cliptools.http.HttpStoreError { message: reason } => tool_result(id, reason, true) }
 }
 
-priv fn serve(data_dir: str) needs { std.sys.Fs, std.sys.Stdio, cliptools.Platform } fails { std.sys.IoError } {
+priv fn serve(data_dir: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, cliptools.Platform } fails { std.sys.IoError } {
     let phase = Phase.Initial
     let chunk = std.bytes.Bytes.new()
     let pending = std.bytes.Bytes.new()
@@ -116,7 +116,7 @@ priv fn serve(data_dir: str) needs { std.sys.Fs, std.sys.Stdio, cliptools.Platfo
     }
 }
 
-pub fn run(data_dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, cliptools.Platform } {
+pub fn run(data_dir: str) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, cliptools.Platform } {
     try {
         serve(data_dir)?
         0u8

@@ -285,19 +285,7 @@ priv fn is_newer(a: HttpHistoryEntry, b: HttpHistoryEntry) -> bool {
 }
 
 priv fn sort_entries(mut entries: Vec<HttpHistoryEntry>) {
-    let i = 1u64
-    while i < entries.len() {
-        let j = i
-        while j > 0u64 {
-            if is_newer(entries[j], entries[j - 1u64]) {
-                entries.swap(j, j - 1u64)
-                j -= 1u64
-            } else {
-                break
-            }
-        }
-        i += 1u64
-    }
+    entries.sort_by(|a, b| if is_newer(a, b) { .Less } else if is_newer(b, a) { .Greater } else { .Equal })
 }
 
 priv fn trim_history(mut store: HttpStore, limit: i64) -> Vec<HttpHistoryEntry> {
@@ -327,7 +315,7 @@ priv fn persist(store: HttpStore) needs { std.sys.Fs, cliptools.Platform } fails
     }
     out.push("]}\n")
     let protected = protect_http_document(out)?
-    try { std.sys.Fs.write_atomic(store.path, std.bytes.of_str(protected))? } catch { std.sys.IoError { .. } =>
+    try { std.sys.Fs.write_atomic(store.path, protected)? } catch { std.sys.IoError { .. } =>
         fail HttpStoreError { message: "写入 HTTP 历史文件失败" }
     }
 }

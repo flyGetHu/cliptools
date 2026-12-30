@@ -84,7 +84,7 @@ static void test_http(void) {
 }
 
 static void test_files(NSString *tmp) {
-    uint8_t name[256], bytes[256], boundary[32];
+    uint8_t name[256], bytes[256];
     NSURL *file = [NSURL fileURLWithPath:[tmp stringByAppendingPathComponent:@"文件 snapshot.bin"]];
     NSData *data = [NSData dataWithBytes:"a\0b\xff" length:4];
     assert(save_response(file, data));
@@ -92,7 +92,6 @@ static void test_files(NSString *tmp) {
     int64_t packed = snapshot(file, name, sizeof(name), bytes, sizeof(bytes));
     assert(packed > 0 && (uint32_t)packed == 4 && !memcmp(bytes, data.bytes, 4));
     assert([transport_string(name, packed >> 32) isEqualToString:file.lastPathComponent]);
-    assert(ct_upload_boundary(boundary, sizeof(boundary)) == sizeof(boundary));
     assert([response_name(data) isEqualToString:@"response.bin"]);
     start(@"POST", [server stringByAppendingString:@"/upload"], @"Content-Type: application/octet-stream\r\n",
           [NSData dataWithBytes:bytes length:(uint32_t)packed], YES);

@@ -16,7 +16,7 @@ priv fn is_ws(b: u8) -> bool {
 }
 
 priv fn is_word_byte(b: u8) -> bool {
-    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+    std.text.is_ascii_alnum(b) || b == 95u8
 }
 
 priv fn eq_ignore_ascii(a: str, b: str) -> bool {
@@ -276,12 +276,8 @@ priv fn strip_dashes(token: str) -> str {
 }
 
 priv fn split_once(text: str, sep: str) -> (str, bool, str) {
-    let pos = text.find(sep) ?? text.len()
-    if pos < text.len() {
-        (text[0u64..pos].clone(), true, text[pos + sep.len()..text.len()].clone())
-    } else {
-        (text.clone(), false, "")
-    }
+    let pair = std.text.split_once(text, sep) ?? return (text.clone(), false, "")
+    (pair.before, true, pair.after)
 }
 
 priv fn split_hash2(url: str) -> (str, Option<str>) {

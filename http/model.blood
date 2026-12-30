@@ -99,21 +99,13 @@ pub fn encode_url(url: str) -> str {
     out
 }
 
-priv fn is_alpha(b: u8) -> bool {
-    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
-}
-
-priv fn is_alnum(b: u8) -> bool {
-    is_alpha(b) || (b >= 48u8 && b <= 57u8)
-}
-
 /// Matches JS /^[a-z][\w+.-]*:\/\//i.
 priv fn has_scheme(value: str) -> bool {
-    if value.len == 0u64 || !is_alpha(value.byte(0)) { return false }
+    if value.len == 0u64 || !std.text.is_ascii_alpha(value.byte(0)) { return false }
     let i: u64 = 1u64
     while i < value.len {
         let b = value.byte(i)
-        if is_alnum(b) || b == 43u8 || b == 46u8 || b == 45u8 {
+        if std.text.is_ascii_alnum(b) || b == 43u8 || b == 46u8 || b == 45u8 {
             i += 1u64
         } else {
             break
@@ -130,19 +122,16 @@ pub fn scheme_lower(value: str) -> str {
 }
 
 pub fn push_percent(mut out: str, b: u8) {
-    let hex = "0123456789ABCDEF"
-    let hi = (b >> 4u8).to_u64()
-    let lo = (b & 15u8).to_u64()
     out.push("%")
-    out.push(hex[hi..hi + 1u64])
-    out.push(hex[lo..lo + 1u64])
+    std.text.push_hex_u64_upper(mut out, b.to_u64(), 2u64)
 }
 
 /// encodeURIComponent semantics (UTF-8 percent encoding, RFC 3986 unreserved plus ! ~ * ' ( )).
 pub fn encode_uri_component(value: str) -> str {
     let out = ""
-    for b in std.bytes.of_str(value) {
-        let allowed = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+    let bytes: [u8] = value
+    for b in bytes {
+        let allowed = std.text.is_ascii_alnum(b)
             || b == 45u8 || b == 95u8 || b == 46u8 || b == 33u8 || b == 126u8 || b == 42u8
             || b == 39u8 || b == 40u8 || b == 41u8
         if allowed && b < 128u8 {
@@ -157,56 +146,14 @@ pub fn encode_uri_component(value: str) -> str {
 /// URLSearchParams serialization (space as '+', unreserved * - . _ plus alphanumerics).
 pub fn form_encode(value: str) -> str {
     let out = ""
-    for b in std.bytes.of_str(value) {
-        if b == 32u8 {
-            out.push("+")
-        } else if (b < 128u8) && ((b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 42u8 || b == 45u8 || b == 46u8 || b == 95u8) {
-            out.push_byte(b)
-        } else {
-            push_percent(mut out, b)
-        }
-    }
+    std.url.encode_form(mut out, value)
     out
 }
 
-priv fn hex_val(b: u8) -> Option<u8> {
-    if b >= 48u8 && b <= 57u8 { .Some(b - 48u8) }
-    else if b >= 97u8 && b <= 102u8 { .Some(b - 87u8) }
-    else if b >= 65u8 && b <= 70u8 { .Some(b - 55u8) }
-    else { .None }
-}
-
 priv fn decode_form(text: str) -> str {
-    let out = std.bytes.Bytes.new()
-    let bytes: [u8] = text
-    let i: u64 = 0u64
-    while i < bytes.len {
-        let b = bytes[i]
-        if b == 43u8 {
-            out.push_byte(32u8)
-            i += 1u64
-        } else if b == 37u8 && i + 2u64 < bytes.len {
-            let hi = hex_val(bytes[i + 1u64])
-            let lo = hex_val(bytes[i + 2u64])
-            let decoded: Option<u8> = .None
-            if hi is .Some(h) {
-                if lo is .Some(l) {
-                    decoded = .Some(h * 16u8 + l)
-                }
-            }
-            if decoded is .Some(d) {
-                out.push_byte(d)
-                i += 3u64
-            } else {
-                out.push_byte(b)
-                i += 1u64
-            }
-        } else {
-            out.push_byte(b)
-            i += 1u64
-        }
-    }
-    out.into_str_lossy()
+    let out = ""
+    std.enc.push_percent_decode_form_lossy(mut out, text)
+    out
 }
 
 pub fn query_pairs(url: str) -> Vec<Pair> {

@@ -52,7 +52,7 @@ priv fn apply_pending_pin(mut s: State) -> bool needs { std.sys.Fs } {
     true
 }
 
-pub fn history_effects(mut s: State) -> bool needs { std.sys.Fs, cliptools.Platform } {
+pub fn history_effects(mut s: State) -> bool needs { std.sys.Clock, std.sys.Fs, cliptools.Platform } {
     let changed = false
     s.clock_ms = cliptools.epoch_ms().to_i64()
     if s.capture_toggle || s.retention_apply {
