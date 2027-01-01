@@ -40,12 +40,28 @@ priv fn find_in_request(s: State, height: f32) -> bool {
     split_request_response(s, height) && !(s.resp_finding && s.focus_resp_find)
 }
 
+// A template or a mode switch can leave the body and credentials empty.
+// Describe the selected mode without claiming that there is anything to send.
+priv fn request_body_label(method: str, kind: u64) -> str {
+    if method == "WS" { return "消息" }
+    if kind == BODY_RAW { return "请求体 · 文本" }
+    if kind == BODY_FORM { return "请求体 · 表单" }
+    if kind == BODY_MULTIPART { return "请求体 · 文件" }
+    "请求体"
+}
+
+priv fn request_auth_label(kind: u64) -> str {
+    if kind == AUTH_BASIC { return "认证 · Basic" }
+    if kind == AUTH_BEARER { return "认证 · Bearer" }
+    "认证"
+}
+
 // Fixed targets keep the remaining tabs in place as a query or header is edited.
 // The underline distinguishes sections from the segmented pickers inside them.
 priv fn request_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let headers = if s.http_headers.is_empty() { "请求头" } else { "请求头 ${s.http_headers.len()}" }
-    let body = if s.http_method == "WS" { "消息" } else if s.http_body_type == BODY_NONE { "请求体" } else { "请求体 · 已设" }
-    let auth = if s.http_auth_kind == AUTH_NONE { "认证" } else { "认证 · 已设" }
+    let body = request_body_label(s.http_method, s.http_body_type)
+    let auth = request_auth_label(s.http_auth_kind)
     let query = if s.api.query.is_empty() { "参数" } else { "参数 ${s.api.query.len()}" }
     let labels = [headers, body, auth, "选项", query, "测试"]
     let widths = [94.0f32, 106.0f32, 94.0f32, 62.0f32, 90.0f32, 62.0f32]

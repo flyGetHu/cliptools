@@ -40,7 +40,7 @@ priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.text("hint", "输入 URL、粘贴 cURL 或选择模板，准备好后再手动发送。", hint)
         v.row("templates", ui.Box { w: .Hug, gap: 12.0, pad: ui.Insets { top: 9.0 } }, { mut v =>
             for method in ["POST", "WS"] {
-                let note = if method == "POST" { "创建带 JSON 正文的请求" } else { "连接服务器，收发文本消息" }
+                let note = if method == "POST" { "填写 JSON 请求体" } else { "连接服务器，收发文本消息" }
                 let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
                 let st = v.style(ui.Style {
                     bg: .Some(ui.Color.over_srgb(t.surface, t.bg, 0.42))
