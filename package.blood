@@ -1,6 +1,6 @@
 Package {
     name: "cliptools"
-    version: "0.2.45"
+    version: "0.2.46"
     entry: "cliptools.main"
     deps: [Dep { name: "motion", source: .Blood }, Dep { name: "ui.doc", source: .Blood }, Dep { name: "ui.tokens", source: .Blood }, Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.app", source: .Blood, allow_ffi: true }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }, Dep { name: "image", source: .Blood }, Dep { name: "mcp", source: .Blood }, Dep { name: "jsonrpc", source: .Blood }, Dep { name: "html", source: .Blood }]
     ffi: Ffi {
@@ -27,5 +27,5 @@ Package {
             libs: ["user32", "gdi32", "gdiplus", "dwmapi", "d3d11", "dxguid", "runtimeobject", "kernel32", "shell32", "ole32", "oleaut32", "uuid", "windowscodecs", "winhttp", "advapi32", "crypt32", "comdlg32", "uxtheme"]
         }
     }
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
 }

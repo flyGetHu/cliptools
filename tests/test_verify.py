@@ -67,14 +67,14 @@ class VerificationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "check_output") as version, \
              patch.object(subprocess, "run") as run:
             root = Path(tmp)
-            (root / "package.blood").write_text('    toolchain: "0.0.28"\n')
+            (root / "package.blood").write_text('    toolchain: "0.0.29"\n')
             lock = root / "package.lock"
             lock.write_bytes(b"locked")
             version.return_value = "blood 0.0.21"
             with self.assertRaises(ValueError):
                 dependencies.fetch(root)
             run.assert_not_called()
-            version.return_value = "blood 0.0.28 (store vintage #123)"
+            version.return_value = "blood 0.0.29 (store vintage #123)"
             dependencies.fetch(root)
             self.assertEqual([c.args[0] for c in run.call_args_list],
                              [["blood", "pkg", "fetch"], ["blood", "pkg", "fetch", "--frozen"]])
