@@ -83,30 +83,12 @@ static void select_range(HWND h, LONG start, LONG end) {
 static const WCHAR *scrollbar_theme;
 void ct_editor_theme(uint32_t dark) {
     scrollbar_theme = dark ? L"DarkMode_Explorer" : L"Explorer";
-    if (dark) {
-        editor_bg = RGB(30,30,32);
-        editor_fg = RGB(245,245,247);
-        editor_gutter_ink = RGB(176,176,182);
-        editor_fold_ink = RGB(137,197,255);
-        editor_key_ink = RGB(142,203,255);
-        editor_str_ink = RGB(137,218,182);
-        editor_num_ink = RGB(255,196,132);
-        editor_word_ink = RGB(211,165,255);
-    } else {
-        editor_bg = RGB(255,255,255);
-        editor_fg = RGB(29,29,31);
-        editor_gutter_ink = RGB(87,87,93);
-        editor_fold_ink = RGB(0,86,174);
-        editor_key_ink = RGB(0,102,204);
-        editor_str_ink = RGB(24,128,72);
-        editor_num_ink = RGB(168,82,0);
-        editor_word_ink = RGB(120,60,160);
-    }
+    editor_colors = dark ? &editor_dark : &editor_light;
     for (int i = 0; i < SLOT_COUNT; i++) {
         Pane *p = &panes[i];
         if (!p->edit) continue;
         SetWindowTheme(p->edit, scrollbar_theme, NULL);
-        SendMessageW(p->edit, EM_SETBKGNDCOLOR, 0, editor_bg);
+        SendMessageW(p->edit, EM_SETBKGNDCOLOR, 0, EDITOR_BG);
         if (i != SECRET) {
             WCHAR *s = read_text(p);
             if (s) { highlight(p, s); free(s); }
@@ -494,7 +476,7 @@ void ct_editor_error(uint32_t index,const uint8_t *data,uint64_t len) {
     if (at>=total) at=total>0?total-1:0;
     LONG end=at+2<total?at+2:total;
     CHARFORMAT2W wave={.cbSize=sizeof wave,.dwMask=CFM_UNDERLINE|CFM_UNDERLINETYPE|CFM_COLOR,
-        .dwEffects=CFE_UNDERLINE,.bUnderlineType=(BYTE)CFU_WAVE,.crTextColor=RGB(255,105,106)};
+        .dwEffects=CFE_UNDERLINE,.bUnderlineType=(BYTE)CFU_WAVE,.crTextColor=editor_rgb(editor_colors->error)};
     select_range(p->edit,at,end);
     SendMessageW(p->edit,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&wave);
     p->err_from=at;

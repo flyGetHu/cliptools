@@ -32,6 +32,17 @@ static void verify(uint32_t index, const char *expected) {
     assert(!ct_editor_dirty(index));
 }
 
+static void verify_scheme(uint32_t index, const char *name) {
+    GtkSourceBuffer *buffer = GTK_SOURCE_BUFFER(panes[index].buffer);
+    GtkSourceStyleScheme *scheme = gtk_source_buffer_get_style_scheme(buffer);
+    assert(scheme && !strcmp(gtk_source_style_scheme_get_id(scheme), name));
+    assert(gtk_source_style_scheme_get_style(scheme, "line-numbers"));
+    assert(gtk_source_style_scheme_get_style(scheme, "json:keyname"));
+    assert(gtk_source_style_scheme_get_style(scheme, "json:string"));
+    assert(gtk_source_style_scheme_get_style(scheme, "json:float"));
+    assert(gtk_source_style_scheme_get_style(scheme, "json:boolean"));
+}
+
 static void press(guint key, bool shift) {
     GdkEventKey e = {.keyval = key, .state = GDK_CONTROL_MASK | (shift ? GDK_SHIFT_MASK : 0)};
     assert(key_pressed(NULL, &e, &panes[BODY]));
@@ -159,8 +170,16 @@ int main(void) {
     assert(ct_editor_previous(PREVIEW, STR("header")));
     ct_editor_position(PREVIEW, 1, 2);
     assert((uint32_t)ct_editor_position(PREVIEW, 0, 0) == 2);
-    ct_editor_theme(1);
-    pump();
+    for (int i = 0; i < 3; ++i) {
+        ct_editor_theme(i % 2);
+        pump();
+        const char *name = i % 2 ? "cliptools-dark" : "cliptools-light";
+        verify_scheme(BODY, name);
+        verify_scheme(PREVIEW, name);
+        assert((uint32_t)ct_editor_position(PREVIEW, 0, 0) == 2);
+        assert(!gtk_text_view_get_editable(GTK_TEXT_VIEW(panes[PREVIEW].view)));
+        verify(PREVIEW, "响应正文\nHeader");
+    }
     files();
     linux_editor_close();
     XDestroyWindow(d, owner);

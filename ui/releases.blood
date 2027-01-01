@@ -31,7 +31,7 @@ priv fn release_controls(mut v: ui.View<Msg>, s: State) {
     v.row("version", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
         section_label(mut v, "name", "cliptools ${s.releases.version}", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        action_button(mut v, "open", "打开发布页", .Secondary, s.releases.pending, .OpenRelease, s.dark_mode)
+        labeled_action(mut v, "open", "打开发布页", .Some(.OpenWindow), .Secondary, s.releases.pending, .OpenRelease, s.dark_mode)
     })
     if s.releases.failed {
         let error = error_style(mut v, s.dark_mode)

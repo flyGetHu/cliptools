@@ -100,7 +100,7 @@ pub fn draw_clipboard(s: State, mut v: ui.View<Msg>) {
             }
             if !s.linux && !s.workspace && (!s.store.entries.is_empty() || !s.clip_query.is_empty() ||
                 saved.paused || s.capture_blocked || !s.history_load_error.is_empty() || !s.settings.load_error.is_empty()) {
-                action_button(mut v, "capture", "截图", .Secondary, s.shot_running, .CaptureScreen, s.dark_mode)
+                labeled_action(mut v, "capture", "截图", .Some(.Capture), .Secondary, s.shot_running, .CaptureScreen, s.dark_mode)
             }
         })
         v.row("filters", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
@@ -150,7 +150,7 @@ priv fn empty_clipboard(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let glyph: Icon = if query { .Search } else if s.clip_category == .Star { .Star } else { .Clipboard }
     let card = panel_style(mut v, t, 12.0)
     v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, align: .Center, style: card }, { mut v =>
-        icon_tile(mut v, "mark", glyph, accent_ink(s.dark_mode), ui.Color.over_srgb(t.surface, t.accent, 0.12))
+        empty_symbol(mut v, glyph, t, s.dark_mode)
         let title = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
         if blocked {
             v.text("title", "后台记录已暂停", title)
@@ -173,7 +173,7 @@ priv fn empty_clipboard(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             small_label(mut v, "hint", "复制文字、图片或文件，也可以直接截图。", t)
             let shortcut = registered_hint(s, .Screenshot)
             let label = if shortcut.is_empty() { "截图" } else { "截图  ${shortcut}" }
-            action_button(mut v, "screenshot", label, .Secondary, false, .CaptureScreen, s.dark_mode)
+            labeled_action(mut v, "screenshot", label, .Some(.Capture), .Secondary, false, .CaptureScreen, s.dark_mode)
         }
     })
 }
@@ -196,7 +196,7 @@ pub fn clip_footer(s: State, mut v: ui.View<Msg>, t: ui.Theme) {
         small_label(mut v, "deleted", "已删除一条记录", t)
         action_button(mut v, "undo", if s.clip_query.len == 0u64 { key_hint(s.macos, "撤销  Ctrl+Z") } else { "撤销删除" }, .Secondary, false, .UndoDelete, s.dark_mode)
     } else if s.clip_status.len > 0u64 {
-        let st = text_style(mut v, t.text, 12.0, ui.FACE_MEDIUM)
+        let st = text_style(mut v, accent_ink(s.dark_mode), 12.0, ui.FACE_MEDIUM)
         v.text("clip_status", one_line(s.clip_status, if v.width() < COMPACT_WIDTH { 16u64 } else { 34u64 }), st)
     } else if n > 0u64 {
         if s.clip_multi.len() > 1u64 {
@@ -246,7 +246,7 @@ priv fn draw_clip_entries(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: b
             v.row("clip_actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
                 icon_action(mut v, "copy_btn", .Copy, "复制", t.text, .CopyEntry { id }, s.dark_mode)
                 let pin_label = if d.pinned { "取消收藏" } else if s.clip_query.is_empty() { "收藏  ←" } else { "收藏" }
-                icon_action(mut v, "pin_btn", .Star, pin_label, if d.pinned { favorite_ink(s.dark_mode) } else { t.muted }, .TogglePin { id }, s.dark_mode)
+                icon_action(mut v, "pin_btn", if d.pinned { .Starred } else { .Star }, pin_label, if d.pinned { favorite_ink(s.dark_mode) } else { t.muted }, .TogglePin { id }, s.dark_mode)
                 action_divider(mut v, "delete_rule", t)
                 icon_action(mut v, "del_btn", .Trash, "删除", t.muted, .DeleteEntry { id }, s.dark_mode)
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
@@ -294,8 +294,10 @@ priv fn entry_icon(entry: cliptools.ClipboardEntry) -> Icon {
 
 priv fn draw_entry_icon(mut v: ui.View<Msg>, glyph: Icon, dark: bool, t: ui.Theme) {
     let ink = match glyph {
-        .Globe => ui.Color.from_rgb(if dark { 0x86C9FFu32 } else { 0x14659Fu32 }, 1.0)
+        .Globe => ui.Color.from_rgb(if dark { 0x89D9EFu32 } else { 0x07667Du32 }, 1.0)
         .Terminal => ui.Color.from_rgb(if dark { 0x82DBBCu32 } else { 0x156D59u32 }, 1.0)
+        .Code => ui.Color.from_rgb(if dark { 0xCEB5FFu32 } else { 0x7141ADu32 }, 1.0)
+        .File => favorite_ink(dark)
         .Text => t.muted
         _ => accent_ink(dark)
     }
@@ -343,29 +345,35 @@ priv fn draw_entry_block(s: State, mut v: ui.View<Msg>, entry: cliptools.Clipboa
                 let title = row_title(entry, text, query, (width / 7.5).to_u64())
                 draw_title(mut v, title, query, t, s.dark_mode, selected)
             }
-            v.row("entry_meta", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                let source_hit = s.clip_query.trim().len > 0u64 && cliptools.match_position(entry.source, std.text.lower(s.clip_query.trim())) is .Some(_)
-                let meta = text_style(mut v, if source_hit && !selected { accent_ink(s.dark_mode) } else { t.muted }, 12.0, if source_hit { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+            v.row("entry_meta", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
+                let meta = text_style(mut v, t.muted, 12.0, ui.FACE_REGULAR)
+                let summary = entry_summary(entry)
+                let age = relative_time(s.clock_ms, entry.created_at)
                 let parts: Vec<str> = []
                 if entry.source.len > 0u64 {
                     let source = if entry.source.ends_with(".exe") { entry.source[0u64..entry.source.len - 4u64].clone() } else { entry.source.clone() }
-                    parts.push(one_line(source, 18u64))
+                    let hit = search_window(source, s.clip_query, 18u64, 4u64)
+                    if hit.is_none() && source.len < entry.source.len { hit = search_window(entry.source, s.clip_query, 18u64, 4u64) }
+                    let ink = if hit.is_some() && !selected { accent_ink(s.dark_mode) } else { t.muted }
+                    let st = if hit.is_some() { text_style(mut v, ink, 12.0, ui.FACE_SEMIBOLD) } else { meta }
+                    let limit = if v.width() < COMPACT_WIDTH { 22u64 } else { 36u64 }
+                    v.text_box("source", fit_line(hit ?? one_line(source, 18u64), limit), .Hug, .Fixed { pt: 16.0 }, st)
+                    if !summary.is_empty() || !age.is_empty() { v.text("separator", "·", meta) }
                 }
-                let summary = entry_summary(entry)
                 if summary.len > 0u64 { parts.push(summary) }
-                v.text("summary", std.text.join(parts, "  ·  "), meta)
-                v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-                let age = relative_time(s.clock_ms, entry.created_at)
-                if !age.is_empty() { small_label(mut v, "age", age, t) }
+                if !age.is_empty() { parts.push(age) }
+                v.text_box("summary", std.text.join(parts, "  ·  "), .Fill, .Fixed { pt: 16.0 }, meta)
             })
         })
-        if entry.pinned { icon(mut v, .Star, if selected { t.text } else { favorite_ink(s.dark_mode) }) }
+        if entry.pinned { icon(mut v, .Starred, if selected { t.text } else { favorite_ink(s.dark_mode) }) }
         else { v.spacer("star_space", .Fixed { pt: 16.0 }, .Fixed { pt: 1.0 }) }
         if index >= s.clip_window_start && index < s.clip_window_start + std.num.min(s.clip_rows, QUICK_PASTE_SLOTS) {
             let slot = index - s.clip_window_start + 1u64
             let cap = v.style(ui.Style {
-                bg: .Some(if selected { t.text.with_alpha(0.17) } else { ui.Color.over_srgb(t.surface, t.text, 0.06) })
-                radius: 6.0
+                bg: .Some(if selected { t.text.with_alpha(0.14) } else { t.bg })
+                border_w: 1.0
+                border: .Some(if selected { t.text.with_alpha(0.30) } else { t.border })
+                radius: 5.0
                 squircle: true
             })
             v.col("slot", ui.Box { w: .Fixed { pt: 23.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: cap }, { mut v =>

@@ -52,7 +52,8 @@ static inline void sh_marks(ShCanvas *c, const Shot *s, unsigned start, unsigned
 }
 
 static inline void sh_icon(ShCanvas *c, const Shot *s, ShotButton b, float x, float y, float u) {
-    unsigned fg=b==SH_UNDO && !s->count && !s->editing ? 0xff727b8b:0xfff0f4fc;
+    unsigned fg=b==SH_UNDO && !s->count && !s->editing ? 0xff8391a9:
+                b==s->tool ? 0xffaecbff:0xffedf2fa;
     float d=1.8f;
     ShotPoint arrow[]={{-7,7},{7,-7},{-3,-7},{7,-7},{7,3}};
     ShotPoint pen[]={{-8,8},{-7,3},{4,-8},{8,-4},{-3,7},{-8,8}};
@@ -122,7 +123,7 @@ static inline void sh_icon(ShCanvas *c, const Shot *s, ShotButton b, float x, fl
 }
 
 static inline void sh_pill(ShCanvas *c, ShotRect r, const char *label, float u) {
-    sh_fill(c,r,7*u,0xf2202734);
+    sh_fill(c,r,7*u,0xf51e2430);
     sh_label(c,r,label,13*u);
 }
 static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) {
@@ -148,15 +149,22 @@ static inline void sh_controls(ShCanvas *c, const Shot *s, ShotRect r, float u) 
     if (sh_show_bar(s)) {
         ShotRect bar=sh_bar(s);
         sh_fill(c,(ShotRect){bar.x-u,bar.y,bar.w+2*u,bar.h+3*u},12*u,0x42000000);
-        sh_fill(c,bar,11*u,0xff1e2533);
+        sh_fill(c,bar,11*u,0xff1e2430);
         ShotButton hover=sh_button(s,s->mouse);
         for (int i=0;i<SH_DONE;++i) {
             ShotButton b=(ShotButton)(i+1);
             float x=bar.x+(22+36*i)*u, y=bar.y+22*u;
-            if (b==SH_COLOR || b==SH_DISK) sh_fill(c,(ShotRect){x-18*u,y-10*u,u,20*u},0,0xff424b5d);
-            if (b==SH_DONE || b==s->tool || b==hover)
-                sh_fill(c,(ShotRect){x-15*u,y-15*u,30*u,30*u},7*u,
-                        b==SH_DONE?0xff1376e9:b==s->tool?0xff295fb3:0xff394354);
+            if (b==SH_COLOR || b==SH_DISK) sh_fill(c,(ShotRect){x-18*u,y-10*u,u,20*u},0,0xff465167);
+            ShotRect tile={x-15*u,y-15*u,30*u,30*u};
+            if (b==SH_DONE) {
+                sh_fill(c,tile,7*u,b==hover?0xff245bd1:0xff2d60cc);
+            } else if (b==s->tool) {
+                // Keep the chosen tool recognizable without relying on hue.
+                sh_fill(c,tile,7*u,0xff304570);
+                sh_fill(c,(ShotRect){x-6*u,y+11*u,12*u,2*u},u,0xffaecbff);
+            } else if (b==hover && (b!=SH_UNDO || s->count || s->editing)) {
+                sh_fill(c,tile,7*u,b==SH_EXIT?0xff793441:0xff394354);
+            }
             sh_icon(c,s,b,x,y,u);
         }
         if (hover) {
@@ -217,7 +225,7 @@ static inline void sh_overlay(ShCanvas *c, const Shot *s) {
     if (sh_full_visible(s)) {
         ShotRect full=sh_full_button(s);
         sh_pill(c,(ShotRect){full.x-268*u,full.y,260*u,full.h},"单击窗口 · 拖动框选 · Esc 取消",u);
-        sh_fill(c,full,7*u,sh_full_hit(s,s->mouse)?0xff1263bf:0xff244c79);
+        sh_fill(c,full,7*u,sh_full_hit(s,s->mouse)?0xff245bd1:0xff2d60cc);
         sh_label(c,full,"全屏  F",13*u);
     } else if (s->notice || s->editing) {
         const char *text=s->notice?s->notice:"Enter 确认，再按复制 · Shift+Enter 换行 · Esc 取消";

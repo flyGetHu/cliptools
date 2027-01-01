@@ -100,6 +100,8 @@ test "save preview rejects name collisions and keeps the leaf in a long destinat
     api_update(mut s, .FullPath)
     assert save_destination(s.api) == "P/Tree/Empty/订单" && s.api.save_folder.is_none()
     assert location_label("商城/很长很长的中间层/查询详情", 24u64).ends_with("查询详情")
+    let long_project = location_label("一个很长的项目名称/查询详情", 20u64)
+    assert !long_project.contains("… …") && long_project.ends_with("查询详情")
 }
 
 test "location picker keys only choose a destination and keep the name, including narrow layouts" {

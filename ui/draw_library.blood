@@ -5,24 +5,29 @@ priv fn api_button(mut v: ui.View<Msg>, key: str, label: str, kind: ui.kit.Butto
 }
 
 priv fn project_strip(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
-    let compact = editor_width(s, v.width()) < COMPACT_WIDTH
+    let width = editor_width(s, v.width())
+    let compact = width < 780.0
     let live = s.http_sending || s.api.ws_state != WS_IDLE
-    v.row("project_strip", ui.Box { w: .Fill, align: .Center, gap: 4.0 }, { mut v =>
+    let results = s.suite.started || !s.suite.rows.is_empty()
+    v.row("project_strip", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
         let hide = v.width() >= 900.0 && !s.work.collapsed
-        action_button(mut v, "library", if hide { "收起侧栏" } else { "项目库" }, .Ghost, false, .Work { action: .ToggleTree { overlay: v.width() < 900.0 } }, s.dark_mode)
-        if s.suite.started || !s.suite.rows.is_empty() {
+        labeled_action(mut v, "library", if hide { "收起侧栏" } else { "项目库" }, .Some(.Sidebar), .Ghost, false, .Work { action: .ToggleTree { overlay: v.width() < 900.0 } }, s.dark_mode)
+        if results {
             action_button(mut v, "results", if s.suite.started { "返回结果" } else { "返回批测" }, .Secondary, live, .Api { action: .Results }, s.dark_mode)
         }
-        let limit = if compact { 24u64 } else { 46u64 }
-        let label = if s.api.loaded.path.is_empty() { "未命名请求" } else { location_label(s.api.loaded.path, limit) }
-        let st = text_style(mut v, t.text, 12.5, ui.FACE_MEDIUM)
-        v.text_box("name", label, .Fill, .Fixed { pt: 19.0 }, st)
-        if s.api.dirty { small_label(mut v, "dirty", "未保存", t) }
+        action_divider(mut v, "location_rule", t)
         let name = if env_index(s.api) is .Some(i) { s.api.library.envs[i].name.clone() } else { "" }
-        let env = if name.is_empty() { "环境" } else { "环境  ${fit_line(name, 14u64)}" }
+        let env = if name.is_empty() { "环境" } else { "环境  ${fit_line(name, if compact { 10u64 } else { 14u64 })}" }
+        let reserved = 292.0f32 + (if results { 72.0 } else { 0.0 }) + (if s.api.dirty { 60.0 } else { 0.0 })
+        let available = width - reserved - v.measure_text(env, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        let limit = std.num.clamp(available / 7.0, 12.0, 72.0).to_u64()
+        let label = if s.api.loaded.path.is_empty() { "未命名请求" } else { location_label(s.api.loaded.path, limit) }
+        let st = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
+        v.text_box("name", label, .Fill, .Fixed { pt: 19.0 }, st)
+        if s.api.dirty { status_label(mut v, "dirty", "未保存", warning_ink(s.dark_mode), t) }
         action_button(mut v, "environment", env, if name.is_empty() { .Ghost } else { .Secondary }, live, .Api { action: .Environment }, s.dark_mode)
         if !s.api.loaded.path.is_empty() { api_button(mut v, "copy", "另存", .Ghost, .Save, s.dark_mode) }
-        api_button(mut v, "save", "保存", .Secondary, .QuickSave, s.dark_mode)
+        labeled_action(mut v, "save", "保存", if compact { .None } else { .Some(.Save) }, .Secondary, false, .Api { action: .QuickSave }, s.dark_mode)
     })
 }
 
@@ -50,9 +55,9 @@ priv fn draw_library_page(mut v: ui.View<Msg>, s: State) {
                 if !api.folder.is_empty() { api_button(mut v, "up", "上一级", .Ghost, .Enter { path: parent_folder(api.folder) }, s.dark_mode) }
                 action_button(mut v, "add", if api.folder.is_empty() { "新建项目" } else { "新建文件夹" }, .Secondary,
                     tree_busy(s), .Project { action: .Create { parent: api.folder.clone() } }, s.dark_mode)
-                action_button(mut v, "new", "新建请求", .Primary, s.http_sending || api.ws_state != WS_IDLE, .Api { action: .New }, s.dark_mode)
+                labeled_action(mut v, "new", "新建请求", .Some(.Plus), .Primary, s.http_sending || api.ws_state != WS_IDLE, .Api { action: .New }, s.dark_mode)
             }
-            if api.page == .Environment { api_button(mut v, "add", "新建环境", .Primary, .AddEnv, s.dark_mode) }
+            if api.page == .Environment { labeled_action(mut v, "add", "新建环境", .Some(.Plus), .Primary, false, .Api { action: .AddEnv }, s.dark_mode) }
             if !s.suite.active { api_button(mut v, "back", if api.page == .Library || api.page == .Environment { "返回请求" } else if api.page == .Connect || api.page == .Tests { "返回" } else { "取消" }, .Ghost, .Back, s.dark_mode) }
         })
         if !api.error.is_empty() || !api.load_error.is_empty() {
@@ -145,7 +150,8 @@ priv fn draw_folders(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     })
     let panel = panel_style(mut v, t, 8.0)
     let hover = v.style(ui.Style {
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.12))
+        hover_bg: .Some(hover_fill(t))
+        pressed_bg: .Some(selection_fill(t))
         radius: 7.0, pad: ui.Insets.xy(10.0, 5.0)
     })
     v.col("area", ui.Box.fill(), { mut v =>
@@ -155,7 +161,7 @@ priv fn draw_folders(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                     let path = folders[i]
                     v.row("folder_${i}", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: hover }, { mut v =>
                         v.on_click(.Api { action: .Enter { path: path.clone() } })
-                        icon(mut v, .Folder, accent_ink(s.dark_mode))
+                        icon_tile(mut v, "folder", .Folder, accent_ink(s.dark_mode), selection_fill(t))
                         let st = text_style(mut v, t.text, 14.0, ui.FACE_SEMIBOLD)
                         v.text_box("name", fit_line(file_basename(path), 38u64), .Fill, .Fixed { pt: 22.0 }, st)
                         action_button(mut v, "suite", "运行测试", .Secondary, s.http_sending || api.ws_state != WS_IDLE, .Api { action: .Review { path: path.clone() } }, s.dark_mode)
@@ -166,7 +172,10 @@ priv fn draw_folders(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 }
             }
             if root && q.is_empty() && !api.library.entries.is_empty() {
-                small_label(mut v, "all_requests", "全部请求", t)
+                v.row("all_requests", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(10.0, 6.0), align: .Center }, { mut v =>
+                    section_label(mut v, "title", "全部请求", t)
+                    hairline(mut v, "rule", t)
+                })
             }
             for i in matches {
                 let entry = api.library.entries[i]
@@ -174,30 +183,30 @@ priv fn draw_folders(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 v.row("entry_${i}", ui.Box { w: .Fill, align: .Center, gap: 8.0, style: hover }, { mut v =>
                     let busy = s.http_sending || api.ws_state != WS_IDLE
                     if !busy { v.on_click(.Api { action: .Open { path: entry.path.clone() } }) }
-                    let ink = text_style(mut v, method_ink(s.dark_mode, method), 12.0, ui.FACE_SEMIBOLD)
-                    v.text_box("verb", method_label(method), .Fixed { pt: 63.0 }, .Hug, ink)
+                    method_badge(mut v, method, t, s.dark_mode, false)
+                    let has_test = v.width() >= COMPACT_WIDTH && (!entry.expect_status.is_empty() || !entry.expect_text.is_empty() || !entry.json_check.path.is_empty())
                     v.col("desc", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
                         let st = text_style(mut v, t.text, 13.5, ui.FACE_MEDIUM)
-                        let width = ((v.width() - 250.0) / 7.5).to_u64()
+                        let width = ((v.width() - (if has_test { 330.0 } else { 256.0 })) / 7.5).to_u64()
                         let name = if root || !q.is_empty() { entry.path.clone() } else { file_basename(entry.path) }
                         v.text_box("name", fit_line(name, width), .Fill, .Fixed { pt: 20.0 }, st)
                         small_label(mut v, "url", fit_line(request_summary_url(entry.request.url), width), t)
                     })
-                    if v.width() >= COMPACT_WIDTH && (!entry.expect_status.is_empty() || !entry.expect_text.is_empty() || !entry.json_check.path.is_empty()) {
-                        small_label(mut v, "test", "已设断言", t)
-                    }
+                    if has_test { status_label(mut v, "test", "已设断言", accent_ink(s.dark_mode), t) }
                     action_button(mut v, "open", "打开", .Secondary, busy, .Api { action: .Open { path: entry.path.clone() } }, s.dark_mode)
                     action_button(mut v, "remove", "删除", .Ghost, tree_busy(s), .Project { action: .Delete { path: entry.path.clone() } }, s.dark_mode)
                 })
                 if !tree_busy(s) { project_context(mut v, entry.path) }
             }
             if matches.is_empty() && (folders.is_empty() || !q.is_empty()) {
-                if !q.is_empty() { small_label(mut v, "none", "未找到请求，试试项目名或 URL 中的一段", t) }
-                else {
-                    section_label(mut v, "empty", if root { "把常用请求存成项目" } else { "文件夹为空" }, t)
-                    small_label(mut v, "hint", "新建请求后点「保存」，或用 Agent 通过 MCP 添加请求。", t)
-                    if !s.http_url.is_empty() { api_button(mut v, "save_current", "保存当前请求", .Secondary, .Save, s.dark_mode) }
-                }
+                v.col("placeholder", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
+                    if !q.is_empty() { request_hint(mut v, s, t, .Search, "未找到请求", "试试项目名或 URL 中的一段。") }
+                    else {
+                        request_hint(mut v, s, t, .Folder, if root { "把常用请求存成项目" } else { "文件夹为空" },
+                            "新建请求后点「保存」，或用 Agent 通过 MCP 添加请求。")
+                        if !s.http_url.is_empty() { api_button(mut v, "save_current", "保存当前请求", .Secondary, .Save, s.dark_mode) }
+                    }
+                })
             }
         })
     })
@@ -224,8 +233,7 @@ priv fn draw_environments(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             })
         }
         if count == 0u64 {
-            section_label(mut v, "empty", "还没有环境", t)
-            small_label(mut v, "note", "例如把 baseUrl 设为开发服务地址，用 {{baseUrl}}/orders 发送请求。", t)
+            request_hint(mut v, s, t, .Globe, "还没有环境", "例如把 baseUrl 设为开发服务地址，用 {{baseUrl}}/orders 发送请求。")
         }
     })
 }

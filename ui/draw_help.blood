@@ -41,16 +41,16 @@ pub fn draw_help_overlay(s: State, mut v: ui.View<Msg>) {
                 v.key(ui.KeyIn.Escape, ui.Mods {}, .ToggleHelp)
                 v.key(ui.KeyIn.F { n: 1u8 }, ui.Mods {}, .ToggleHelp)
                 v.row("help_head", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, { mut v =>
+                    icon(mut v, .Keyboard, t.muted)
                     let head = text_style(mut v, t.text, 16.0, ui.FACE_SEMIBOLD)
                     v.text("title", "快捷键速查", head)
-                    action_divider(mut v, "rule", t)
-                    let ink = text_style(mut v, accent_ink(s.dark_mode), 13.0, ui.FACE_SEMIBOLD)
-                    v.text("topic", topic, ink)
+                    status_label(mut v, "topic", topic, accent_ink(s.dark_mode), t)
                     v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                     action_button(mut v, "help_close", "关闭  Esc", .Ghost, false, .ToggleHelp, s.dark_mode)
                 })
                 v.scroll("help_${topic}", ui.Box { w: .Fill, max_h, gap: 4.0 }, { mut v =>
                     release_controls(mut v, s)
+                    hairline(mut v, "shortcuts_rule", t)
                     if s.workspace {
                         api_help(mut v, s, t)
                     } else {
@@ -151,8 +151,7 @@ priv fn api_help(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 priv fn help_group(mut v: ui.View<Msg>, key: str, title: str, t: ui.Theme) {
     v.row(key, ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(4.0, 5.0), align: .Center }, { mut v =>
         section_label(mut v, "title", title, t)
-        let line = v.style(ui.Style { bg: .Some(t.border) })
-        v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        hairline(mut v, "line", t)
     })
 }
 

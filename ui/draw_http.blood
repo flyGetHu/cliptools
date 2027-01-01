@@ -40,6 +40,36 @@ priv fn find_in_request(s: State, height: f32) -> bool {
     split_request_response(s, height) && !(s.resp_finding && s.focus_resp_find)
 }
 
+// Fixed targets keep the remaining tabs in place as a query or header is edited.
+// The underline distinguishes sections from the segmented pickers inside them.
+priv fn request_tabs(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let headers = if s.http_headers.is_empty() { "请求头" } else { "请求头 ${s.http_headers.len()}" }
+    let body = if s.http_method == "WS" { "消息" } else if s.http_body_type == BODY_NONE { "请求体" } else { "请求体 · 已设" }
+    let auth = if s.http_auth_kind == AUTH_NONE { "认证" } else { "认证 · 已设" }
+    let query = if s.api.query.is_empty() { "参数" } else { "参数 ${s.api.query.len()}" }
+    let labels = [headers, body, auth, "选项", query, "测试"]
+    let widths = [94.0f32, 106.0f32, 94.0f32, 62.0f32, 90.0f32, 62.0f32]
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 4.0 }, { mut v =>
+        for i in 0u64..labels.len() {
+            let selected = s.http_tab == i
+            let key = "tab_$i"
+            let st = v.style(ui.Style {
+                hover_bg: .Some(hover_fill(t)), pressed_bg: .Some(selection_fill(t))
+                radius: 6.0, focus_for: v.scope_id().child(key)
+            })
+            v.col(key, ui.Box { w: .Fixed { pt: widths[i] }, h: .Fill, style: st, align: .Center }, { mut v =>
+                v.on_click(.HttpTab { index: i })
+                let ink = text_style(mut v, if selected { accent_ink(s.dark_mode) } else { t.muted }, 13.0,
+                    if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
+                v.text_box("label", labels[i], .Hug, .Fill, ink)
+                let bar = v.style(ui.Style { bg: .Some(if selected { t.accent } else { ui.Color.clear() }), radius: 1.0 })
+                v.rect("indicator", ui.Box { w: .Fixed { pt: widths[i] - 12.0 }, h: .Fixed { pt: 2.0 }, style: bar })
+            })
+            v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, labels[i].clone())
+        }
+    })
+}
+
 pub fn draw_http(s: State, mut v: ui.View<Msg>) {
     let t = panel_theme(s.dark_mode)
     v.col("http_view", ui.Box { h: .Fill, w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }, { mut v =>
@@ -51,7 +81,9 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
         let has_response = s.http_response is .Some(_)
         let expanded = s.http_request_expanded
         let list_mode = history_keys_active(s, v.width())
-        let compact = editor_width(s, v.width()) < COMPACT_WIDTH
+        let width = editor_width(s, v.width())
+        let compact = width < COMPACT_WIDTH
+        let show_icons = width >= 780.0
         let split = split_request_response(s, v.height())
         let details = split || expanded || (!list_mode && !has_response)
         let ws = s.http_method == "WS"
@@ -87,7 +119,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     }
                     if !locked || connected {
                         let send = if connected { "发送消息" } else if ws { "连接" } else if compact { "发送" } else { key_hint(s.macos, "发送  Ctrl+Enter") }
-                        action_button(mut v, "http_send", send, .Primary, !s.work.curl_error.is_empty(), .HttpSend, s.dark_mode)
+                        labeled_action(mut v, "http_send", send, .Some(.Send), .Primary, !s.work.curl_error.is_empty(), .HttpSend, s.dark_mode)
                     }
                 }
             })
@@ -98,7 +130,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                     for method in methods {
                         method_button(mut v, method, method, .HttpChooseMethod { value: method.clone() }, false, s.dark_mode)
                     }
-                    action_button(mut v, "method_more", if s.http_method_more { "收起" } else { "更多 ▼" }, .Ghost, false, .ToggleHttpMethodMore, s.dark_mode)
+                    labeled_action(mut v, "method_more", if s.http_method_more { "收起" } else { "更多" }, if s.http_method_more { .None } else { .Some(.ChevronDown) }, .Ghost, false, .ToggleHttpMethodMore, s.dark_mode)
                 })
                 if s.http_method_more {
                     v.row("method_more_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
@@ -114,13 +146,14 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
             }
             v.row("http_tools_row", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
                 if !ws {
-                    action_button(mut v, "preview", "预览", .Ghost, locked, .Inspect { action: .Request }, s.dark_mode)
-                    action_button(mut v, "http_import_curl", "导入 cURL", .Ghost, locked, .HttpImportCurlClipboard, s.dark_mode)
-                    action_button(mut v, "http_copy_curl", if compact { "复制 cURL" } else if s.http_url.contains("{{") { "复制 cURL 模板" } else { "复制 cURL" }, .Ghost, s.http_body_type == BODY_MULTIPART, .HttpCopyCurl, s.dark_mode)
+                    labeled_action(mut v, "preview", "预览", .Some(.Preview), .Ghost, locked, .Inspect { action: .Request }, s.dark_mode)
+                    labeled_action(mut v, "http_import_curl", "导入 cURL", if show_icons { .Some(.Import) } else { .None }, .Ghost, locked, .HttpImportCurlClipboard, s.dark_mode)
+                    let copy = if !compact && s.http_url.contains("{{") { "复制 cURL 模板" } else { "复制 cURL" }
+                    labeled_action(mut v, "http_copy_curl", copy, if show_icons { .Some(.Copy) } else { .None }, .Ghost, s.http_body_type == BODY_MULTIPART, .HttpCopyCurl, s.dark_mode)
                 } else {
                     let status = if connected { "已连接" } else if s.api.ws_state == WS_CONNECTING { "连接中…" }
                         else if s.api.ws_state == WS_CLOSING { "正在断开" } else { "未连接" }
-                    small_label(mut v, "socket", "WebSocket   ·   ${status}", t)
+                    status_label(mut v, "socket", "WebSocket  ·  ${status}", if connected { success_ink(s.dark_mode) } else { t.muted }, t)
                 }
                 v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
                 if (has_response && !list_mode) || expanded {
@@ -129,11 +162,11 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 if s.http_list_mode != HTTP_LIST_RESPONSE && !expanded {
                     action_button(mut v, "http_resp_tab", if has_response { "返回响应" } else { "返回请求" }, .Ghost, false, .HttpListMode { mode: HTTP_LIST_RESPONSE }, s.dark_mode)
                 }
-                action_button(mut v, "http_hist", "历史 ${s.http_store.entries.len().to_i64()}", if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
-                action_button(mut v, "http_fav", "收藏 ${s.http_favorite_count}", if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
+                labeled_action(mut v, "http_hist", "历史 ${s.http_store.entries.len()}", .Some(.History), if s.http_list_mode == HTTP_LIST_HISTORY { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_HISTORY }, s.dark_mode)
+                labeled_action(mut v, "http_fav", "收藏 ${s.http_favorite_count}", .Some(.Star), if s.http_list_mode == HTTP_LIST_FAVORITES { .Secondary } else { .Ghost }, false, .HttpListMode { mode: HTTP_LIST_FAVORITES }, s.dark_mode)
             })
             if s.http_insecure {
-                let danger = ui.Color.from_rgb(if s.dark_mode { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
+                let danger = danger_ink(s.dark_mode)
                 let warn_st = v.style(ui.Style {
                     bg: .Some(ui.Color.over_srgb(t.surface, danger, 0.10))
                     border_w: 1.0
@@ -181,10 +214,7 @@ pub fn draw_http(s: State, mut v: ui.View<Msg>) {
                 v.text("http_persist_error", s.persist_error, st)
             }
             if details {
-                let body = if ws { "消息" } else if s.http_body_type == BODY_NONE { "请求体" } else { "请求体 · 已设" }
-                let auth = if s.http_auth_kind == AUTH_NONE { "认证" } else { "认证 · 已设" }
-                let headers = if s.http_headers.len() > 0u64 { "请求头 ${s.http_headers.len()}" } else { "请求头" }
-                mac_segments(mut v, "tabs", [headers, body, auth, "选项", "参数", "测试"], s.http_tab, if compact { 492.0 } else { 604.0 }, s.dark_mode, |i| .HttpTab { index: i })
+                request_tabs(mut v, s, t)
                 if s.http_tab == TAB_AUTH {
                     v.col("auth", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: area_st }, { mut v =>
                         draw_auth(mut v, s, t)
@@ -242,17 +272,27 @@ priv fn draw_history(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let start = s.http_list_window_start
     let end = std.num.min(start + s.http_rows, total)
     let at = history_window(s, false)
-    v.list("http_hist_list", ui.Box.fill(), at, { mut v =>
-        if total == 0u64 {
-            small_label(mut v, "http_hist_empty", if s.http_search.len > 0u64 { "没有匹配的请求" } else if favorites { key_hint(s.macos, "在历史中选择请求，按 Ctrl+P 收藏") } else { "发送请求后，记录会出现在这里" }, t)
-        }
-        for i in at.first..at.end {
-            draw_history_row(mut v, s.http_store.entries[s.http_list_indices[i]], i, s, t)
-        }
-    })
+    if total == 0u64 {
+        let search = !s.http_search.is_empty()
+        let title = if search { "没有匹配的请求" } else if favorites { "还没有收藏的请求" } else { "暂无请求历史" }
+        let note = if search { "试试其他请求名、地址或方法。" } else if favorites { key_hint(s.macos, "在历史中选择请求，按 Ctrl+P 收藏。") } else { "发送请求后，记录会出现在这里。" }
+        v.col("http_hist_list", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 9.0 }, { mut v =>
+            if v.height() >= 580.0 { empty_symbol(mut v, if search { .Search } else if favorites { .Star } else { .History }, t, s.dark_mode) }
+            section_label(mut v, "http_hist_empty", title, t)
+            small_label(mut v, "note", note, t)
+        })
+    } else {
+        v.list("http_hist_list", ui.Box.fill(), at, { mut v =>
+            for i in at.first..at.end {
+                draw_history_row(mut v, s.http_store.entries[s.http_list_indices[i]], i, s, t)
+            }
+        })
+    }
     history_input(mut v, false)
     v.row("http_hist_pager", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }, { mut v =>
-        small_label(mut v, "http_hist_hint", key_hint(s.macos, "↑ ↓  选择    Enter  载入    Ctrl+P  收藏"), t)
+        shortcut_hint(mut v, "move", "↑ ↓", "选择", t)
+        shortcut_hint(mut v, "load", key_hint(s.macos, "Enter"), "载入", t)
+        shortcut_hint(mut v, "favorite", key_hint(s.macos, "Ctrl+P"), "收藏", t)
         v.spacer("http_hist_pager_gap", .Fill, .Fixed { pt: 1.0 })
         if total > s.http_rows {
             action_button(mut v, "http_hist_prev", "上页", .Ghost, start == 0u64, .HttpHistoryPage { delta: -1i64 }, s.dark_mode)
@@ -267,21 +307,20 @@ priv const HTTP_ROW_HEIGHT: f32 = 48.0
 priv fn draw_history_row(mut v: ui.View<Msg>, entry: cliptools.http.HttpHistoryEntry, index: u64, s: State, t: ui.Theme) {
     let active = entry.id == s.http_list_selected
     let row_st = v.style(ui.Style {
-        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if s.dark_mode { 0.20 } else { 0.11 }) } else { t.surface })
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+        bg: .Some(if active { selection_fill(t) } else { t.surface })
+        hover_bg: .Some(if active { selection_fill(t) } else { hover_fill(t) })
         radius: 7.0
         pad: ui.Insets.xy(8.0, 0.0)
     })
     v.row_ix(index, ui.Box { w: .Fill, h: .Fixed { pt: HTTP_ROW_HEIGHT }, align: .Center, gap: 8.0, style: row_st }, { mut v =>
         v.on_click(.HttpHistoryLoad { id: entry.id })
-        let ink = method_ink(s.dark_mode, entry.request.method)
-        let method_st = text_style(mut v, ink, 12.0, ui.FACE_SEMIBOLD)
-        v.text_box("method", entry.request.method, .Fixed { pt: 58.0 }, .Hug, method_st)
-        let body_st = text_style(mut v, t.text, 13.0, ui.FACE_REGULAR)
+        method_badge(mut v, entry.request.method, t, s.dark_mode, false)
+        let body_st = text_style(mut v, t.text, 13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
         v.col("body", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
             v.text_box("url", fit_line(entry.request.url, ((editor_width(s, v.width()) - 280.0) / 7.0).to_u64()), .Fill, .Fixed { pt: 18.0 }, body_st)
             let label = if entry.context.path.is_empty() { entry.context.project.clone() } else { entry.context.path.clone() }
-            small_label(mut v, "saved", fit_line("${entry.saved_at}    ${label}", ((editor_width(s, v.width()) - 280.0) / 7.0).to_u64()), t)
+            let detail = if label.is_empty() { entry.saved_at.clone() } else { "${entry.saved_at}  ·  ${label}" }
+            small_label(mut v, "saved", fit_line(detail, ((editor_width(s, v.width()) - 280.0) / 7.0).to_u64()), t)
         })
         action_button(mut v, "hist_fav", if entry.favorite { "取消收藏" } else { "收藏" }, .Ghost, false, .HttpHistoryFavorite { id: entry.id }, s.dark_mode)
         action_button(mut v, "hist_del", "删除", .Ghost, false, .HttpHistoryDelete { id: entry.id }, s.dark_mode)
@@ -290,17 +329,18 @@ priv fn draw_history_row(mut v: ui.View<Msg>, entry: cliptools.http.HttpHistoryE
 
 priv fn draw_headers(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("http_headers_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-        if s.http_headers.len() == 0u64 {
-            small_label(mut v, "empty_headers", "可直接发送请求，或添加自定义请求头", t)
-        } else { section_label(mut v, "http_headers_label", "请求头", t) }
+        section_label(mut v, "http_headers_label", "自定义请求头", t)
+        if s.http_headers.is_empty() { small_label(mut v, "empty_headers", "可选", t) }
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
         if s.http_method != "WS" {
             api_button(mut v, "json", "设为 JSON", .Ghost, .JsonBody, s.dark_mode)
         }
-        action_button(mut v, "http_header_add", "添加请求头", .Ghost, false, .HttpHeaderAdd, s.dark_mode)
+        labeled_action(mut v, "http_header_add", "添加请求头", .Some(.Plus), .Secondary, false, .HttpHeaderAdd, s.dark_mode)
     })
     if s.http_url.is_empty() && s.http_method == "GET" && s.http_headers.is_empty() {
         draw_api_shortcuts(mut v, s, t)
+    } else if s.http_headers.is_empty() && !split_request_response(s, v.height()) && !s.http_sending {
+        request_hint(mut v, s, t, .Text, "未添加自定义请求头", "可按需添加 Accept、User-Agent 等字段。")
     }
     let i = 0u64
     while i < s.http_headers.len() {
@@ -328,6 +368,15 @@ priv fn draw_headers(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     }
 }
 
+priv fn request_hint(mut v: ui.View<Msg>, s: State, t: ui.Theme, glyph: Icon, title: str, hint: str) {
+    let space = std.num.clamp((v.height() - 480.0) * 0.46, 0.0, 280.0)
+    v.col("empty", ui.Box { w: .Fill, align: .Center, gap: 9.0, pad: ui.Insets { top: space } }, { mut v =>
+        empty_symbol(mut v, glyph, t, s.dark_mode)
+        section_label(mut v, "title", title, t)
+        small_label(mut v, "hint", hint, t)
+    })
+}
+
 priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("body_line", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
         if s.http_method == "WS" { small_label(mut v, "message", key_hint(s.macos, "连接后按 Ctrl+Enter 发送文本"), t) }
@@ -339,7 +388,9 @@ priv fn draw_body(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             action_button(mut v, "format", "格式化 JSON", .Secondary, s.http_body.len == 0u64, .BodyFormat, s.dark_mode)
         }
     })
-    if s.http_body_type == BODY_RAW {
+    if s.http_body_type == BODY_NONE && !split_request_response(s, v.height()) {
+        request_hint(mut v, s, t, .Code, "当前请求不带正文", "选择原始文本、表单或文件来添加正文。")
+    } else if s.http_body_type == BODY_RAW {
         if s.body_finding {
             v.row("find_bar", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
                 let spec = input_spec(mut v, t, s.body_find_text)
@@ -383,7 +434,9 @@ priv fn draw_auth(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
         mac_segments(mut v, "http_auth_kind", ["无", "Basic", "Bearer"], s.http_auth_kind, 260.0, s.dark_mode, |i| .HttpAuthPicked { index: i })
     })
-    if s.http_auth_kind != AUTH_NONE {
+    if s.http_auth_kind == AUTH_NONE && !split_request_response(s, v.height()) {
+        request_hint(mut v, s, t, .Lock, "未设置认证方式", "选择 Basic 或 Bearer 来填写凭据。")
+    } else if s.http_auth_kind != AUTH_NONE {
         small_label(mut v, "auth_note", "认证信息由当前系统账户保护。复制 cURL 会包含直接填写的凭据。", t)
     }
     if s.http_auth_kind == AUTH_BASIC {
@@ -422,17 +475,25 @@ pub const PREVIOUS_RESPONSE: str = "请求已修改"
 priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     if s.http_response is .Some(r) {
         let cut = if r.truncated { " · 已截断" } else { "" }
-        let compact = editor_width(s, v.width()) < COMPACT_WIDTH
+        let width = editor_width(s, v.width())
+        let compact = width < 780.0
+        let glyphs = width >= 884.0
         let ws = s.http_method == "WS"
-        let status_line = if ws { "101  ·  ${s.api.ws_count} 条消息" } else if compact { "${r.status}" } else { "${r.status} ${cliptools.http.status_text(r.status)}" }
+        let previous = s.api.result == PREVIOUS_RESPONSE
+        let metrics = if compact && previous { "${r.duration_ms} ms${cut}" }
+            else { "${r.duration_ms} ms  ·  ${r.size} 字节${cut}" }
+        let detail = cliptools.http.status_text(r.status)
+        let status = if detail.is_empty() { "${r.status}" } else { "${r.status} ${detail}" }
+        // Keep the response controls reachable even with long reason phrases.
+        let text_width = v.measure_text(metrics, ui.Font.sized(12.0, ui.FACE_REGULAR)) +
+            v.measure_text(status, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        let room = width - (if compact { 400.0 } else if glyphs { 510.0 } else { 468.0 })
+        let status_line = if previous { "上次响应 ${r.status} · 已修改" }
+            else if ws { "101  ·  ${s.api.ws_count} 条消息" }
+            else if text_width > room { "${r.status}" } else { status }
         v.row("http_resp_head", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            let ink = status_ink(s.dark_mode, r.status >= 400u32, r.status >= 300u32)
-            let st = text_style(mut v, ink, 13.0, ui.FACE_SEMIBOLD)
-            if s.api.result == PREVIOUS_RESPONSE {
-                small_label(mut v, "http_status", "上次响应 ${r.status} · 已修改", t)
-            } else { v.text("http_status", status_line, st) }
-            let metrics = if compact && s.api.result == PREVIOUS_RESPONSE { "${r.duration_ms} ms${cut}" }
-                else { "${r.duration_ms} ms   ·   ${r.size} 字节${cut}" }
+            let ink = if previous { warning_ink(s.dark_mode) } else { status_ink(s.dark_mode, r.status >= 400u32, r.status >= 300u32) }
+            status_label(mut v, "http_status", status_line, ink, t)
             small_label(mut v, "metrics", metrics, t)
             v.spacer("http_resp_head_gap", .Fill, .Fixed { pt: 1.0 })
             if !ws && !s.http_show_headers && !r.truncated && (r.body.len <= VIEW_LIMIT || r.is_binary) {
@@ -448,8 +509,9 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                 api_button(mut v, "export", "另存为", .Ghost, .Export, s.dark_mode)
             }
             if s.http_show_headers || (!r.is_binary && r.body.len > 0u64) {
-                action_button(mut v, "resp_find", "查找", .Ghost, false, .RespFind, s.dark_mode)
-                action_button(mut v, "http_resp_copy", if compact { "复制" } else if s.http_show_headers { "复制响应头" } else { "复制原文" }, .Secondary, false, .HttpCopyResponse, s.dark_mode)
+                labeled_action(mut v, "resp_find", "查找", if glyphs { .Some(.Search) } else { .None }, .Ghost, false, .RespFind, s.dark_mode)
+                let copy = if compact { "复制" } else if s.http_show_headers { "复制响应头" } else { "复制原文" }
+                labeled_action(mut v, "http_resp_copy", copy, if glyphs { .Some(.Copy) } else { .None }, .Secondary, false, .HttpCopyResponse, s.dark_mode)
             }
         })
         if s.api.result != PREVIOUS_RESPONSE { draw_verdict(mut v, s, t) }
@@ -489,44 +551,57 @@ priv fn draw_response(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
 }
 
 priv fn status_ink(dark: bool, bad: bool, warn: bool) -> ui.Color {
-    if bad {
-        ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
-    } else if warn {
-        ui.Color.from_rgb(if dark { 0xFF9F0Au32 } else { 0xB25000u32 }, 1.0)
-    } else {
-        ui.Color.from_rgb(if dark { 0x30D158u32 } else { 0x1E7A34u32 }, 1.0)
-    }
+    if bad { danger_ink(dark) } else if warn { warning_ink(dark) } else { success_ink(dark) }
 }
 
 priv fn method_ink(dark: bool, method: str) -> ui.Color {
-    if method == "DELETE" {
-        ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
-    } else if method == "GET" {
-        ui.Color.from_rgb(if dark { 0x82DBBCu32 } else { 0x116553u32 }, 1.0)
-    } else if method == "POST" {
-        ui.Color.from_rgb(if dark { 0xD7B2FFu32 } else { 0x743399u32 }, 1.0)
-    } else {
-        accent_ink(dark)
+    if method == "DELETE" { return danger_ink(dark) }
+    if method == "GET" { return success_ink(dark) }
+    if method == "PATCH" { return warning_ink(dark) }
+    if method == "POST" {
+        return ui.Color.from_rgb(if dark { 0xD3B2FFu32 } else { 0x7235A5u32 }, 1.0)
     }
+    if method == "WS" {
+        return ui.Color.from_rgb(if dark { 0x86DDF2u32 } else { 0x02607Bu32 }, 1.0)
+    }
+    accent_ink(dark)
+}
+
+priv fn method_badge(mut v: ui.View<Msg>, method: str, t: ui.Theme, dark: bool, small: bool) {
+    let ink = method_ink(dark, method)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, ink, 0.10)), radius: 5.0, squircle: true })
+    let w = if small { 47.0f32 } else { 72.0f32 }
+    let h = if small { 20.0f32 } else { 24.0f32 }
+    v.col("method", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, align: .Center, justify: .Center, style: st }, { mut v =>
+        let text = if small { fit_line(method, 7u64) } else { fit_line(method_label(method), 9u64) }
+        let label = v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(if small { 10.5 } else { 11.5 }, ui.FACE_SEMIBOLD, .Center) })
+        v.text_box("verb", text, .Fill, .Fill, label)
+    })
 }
 
 priv fn method_button(mut v: ui.View<Msg>, key: str, method: str, msg: Msg, toggle: bool, dark: bool) {
     let t = panel_theme(dark)
     let ink = method_ink(dark, method)
     let st = v.style(ui.Style {
-        bg: .Some(ui.Color.over_srgb(t.bg, ink, 0.10))
-        hover_bg: .Some(ui.Color.over_srgb(t.bg, ink, 0.18))
-        color: .Some(ink)
+        bg: .Some(ui.Color.over_srgb(t.surface, ink, 0.10))
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, ink, 0.16))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, ink, 0.20))
+        border: .Some(ui.Color.over_srgb(t.surface, ink, 0.24))
+        border_w: if toggle { 1.0 } else { 0.0 }
         radius: 7.0
         squircle: true
-        pad: ui.Insets.xy(7.0, 4.0)
-        font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center)
+        pad: ui.Insets.xy(7.0, 0.0)
         focus_for: v.scope_id().child(key)
     })
-    let label = if toggle { "${one_line(method_label(method), 10u64)}  ▼" } else { method_label(method) }
-    let width = if method == "WS" { 112.0f32 } else { 92.0f32 }
-    v.button_box(key, label, if toggle { .Fixed { pt: width } } else { .Hug }, .Fixed { pt: 32.0 }, st, msg.clone())
-    v.describe(ui.SELECTABLE, label.clone())
+    let width = if method == "WS" || method.len > 7u64 { 128.0f32 } else { 96.0f32 }
+    let w: ui.Sizing = if toggle { .Fixed { pt: width } } else { .Hug }
+    v.row(key, ui.Box { w, h: .Fixed { pt: 32.0 }, style: st, gap: 5.0, align: .Center, justify: .Center }, { mut v =>
+        v.on_click(msg.clone())
+        let text = text_style(mut v, ink, 12.0, ui.FACE_SEMIBOLD)
+        v.text("label", fit_line(method_label(method), 10u64), text)
+        if toggle { icon(mut v, .ChevronDown, ink) }
+    })
+    v.describe(ui.SELECTABLE, method_label(method))
 }
 
 /// Enabled/disabled chip with color, wording and SELECTED semantics.

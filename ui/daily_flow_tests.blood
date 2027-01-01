@@ -311,6 +311,20 @@ test "Mac key hints distinguish Return and the physical Control used by API tabs
     assert key_hint(false, "Shift + Enter") == "Shift + Enter"
 }
 
+test "method and status text remains readable on tinted and selected backgrounds" {
+    for dark in [false, true] {
+        let t = panel_theme(dark)
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "WS"] {
+            let ink = method_ink(dark, method)
+            assert reading_contrast(t.bg, ink) >= 4.5
+            assert reading_contrast(selection_fill(t), ink) >= 4.5
+            assert reading_contrast(ui.Color.over_srgb(t.surface, ink, 0.10), ink) >= 4.5
+        }
+        assert reading_contrast(t.bg, t.muted) >= 4.5
+        assert reading_contrast(t.surface, t.subtle) >= 4.5
+    }
+}
+
 test "clipboard wheel bubbles from a row, eases and keeps quick paste aligned" {
     let s = sample_history(false)
     s.clip_rows = 2u64

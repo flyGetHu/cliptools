@@ -1,6 +1,7 @@
 // Blood owns document contents and layout. AppKit owns selection, composition,
 // undo history and scrolling. All entry points run on the main thread.
 #import "mac_common.h"
+#import "../editor_palette.h"
 #import <Carbon/Carbon.h>
 #import <QuartzCore/CALayer.h>
 
@@ -18,8 +19,11 @@ static NSString *lineFeeds(NSString *s) {
                stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
 }
 
-static NSColor *ink(uint32_t light, uint32_t dark) {
-    uint32_t rgb = darkMode ? dark : light;
+static const CTEditorPalette *palette(void) {
+    return darkMode ? &editor_dark : &editor_light;
+}
+
+static NSColor *ink(uint32_t rgb) {
     return [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
                                 blue:(rgb & 255) / 255.0 alpha:1];
 }
@@ -129,14 +133,14 @@ static NSUInteger closingBracket(NSString *text, NSUInteger open) {
 
 - (void)drawRect:(NSRect)rect {
     CTDocument *text = self.scrollView.documentView;
-    [ink(0xf6f6f7, 0x242426) setFill];
+    [ink(palette()->gutter) setFill];
     NSRectFill(rect);
-    [ink(0xdedee2, 0x414144) setFill];
+    [ink(palette()->divider) setFill];
     NSRectFill(NSMakeRect(NSWidth(self.bounds) - 1, NSMinY(rect), 1, NSHeight(rect)));
     NSFont *font = mono(12);
-    NSColor *error = ink(0xbf252f, 0xff8286);
-    NSColor *normal = ink(0x57575d, 0xb0b0b6);
-    NSColor *accent = ink(0x0056ae, 0x89c5ff);
+    NSColor *error = ink(palette()->error);
+    NSColor *normal = ink(palette()->muted);
+    NSColor *accent = ink(palette()->accent);
     [self eachVisibleRow:^(NSUInteger row, NSUInteger start, NSRect r) {
         BOOL deleted = text.slot == CTPreview && row <= removedLines.length &&
                        ((const uint8_t *)removedLines.bytes)[row - 1] != 0;
@@ -218,11 +222,11 @@ void ct_editor_json(uint32_t enabled) { jsonAssist = enabled != 0; }
 
 - (void)applyTheme {
     self.enclosingScrollView.appearance = [NSAppearance appearanceNamed:darkMode ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    self.backgroundColor = ink(0xffffff, 0x1e1e20);
+    self.backgroundColor = ink(palette()->surface);
     self.enclosingScrollView.backgroundColor = self.backgroundColor;
     self.enclosingScrollView.verticalRulerView.needsDisplay = YES;
-    self.insertionPointColor = ink(0x0056ae, 0x89c5ff);
-    self.textColor = ink(0x1d1d1f, 0xf5f5f7);
+    self.insertionPointColor = ink(palette()->accent);
+    self.textColor = ink(palette()->text);
     [self highlight];
 }
 
@@ -333,7 +337,7 @@ void ct_editor_json(uint32_t enabled) { jsonAssist = enabled != 0; }
     NSUInteger lines = [self.lineStarts countOfIndexesInRange:self.folded];
     NSString *label = [NSString stringWithFormat:@" … %@   已折叠 %lu 行", suffix, (unsigned long)lines];
     [label drawAtPoint:NSMakePoint(origin.x + NSMaxX(r), origin.y + NSMinY(r))
-        withAttributes:@{NSFontAttributeName:self.font, NSForegroundColorAttributeName:ink(0x0056ae, 0x89c5ff)}];
+        withAttributes:@{NSFontAttributeName:self.font, NSForegroundColorAttributeName:ink(palette()->accent)}];
 }
 
 - (void)highlight {
@@ -343,10 +347,10 @@ void ct_editor_json(uint32_t enabled) { jsonAssist = enabled != 0; }
     NSRange all = NSMakeRange(0, s.length);
     [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
     if ((self.slot == CTPreview && reading) || s.length > 16384) return;
-    NSColor *key = ink(0x005ab5, 0x8ecbff);
-    NSColor *string = ink(0x167340, 0x89dab6);
-    NSColor *number = ink(0xa85200, 0xffc484);
-    NSColor *word = ink(0x783ca0, 0xd3a5ff);
+    NSColor *key = ink(palette()->key);
+    NSColor *string = ink(palette()->string);
+    NSColor *number = ink(palette()->number);
+    NSColor *word = ink(palette()->literal);
     NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789.eE+-"];
     NSCharacterSet *letters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"];
     NSUInteger tokens = 0;
@@ -402,7 +406,7 @@ void ct_editor_json(uint32_t enabled) { jsonAssist = enabled != 0; }
     if (!s.length) return;
     self.errorRange = [s rangeOfComposedCharacterSequenceAtIndex:MIN(at, s.length - 1)];
     [layout addTemporaryAttributes:@{NSUnderlineStyleAttributeName:@(NSUnderlineStyleThick | NSUnderlinePatternDot),
-                                     NSUnderlineColorAttributeName:ink(0xbf252f, 0xff8286)}
+                                     NSUnderlineColorAttributeName:ink(palette()->error)}
                 forCharacterRange:self.errorRange];
     // Validation runs on each edit. Locate the error without moving the caret.
     if (self.window.firstResponder != self) [self scrollRangeToVisible:self.errorRange];
@@ -524,8 +528,8 @@ static NSScrollView *newContainer(CTEditorSlot slot, NSRect frame) {
 
 static void applySecretTheme(void) {
     secret.appearance = [NSAppearance appearanceNamed:darkMode ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-    secret.textColor = ink(0x1d1d1f, 0xf5f5f7);
-    secret.backgroundColor = ink(0xffffff, 0x1e1e20);
+    secret.textColor = ink(palette()->text);
+    secret.backgroundColor = ink(palette()->surface);
 }
 
 void ct_editor_theme(uint32_t dark) {

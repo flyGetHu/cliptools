@@ -20,16 +20,86 @@ pub enum Icon {
     Folder
     Settings
     Star
+    Starred
+    Keyboard
     Copy
     Trash
     File
     Image
+    Save
+    History
+    Sidebar
+    Import
+    Preview
+    Capture
+    Send
+    Pin
 }
 
 pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
     v.canvas_static("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c| {
         let pen = ui.canvas.StrokeStyle { width: 1.4, ink: color, caps: ui.CAP_ROUND }
         match shape {
+            .Pin => {
+                let points = [ui.canvas.Pt.new(9.0, 1.5), ui.canvas.Pt.new(14.5, 7.0), ui.canvas.Pt.new(12.5, 7.0),
+                    ui.canvas.Pt.new(9.3, 10.2), ui.canvas.Pt.new(9.3, 13.2), ui.canvas.Pt.new(2.8, 6.7),
+                    ui.canvas.Pt.new(5.8, 6.7), ui.canvas.Pt.new(9.0, 3.5), ui.canvas.Pt.new(9.0, 1.5)]
+                for i in 1..points.len() { c.line(points[i - 1u64], points[i], pen) }
+                c.line(ui.canvas.Pt.new(6.0, 10.0), ui.canvas.Pt.new(2.0, 14.0), pen)
+            }
+            .Send => {
+                let tip = ui.canvas.Pt.new(14.0, 2.0)
+                let joint = ui.canvas.Pt.new(6.5, 9.5)
+                let points = [tip, ui.canvas.Pt.new(1.5, 7.5), joint, ui.canvas.Pt.new(8.5, 14.5), tip, joint]
+                for i in 1..points.len() { c.line(points[i - 1u64], points[i], pen) }
+            }
+            .Save => {
+                let points = [ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(10.5, 2.0), ui.canvas.Pt.new(14.0, 5.5),
+                    ui.canvas.Pt.new(14.0, 14.0), ui.canvas.Pt.new(2.0, 14.0), ui.canvas.Pt.new(2.0, 2.0)]
+                for i in 1..points.len() { c.line(points[i - 1u64], points[i], pen) }
+                c.line(ui.canvas.Pt.new(5.0, 5.5), ui.canvas.Pt.new(9.5, 5.5), pen)
+                c.line(ui.canvas.Pt.new(5.0, 14.0), ui.canvas.Pt.new(5.0, 9.5), pen)
+                c.line(ui.canvas.Pt.new(5.0, 9.5), ui.canvas.Pt.new(11.0, 9.5), pen)
+                c.line(ui.canvas.Pt.new(11.0, 9.5), ui.canvas.Pt.new(11.0, 14.0), pen)
+            }
+            .History => {
+                c.ring(ui.canvas.Pt.new(8.0, 8.0), 6.0, -2.8, 2.8, 1.0, pen)
+                c.line(ui.canvas.Pt.new(1.8, 2.7), ui.canvas.Pt.new(1.8, 6.0), pen)
+                c.line(ui.canvas.Pt.new(1.8, 6.0), ui.canvas.Pt.new(5.1, 6.0), pen)
+                c.line(ui.canvas.Pt.new(8.0, 4.8), ui.canvas.Pt.new(8.0, 8.0), pen)
+                c.line(ui.canvas.Pt.new(8.0, 8.0), ui.canvas.Pt.new(10.6, 9.6), pen)
+            }
+            .Sidebar => {
+                let points = [ui.canvas.Pt.new(1.5, 2.5), ui.canvas.Pt.new(14.5, 2.5),
+                    ui.canvas.Pt.new(14.5, 13.5), ui.canvas.Pt.new(1.5, 13.5), ui.canvas.Pt.new(1.5, 2.5)]
+                for i in 1..points.len() { c.line(points[i - 1u64], points[i], pen) }
+                c.line(ui.canvas.Pt.new(5.5, 2.5), ui.canvas.Pt.new(5.5, 13.5), pen)
+            }
+            .Import => {
+                c.line(ui.canvas.Pt.new(8.0, 1.5), ui.canvas.Pt.new(8.0, 10.0), pen)
+                c.line(ui.canvas.Pt.new(4.5, 6.5), ui.canvas.Pt.new(8.0, 10.0), pen)
+                c.line(ui.canvas.Pt.new(11.5, 6.5), ui.canvas.Pt.new(8.0, 10.0), pen)
+                c.line(ui.canvas.Pt.new(2.0, 10.0), ui.canvas.Pt.new(2.0, 13.5), pen)
+                c.line(ui.canvas.Pt.new(2.0, 13.5), ui.canvas.Pt.new(14.0, 13.5), pen)
+                c.line(ui.canvas.Pt.new(14.0, 13.5), ui.canvas.Pt.new(14.0, 10.0), pen)
+            }
+            .Preview => {
+                let left = ui.canvas.Pt.new(1.0, 8.0)
+                let right = ui.canvas.Pt.new(15.0, 8.0)
+                c.quad_bezier(left, ui.canvas.Pt.new(8.0, -1.5), right, pen)
+                c.quad_bezier(left, ui.canvas.Pt.new(8.0, 17.5), right, pen)
+                c.ring(ui.canvas.Pt.new(8.0, 8.0), 2.1, -3.14, 3.14, 1.0, pen)
+            }
+            .Capture => {
+                for x in [2.0f32, 14.0f32] {
+                    for y in [2.0f32, 14.0f32] {
+                        let corner = ui.canvas.Pt.new(x, y)
+                        c.line(corner, ui.canvas.Pt.new((x + 8.0) * 0.5, y), pen)
+                        c.line(corner, ui.canvas.Pt.new(x, (y + 8.0) * 0.5), pen)
+                    }
+                }
+                c.ring(ui.canvas.Pt.new(8.0, 8.0), 2.3, -3.14, 3.14, 1.0, pen)
+            }
             .Plus => {
                 c.line(ui.canvas.Pt.new(2.5, 8.0), ui.canvas.Pt.new(13.5, 8.0), pen)
                 c.line(ui.canvas.Pt.new(8.0, 2.5), ui.canvas.Pt.new(8.0, 13.5), pen)
@@ -131,11 +201,25 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
                     c.line(ui.canvas.Pt.new(x + 1.8, y), ui.canvas.Pt.new(14.5, y), pen)
                 }
             }
-            .Star => {
+            .Keyboard => {
+                let points = [ui.canvas.Pt.new(1.0, 3.0), ui.canvas.Pt.new(15.0, 3.0),
+                    ui.canvas.Pt.new(15.0, 13.0), ui.canvas.Pt.new(1.0, 13.0), ui.canvas.Pt.new(1.0, 3.0)]
+                for i in 1..points.len() { c.line(points[i - 1u64], points[i], pen) }
+                for x in [4.0f32, 8.0f32, 12.0f32] {
+                    for y in [5.5f32, 8.0f32] {
+                        c.line(ui.canvas.Pt.new(x - 0.3, y), ui.canvas.Pt.new(x + 0.3, y), pen)
+                    }
+                }
+                c.line(ui.canvas.Pt.new(5.5, 10.5), ui.canvas.Pt.new(10.5, 10.5), pen)
+            }
+            .Star | .Starred => {
                 let xs = [8.0f32, 10.1, 15.0, 11.5, 12.3, 8.0, 3.7, 4.5, 1.0, 5.9, 8.0]
                 let ys = [1.0f32, 5.4, 6.1, 9.5, 14.3, 12.0, 14.3, 9.5, 6.1, 5.4, 1.0]
                 for i in 1..11u64 {
-                    c.line(ui.canvas.Pt.new(xs[i - 1u64], ys[i - 1u64]), ui.canvas.Pt.new(xs[i], ys[i]), pen)
+                    let from = ui.canvas.Pt.new(xs[i - 1u64], ys[i - 1u64])
+                    let to = ui.canvas.Pt.new(xs[i], ys[i])
+                    if shape is .Starred { c.tri_solid(from, to, ui.canvas.Pt.new(8.0, 8.0), color, 0u32) }
+                    c.line(from, to, pen)
                 }
             }
             .Copy => {
@@ -184,8 +268,8 @@ pub fn icon(mut v: ui.View<Msg>, shape: Icon, color: ui.Color) {
 pub fn icon_action(mut v: ui.View<Msg>, key: str, glyph: Icon, title: str, color: ui.Color, msg: Msg, dark: bool) {
     let t = panel_theme(dark)
     let st = v.style(ui.Style {
-        hover_bg: .Some(t.border)
-        pressed_bg: .Some(t.bg)
+        hover_bg: .Some(hover_fill(t))
+        pressed_bg: .Some(t.border)
         radius: 7.0
         squircle: true
         pad: ui.Insets.xy(7.0, 5.0)
