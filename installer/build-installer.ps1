@@ -17,7 +17,7 @@ function Find-Blood {
     if ($cmd) { return $cmd.Source }
     $fallback = Join-Path $env:LOCALAPPDATA 'Programs\Blood\bin\blood.exe'
     if (Test-Path $fallback) { return $fallback }
-    throw 'blood.exe not found. Install Blood 0.0.28 or put blood on PATH.'
+    throw 'blood.exe not found. Install Blood 0.0.29 or put blood on PATH.'
 }
 
 function Find-Iscc {

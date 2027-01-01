@@ -11,7 +11,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-BLOOD_COMMIT = "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+BLOOD_COMMIT = "e81cbcb1b714fe58b5f7105029795fb684385674"
 LOCKED = {"abi", "color", "gpu", "html", "image", "jsonrpc", "mcp", "motion", "ui", "ui.app", "ui.authority",
           "ui.desktop", "ui.doc", "ui.handoff", "ui.render_plan", "ui.tokens"}
 

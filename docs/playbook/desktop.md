@@ -22,6 +22,13 @@ review_interval: 1q
 3. 为候选替换先补边界用例，确认行为等价或说明有意改变的体验。移除重复逻辑时同步核对三端接口、构建及打包。独立记录版本升级和行为改动，方便单独回退。
 4. 运行共享检查和受影响平台回归，汇报实际命令、结果与未覆盖的场景。静态检查和模拟输入不能证明原生事件能到达应用。
 
+从 0.0.28 到 [0.0.29](https://github.com/anomalyco/blood/releases/tag/v0.0.29) 的评审
+
+- 工具链与 16 个官方包同步更新。多包工作区的检查、测试和增量构建自动按目标包依赖范围执行。按发布附件 `UPGRADE.md` 和 `api-diff.txt` 核对，官方版本迁移预览未要求改写源码。
+- `http/model.blood` 保留宽容的表单解析和 cURL 编码。新版 `std.url.QueryParams.parse` 会拒绝无效转义与非法 UTF-8，且去掉开头的问号。`std.enc.percent_encode` 的 `.Component` 会转义 `!'()*`。回归见 `http/multipart_tests.blood` 和 `http/curl_tests.blood`。
+- `types.blood` 继续使用官方实体解码。`html.Tree.text_content` 只为 `br` 插入换行，不能保留相邻段落、列表行和表格行的分隔。历史记录继续用 `sort_by` 按时间和 ID 双键降序原地排序。
+- `package.blood` 保留官方仍支持的三端 Link 分段，现有签名检查依赖此格式。新增的 `Ffi.links` 可在需要更细的目标选择时同步迁移检查器。原生编辑器继续负责输入法、焦点和撤销，`ui.SharedDocument` 的文本操作无法单独接管这些系统事件。
+
 从 [0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27) 到 [0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) 的评审示例
 
 - 标准滚动区域沿用官方控件。剪贴板与 API 历史按可见行渲染，使用 Blood 的滚轮输入和 `motion.WheelEase`。真机核对滚轮连续转动与反向、触控板小位移、首末页、展开行和键盘切换。macOS 与 Windows 另测 Option 或 Alt 加数字与当前行号一致，关闭列表后快捷键释放。
@@ -70,7 +77,7 @@ review_interval: 1q
 
 **认准源码。** 已提交时核对同一提交及额外改动。未提交时使用经核对的同一源码 ZIP 和 SHA-256，解压到新目录。单用 `git archive HEAD` 会漏掉本地改动，单用 `git diff` 会漏掉未跟踪文件。覆盖旧目录可能残留已删除的声明。不要复制 `.git`、`.blood`、`build`、应用数据或本机凭据。交接的是源码，各平台各自构建。
 
-先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.28、C++17 编译器、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
+先按 [README](../../README.md#快速开始) 安装当前系统的原生依赖、Blood 0.0.29、C++17 编译器、Python 3 和 Git。核对快照摘要后，从含 `package.blood` 的目录运行[统一入口](../../scripts/verify.py)。
 
 | 范围 | macOS 和 Linux | Windows PowerShell |
 | --- | --- | --- |

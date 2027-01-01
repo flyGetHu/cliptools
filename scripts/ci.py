@@ -14,13 +14,13 @@ sys.dont_write_bytecode = True
 from scripts import artifacts, dependencies
 
 BLOOD = {
-    ("Linux", "x86_64"): ("linux-x86_64.tar.gz", "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"),
-    ("Darwin", "arm64"): ("macos-arm64.tar.gz", "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1"),
-    ("Windows", "x86_64"): ("windows-x86_64.zip", "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"),
+    ("Linux", "x86_64"): ("linux-x86_64.tar.gz", "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083"),
+    ("Darwin", "arm64"): ("macos-arm64.tar.gz", "f9d08c66232ecf20ac9b57653e9556fd1f21e956e72cae2ba7cf829e303e7e86"),
+    ("Windows", "x86_64"): ("windows-x86_64.zip", "d171ec135ccffc0ef69a218c25bcb349578775ad614adc26799cbc832d1388bb"),
 }
-BLOOD_CHECKSUMS_SHA = "4aeba791cf32f29ca111e3b9774d04d0cbb91a7f79244fd4e271384c8a890150"
-WINDOWS_INSTALLER = "https://raw.githubusercontent.com/anomalyco/blood/c3b7430d145ebedb7248e0b92a86780d14c8c211/tools/install/install.ps1"
-WINDOWS_INSTALLER_SHA = "f61a2ef0cac6a53b01fede3aec66e14a67085d99371b6b1c7f7e8d3a12a784af"
+BLOOD_CHECKSUMS_SHA = "aee84c59cd1fa8b4835c526ec5470ea38df7d4404d261c24c86124f66d44e3a7"
+WINDOWS_INSTALLER = "https://raw.githubusercontent.com/anomalyco/blood/e81cbcb1b714fe58b5f7105029795fb684385674/tools/install/install.ps1"
+WINDOWS_INSTALLER_SHA = "65312de2da87419dd4a60c38e50d41441c3e292e21a97235ced05e5b0eee9c50"
 
 
 def check_ref(ref, version):
