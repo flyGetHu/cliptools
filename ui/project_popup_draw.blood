@@ -26,10 +26,10 @@ priv fn project_input(mut v: ui.View<Msg>, path: str, more: bool, count: u64) {
 
 priv fn project_more(mut v: ui.View<Msg>, path: str, t: ui.Theme, count: u64) {
     let st = v.style(ui.Style {
-        color: .Some(t.text), hover_bg: .Some(t.border), radius: 5.0,
-        font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), focus_for: v.scope_id().child("more")
+        color: .Some(t.muted), hover_bg: .Some(t.border), radius: 5.0,
+        font: ui.Font.aligned(9.0, ui.FACE_SEMIBOLD, .Center), focus_for: v.scope_id().child("more")
     })
-    v.text_box("more", "…", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, st)
+    v.text_box("more", "•••", .Fixed { pt: 24.0 }, .Fixed { pt: 22.0 }, st)
     project_input(mut v, path, true, count)
     v.describe(ui.SELECTABLE, "$path 的更多操作")
 }
@@ -44,7 +44,7 @@ priv fn project_option(mut v: ui.View<Msg>, option: ProjectOption, selected: boo
     let t = panel_theme(dark)
     let tint = ui.Color.over_srgb(t.surface, t.accent, 0.12)
     let st = v.style(ui.Style {
-        color: .Some(if option.key == "delete" { ui.Color.from_rgb(if dark { 0xFF453Au32 } else { 0xD70015u32 }, 1.0) } else { t.text })
+        color: .Some(if option.key == "delete" { danger_ink(dark) } else { t.text })
         bg: .Some(if selected { tint } else { ui.Color.clear() })
         hover_bg: .Some(tint), pressed_bg: .Some(t.border)
         pad: ui.Insets.xy(10.0, 4.0), radius: 6.0, focus_for: v.scope_id().child(option.key)

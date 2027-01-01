@@ -164,21 +164,18 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     let hint_cells = display_cells(clip_hk) + display_cells(json_hk) + display_cells(http_hk)
     let show_hints = v.width() >= 780.0 && v.width() >= 576.0 + hint_cells.to_f32() * 6.5
     let show_icons = v.width() >= COMPACT_WIDTH && (!show_hints || v.width() >= 624.0 + hint_cells.to_f32() * 6.5)
-    let bar_style = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(14.0, 7.0) })
+    let bar_style = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.xy(14.0, 7.0) })
     v.row("toolbar", ui.Box { w: .Fill, gap: 4.0, align: .Center, style: bar_style }, { mut v =>
         if s.brand_image is .Some(brand_id) {
             v.image("brand_icon", ui.Size { w: 22.0, h: 22.0 }, brand_id)
         } else {
             let brand_st = v.style(ui.Style {
-                bg: .Some(t.surface)
-                border_w: 1.0
-                border: .Some(t.border)
+                bg: .Some(primary_fill(s.dark_mode))
                 radius: 6.0
                 squircle: true
             })
-            v.col("brand", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: brand_st }, { mut v =>
-                let ink = text_style(mut v, t.text, 13.0, ui.FACE_SEMIBOLD)
-                v.text("mark", "C", ink)
+            v.col("brand", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: brand_st, justify: .Center, align: .Center }, { mut v =>
+                icon(mut v, .Copy, ui.Color.from_rgb(0xFFFFFFu32, 1.0))
             })
         }
         v.spacer("brand_gap", .Fixed { pt: 3.0 }, .Fixed { pt: 1.0 })
@@ -206,8 +203,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
         action_button(mut v, "help_btn", if v.width() >= COMPACT_WIDTH { "快捷键  F1" } else { "快捷键" }, .Ghost, false, .ToggleHelp, s.dark_mode)
         action_button(mut v, "hide_btn", "收起", .Ghost, false, .HidePanel, s.dark_mode)
     })
-    let rule = v.style(ui.Style { bg: .Some(t.border) })
-    v.spacer("divider", .Fill, .Fixed { pt: 1.0 })
+    hairline(mut v, "divider", t)
     if s.feature == FEATURE_CLIPBOARD {
         draw_clipboard(s, mut v)
     } else if s.feature == FEATURE_JSON {
@@ -217,7 +213,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
     } else {
         draw_settings(s, mut v)
     }
-    v.rect("foot_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
+    hairline(mut v, "foot_divider", t)
     v.row("app_status", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }, { mut v =>
         shortcut_hint(mut v, "esc_action", "Esc", esc_action_label(s), t)
         if s.feature == FEATURE_CLIPBOARD {
@@ -241,7 +237,7 @@ priv fn draw_app(s: State, mut v: ui.View<Msg>) {
                     shortcut_hint(mut v, "save", key_hint(s.macos, "Ctrl+S"), "保存", t)
                 }
             } else {
-                shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+1…4"), "切换工具", t)
+                shortcut_hint(mut v, "switch", key_hint(s.macos, "Ctrl+1…3"), "切换工具", t)
             }
         }
     })
@@ -384,15 +380,13 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, glyph: Option<Icon>, s
     active: bool, msg: Msg, dark: bool) {
     let t = panel_theme(dark)
     let compact = v.width() < COMPACT_WIDTH
-    let selected = if dark { ui.Color.over_srgb(t.bg, t.text, 0.12) } else { t.surface }
+    let selected = selection_fill(t)
     let st = v.style(ui.Style {
         bg: .Some(if active { selected } else { ui.Color.clear() })
-        hover_bg: .Some(if active { selected } else { ui.Color.over_srgb(t.bg, t.text, 0.065) })
-        pressed_bg: .Some(ui.Color.over_srgb(t.bg, t.text, 0.13))
-        corners: .Capsule
-        shadow_blur: if active { 3.0 } else { 0.0 }
-        shadow_dy: 1.0
-        shadow_alpha: if active { 0.12 } else { 0.0 }
+        hover_bg: .Some(if active { selected } else { hover_fill(t) })
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.18))
+        radius: 7.0
+        squircle: true
         pad: ui.Insets.xy(if compact { 7.0 } else { 9.0 }, 5.0)
         focus_for: v.scope_id().child(key)
     })
@@ -403,7 +397,7 @@ priv fn nav_tab(mut v: ui.View<Msg>, key: str, name: str, glyph: Option<Icon>, s
         let title = text_style(mut v, ink, 13.5, if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM })
         v.text("name", name, title)
         if !shortcut.is_empty() {
-            let hint = text_style(mut v, t.muted, 11.5, ui.FACE_MEDIUM)
+            let hint = text_style(mut v, if active { ink } else { t.muted }, 11.5, ui.FACE_MEDIUM)
             v.text("shortcut", shortcut, hint)
         }
     })
@@ -454,6 +448,7 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
             if s.settings.settings.paste_gesture is .SingleClick {
                 small_label(mut v, "single_click_warning", "单击记录会直接粘贴到原应用，误触可在原应用中撤销。", t)
             }
+            hairline(mut v, "rule", t)
             mac_switch(mut v, "settings_autostart", if s.macos { "登录后自动启动并驻留菜单栏" } else { "登录 Windows 后自动启动并收起到托盘" }, s.launch_at_startup, .ToggleAutostart, s.dark_mode)
         })
         if s.macos {
@@ -468,12 +463,12 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
         })
         v.col("shortcuts", ui.Box { w: .Fill, gap, style: prefs }, { mut v =>
             v.row("hotkey_heading", ui.Box { w: .Fill, gap: 12.0, align: .Center }, { mut v =>
+                icon(mut v, .Keyboard, t.muted)
                 section_label(mut v, "settings_hotkeys_label", "全局快捷键", t)
                 v.spacer("space", .Fill, .Fixed { pt: 1.0 })
                 small_label(mut v, "settings_hotkeys_hint", if s.macos { "Ctrl 是 ⌃，Cmd 是 ⌘ · 输入后按 Enter 保存" } else { "输入或录制组合键，按 Enter 保存" }, t)
             })
-            if s.inspector.open { draw_inspector(mut v, s); return }
-    for i in 0..cliptools.HOTKEY_TARGETS.len() {
+            for i in 0..cliptools.HOTKEY_TARGETS.len() {
                 let label = cliptools.HOTKEY_TARGETS[i].label()
                 let value = if i < s.hotkey_inputs.len() { s.hotkey_inputs[i].clone() } else { "" }
                 let status = if i < s.hotkey_status.len() { s.hotkey_status[i].clone() } else { "" }
@@ -486,7 +481,7 @@ pub fn draw_settings(s: State, mut v: ui.View<Msg>) {
                     })
                     v.field(key_name, "快捷键", value, spec, |move next| .HotkeyInputChanged { which: i, value: next })
                     v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveHotkey { which: i })
-                    action_button(mut v, "record", if s.recording == i { "按键中 · Esc 取消" } else { "录制" }, .Ghost, false, .RecordShortcut { which: i }, s.dark_mode)
+                    action_button(mut v, "record", if s.recording == i { "请按键 · Esc 取消" } else { "录制" }, if s.recording == i { .Secondary } else { .Ghost }, false, .RecordShortcut { which: i }, s.dark_mode)
                     action_button(mut v, "hotkey_save", "保存", .Secondary, s.recording == i, .SaveHotkey { which: i }, s.dark_mode)
                 })
                 if status.len > 0u64 {

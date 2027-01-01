@@ -31,16 +31,24 @@ priv fn draw_mcp_setup(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         if s.api.app_path.is_empty() {
             small_label(mut v, "failed", "读取程序路径失败，请选择 cliptools 可执行文件，参数填 --mcp。", t)
         } else {
-            let st = text_style(mut v, t.text, 12.0, s.mono_face)
-            v.text("path", "${s.api.app_path}  --mcp", st)
+            let command = v.style(ui.Style { bg: .Some(t.bg), radius: 7.0, pad: ui.Insets.xy(12.0, 10.0) })
+            v.row("command", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: command }, { mut v =>
+                icon(mut v, .Terminal, t.muted)
+                let st = text_style(mut v, t.text, 12.0, s.mono_face)
+                v.text_box("path", "${s.api.app_path}  --mcp", .Fill, .Hug, st)
+            })
             v.row("copy", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                api_button(mut v, "codex", "复制 Codex 命令", .Primary, .CopySetup { codex: true }, s.dark_mode)
-                api_button(mut v, "json", "复制 MCP JSON", .Secondary, .CopySetup { codex: false }, s.dark_mode)
+                labeled_action(mut v, "codex", "复制 Codex 命令", .Some(.Copy), .Primary, false, .Api { action: .CopySetup { codex: true } }, s.dark_mode)
+                labeled_action(mut v, "json", "复制 MCP JSON", .Some(.Code), .Secondary, false, .Api { action: .CopySetup { codex: false } }, s.dark_mode)
             })
             small_label(mut v, "instructions", "在终端中运行 Codex 命令，或将 JSON 合并到客户端配置。重新连接后再试。", t)
         }
-        if !s.http_message.is_empty() { small_label(mut v, "ok", s.http_message, t) }
-        if !s.http_error.is_empty() { small_label(mut v, "error", s.http_error, t) }
+        if !s.http_message.is_empty() { status_label(mut v, "ok", s.http_message, accent_ink(s.dark_mode), t) }
+        if !s.http_error.is_empty() {
+            let error = error_style(mut v, s.dark_mode)
+            v.text("error", s.http_error, error)
+        }
+        hairline(mut v, "example_rule", t)
         section_label(mut v, "example", "可以这样交代任务", t)
         small_label(mut v, "prompt", "按当前接口代码，用 cliptools 给订单项目建成功和异常用例。地址用 {{baseUrl}}。", t)
         small_label(mut v, "manual", key_hint(s.macos, "在「用例变更」核对本次用例，点「批测」或打开单条请求按 Ctrl+Enter 发送。"), t)

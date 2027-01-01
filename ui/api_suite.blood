@@ -278,7 +278,7 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     }
     v.row("summary", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
         let env = if suite.environment.is_empty() { "无环境" } else { suite.environment.clone() }
-        let reserve = if suite.started { 390.0 } else if chosen == 0u64 || missing { 274.0 } else { 170.0 }
+        let reserve = if suite.started { 432.0 } else if chosen == 0u64 || missing { 274.0 } else { 170.0 }
         let width = (std.num.max(0.0f32, v.width() - reserve) / 7.5).to_u64()
         section_label(mut v, "folder", fit_line("${suite.folder}   ·   ${env}", width), t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
@@ -286,7 +286,8 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
             small_label(mut v, "running", "已完成 ${passed + failed} / ${chosen}", t)
             api_button(mut v, "stop", "停止", .Danger, .Stop, s.dark_mode)
         } else if suite.started {
-            section_label(mut v, "score", "${passed} 通过    ${failed} 失败", t)
+            status_label(mut v, "score", "${passed} 通过", success_ink(s.dark_mode), t)
+            status_label(mut v, "failed", "${failed} 失败", if failed > 0u64 { danger_ink(s.dark_mode) } else { t.muted }, t)
             if failed > 0u64 { api_button(mut v, "filter", if suite.failed_only { "显示全部" } else { "只看失败" }, .Ghost, .Failures, s.dark_mode) }
             if failed > 0u64 { api_button(mut v, "retry", "复测失败项", .Secondary, .Retry, s.dark_mode) }
             action_button(mut v, "again", "重新选择", .Secondary, false, .Work { action: .Repeat }, s.dark_mode)
@@ -312,19 +313,22 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         small_label(mut v, "note", "将依次发送勾选的请求。默认仅选 GET、HEAD 和 OPTIONS，请核对目标和写入影响。", t)
     }
     let panel = panel_style(mut v, t, 8.0)
-    v.scroll("cases", ui.Box { w: .Fill, h: .Fill, gap: 9.0, style: panel }, { mut v =>
+    v.scroll("cases", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: panel }, { mut v =>
         if suite.rows.is_empty() { small_label(mut v, "none", "没有可用的请求，请检查是否已改名或移除。", t) }
         for i in 0u64..suite.rows.len() {
             let row = suite.rows[i]
             if suite.failed_only && row.state != .Failed { continue }
             let item = s.suite.snapshot.entries[row.index]
-            v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
-                let label = method_label(item.request.method)
-                let method = text_style(mut v, method_ink(s.dark_mode, item.request.method), 12.0, ui.FACE_SEMIBOLD)
-                v.text_box("method", label, .Fixed { pt: 65.0 }, .Hug, method)
+            let selected = !suite.started && row.selected && row.state == .Ready
+            let fill = if selected || row.state == .Running { selection_fill(t) }
+                else if row.state == .Failed { ui.Color.over_srgb(t.surface, danger_ink(s.dark_mode), 0.06) }
+                else { t.surface }
+            let st = v.style(ui.Style { bg: .Some(fill), radius: 7.0, pad: ui.Insets.xy(10.0, 6.0) })
+            v.row_ix(i, ui.Box { w: .Fill, gap: 10.0, align: .Center, style: st }, { mut v =>
+                method_badge(mut v, item.request.method, t, s.dark_mode, false)
                 v.col("request", ui.Box { w: .Fill, gap: 3.0 }, { mut v =>
                     if !suite.active { v.on_click(.Api { action: .Preview { index: i } }) }
-                    let width = ((v.width() - 285.0) / 7.5).to_u64()
+                    let width = ((v.width() - 336.0) / 7.5).to_u64()
                     section_label(mut v, "name", fit_line(item.path, width), t)
                     small_label(mut v, "host", fit_line(row.target, width), t)
                     if !row.detail.is_empty() || row.state == .Running {
@@ -338,7 +342,10 @@ priv fn draw_suite(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
                     api_button(mut v, "preview", if expanded { "收起" } else { "查看请求" }, .Ghost, .Preview { index: i }, s.dark_mode)
                 }
                 if !suite.started && row.state == .Ready {
-                    api_button(mut v, "select", if row.selected { "已选" } else { "选择" }, if row.selected { .Secondary } else { .Ghost }, .SelectCase { index: i }, s.dark_mode)
+                    let label = if row.selected { "已选" } else { "选择" }
+                    labeled_action(mut v, "select", label, if row.selected { .Some(.Check) } else { .None },
+                        if row.selected { .Secondary } else { .Ghost }, false, .Api { action: .SelectCase { index: i } }, s.dark_mode)
+                    if row.selected { v.describe(ui.SELECTABLE | ui.SELECTED, label.clone()) }
                 } else if !suite.started && row.needs_expectation {
                     action_button(mut v, "expect", "设置预期", .Secondary, false,
                         .WorkTab { action: .Expect { path: item.path.clone() } }, s.dark_mode)

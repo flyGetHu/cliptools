@@ -287,7 +287,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                 }
             }
         } else if s.feature == FEATURE_JSON {
-            let box = lw.session.scene.rect_of(root.child("editor"))
+            let box = lw.session.scene.rect_of(root.child("editor").child("content"))
             let focus = s.focus_field_ticks > 0u64 && !s.finding
             let live = if s.json_original is .Some(source) {
                 show_editor(panes.source.slot, box, source, mut panes.source.text, focus)
@@ -305,7 +305,7 @@ pub fn Editors.sync(mut panes: Editors, mut runner: ui.app.Runner<ui.app.Main, M
                     changed = true
                 }
             }
-            let preview = lw.session.scene.rect_of(root.child("preview"))
+            let preview = lw.session.scene.rect_of(root.child("preview").child("content"))
             if s.json_types is .Some(types) {
                 let _ = show_editor(cliptools.PREVIEW_EDITOR, preview, types, mut panes.preview, false)
             } else {

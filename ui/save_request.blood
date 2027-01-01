@@ -97,8 +97,8 @@ priv fn location_label(path: str, cells: u64) -> str {
     let label = path.replace("/", " › ")
     if display_cells(label) <= cells || !path.contains("/") { return fit_line(label, cells) }
     let project = fit_line(project_name(path), cells / 3u64)
-    let prefix = "${project} … "
     let parts = path.split("/")
+    let prefix = if project.ends_with("…") || parts.len() == 2u64 { "${project} › " } else { "${project} … " }
     let index = parts.len() - 1u64
     let tail = parts[index].clone()
     while index > 1u64 {
@@ -195,6 +195,7 @@ priv fn draw_save_page(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.col("api_page", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(14.0) }, { mut v =>
         v.col("save_sheet", ui.Box { w: .Fill, max_w: SAVE_SHEET_WIDTH, h: .Hug, gap: 12.0, style: panel }, { mut v =>
             v.row("top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, { mut v =>
+                icon(mut v, if api.save_choose { .Folder } else { .Save }, accent_ink(s.dark_mode))
                 let st = text_style(mut v, t.text, 17.0, ui.FACE_SEMIBOLD)
                 v.text("title", if api.save_choose { "选择保存位置" } else if api.save_copy { "另存请求" } else { "保存请求" }, st)
                 v.spacer("space", .Fill, .Hug)
@@ -211,8 +212,7 @@ priv fn draw_save_form(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     let room = std.num.clamp((v.width() - 88.0) / 8.0, 30.0, 75.0).to_u64()
     let summary = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(10.0, 6.0), radius: 7.0 })
     v.row("request", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: summary }, { mut v =>
-        let verb = text_style(mut v, method_ink(s.dark_mode, s.http_method), 12.0, ui.FACE_SEMIBOLD)
-        v.text("method", method_label(s.http_method), verb)
+        status_label(mut v, "method", method_label(s.http_method), method_ink(s.dark_mode, s.http_method), t)
         let text = text_style(mut v, t.muted, 12.5, ui.FACE_MEDIUM)
         let url = fit_line(request_summary_url(s.http_url), room - 12u64)
         v.text_box("url", url, .Fill, .Fixed { pt: 20.0 }, text)

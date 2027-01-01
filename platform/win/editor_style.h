@@ -1,18 +1,18 @@
-// RichEdit positions index UTF-16 code units with a single CR per line.
-static COLORREF editor_bg = RGB(32,33,41);
-static COLORREF editor_fg = RGB(226,230,242);
-static COLORREF editor_gutter_ink = RGB(143,151,177);
-static COLORREF editor_fold_ink = RGB(160,180,255);
-static COLORREF editor_key_ink = RGB(154,181,255);
-static COLORREF editor_str_ink = RGB(137,218,182);
-static COLORREF editor_num_ink = RGB(255,196,132);
-static COLORREF editor_word_ink = RGB(211,165,255);
-#define EDITOR_BG editor_bg
-#define EDITOR_FG editor_fg
+#include "../editor_palette.h"
+
+static const CTEditorPalette *editor_colors = &editor_dark;
+
+static COLORREF editor_rgb(uint32_t rgb) {
+    return RGB(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+}
+#define EDITOR_BG editor_rgb(editor_colors->surface)
+#define EDITOR_FG editor_rgb(editor_colors->text)
+
 #ifndef CFU_NONE
 #define CFU_NONE 0
 #define CFU_WAVE 10
 #endif
+// RichEdit positions index UTF-16 code units with a single CR per line.
 static void format_range(Pane *p,LONG first,LONG last,COLORREF color,BOOL hidden) {
     CHARFORMAT2W fmt={.cbSize=sizeof fmt,.dwMask=CFM_HIDDEN|CFM_COLOR|CFM_UNDERLINE|CFM_UNDERLINETYPE,
         .dwEffects=hidden?CFE_HIDDEN:0,.bUnderlineType=(BYTE)CFU_NONE,.crTextColor=color};
@@ -66,13 +66,13 @@ static void style_document(Pane *p,const WCHAR *s,LONG from,LONG to) {
                 if (s[i]) ++i;
                 LONG k=i;
                 while (iswspace(s[k])) ++k;
-                color=s[k]==':'?editor_key_ink:editor_str_ink;
+                color=s[k]==':'?editor_rgb(editor_colors->key):editor_rgb(editor_colors->string);
             } else if (iswdigit(s[i]) || s[i]=='-') {
                 while (s[i] && wcschr(L"0123456789.eE+-",s[i])) ++i;
-                color=editor_num_ink;
+                color=editor_rgb(editor_colors->number);
             } else if (iswalpha(s[i])) {
                 while (iswalpha(s[i])) ++i;
-                color=editor_word_ink;
+                color=editor_rgb(editor_colors->literal);
             } else { ++i; continue; }
             if (FAILED(ITextRange_SetRange(range,start,i)) || FAILED(ITextFont_SetForeColor(font,color))) break;
             ++tokens;
@@ -147,7 +147,7 @@ static void paint_fold_hint(Pane *p) {
     if (!dc) return;
     HGDIOBJ old = SelectObject(dc, p->font);
     SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, editor_fold_ink);
+    SetTextColor(dc, editor_rgb(editor_colors->accent));
     WCHAR label[48];
     int n = swprintf(label, 48, L"  …  已折叠 %ld 行", p->folded_lines);
     if (n > 0) TextOutW(dc, pt.x, pt.y, label, n);
@@ -165,7 +165,7 @@ static LRESULT CALLBACK gutter_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
     RECT r;
     GetClientRect(h,&r);
     if (dc) {
-        SetDCBrushColor(dc,EDITOR_BG);
+        SetDCBrushColor(dc,editor_rgb(editor_colors->gutter));
         FillRect(dc,&r,GetStockObject(DC_BRUSH));
         SelectObject(dc,p->font);
         SetBkMode(dc,TRANSPARENT);
@@ -188,14 +188,14 @@ static LRESULT CALLBACK gutter_proc(HWND h,UINT msg,WPARAM w,LPARAM l) {
             BOOL removed = p == &panes[PREVIEW] && (uint64_t)line < removed_count && removed_lines[line];
             BOOL is_err = removed || ((int)(line+1)==p->err_row && p->err_row>0);
             if (is_err) {
-                SetDCBrushColor(dc,RGB(255,105,106));
+                SetDCBrushColor(dc,editor_rgb(editor_colors->error));
                 RECT bar={0,pt.y,3,pt.y+step};
                 FillRect(dc,&bar,GetStockObject(DC_BRUSH));
             }
-            SetTextColor(dc,is_err ? RGB(255,105,106) : editor_gutter_ink);
+            SetTextColor(dc,is_err ? editor_rgb(editor_colors->error) : editor_rgb(editor_colors->muted));
             DrawTextW(dc,label,-1,&box,DT_RIGHT|DT_SINGLELINE);
             if (open>=0) {
-                SetTextColor(dc,editor_fold_ink);
+                SetTextColor(dc,editor_rgb(editor_colors->accent));
                 TextOutW(dc,r.right-step+3,pt.y,open+1==p->fold_start?L"+":L"−",1);
             }
         } else if (open>=0 && GET_Y_LPARAM(l)>=pt.y && GET_Y_LPARAM(l)<pt.y+step) {

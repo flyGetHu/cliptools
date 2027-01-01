@@ -55,10 +55,11 @@ priv fn permission_row(mut v: ui.View<Msg>, s: State, t: ui.Theme, permission: P
         small_label(mut v, "permission", system, t)
         v.spacer("space", .Fill, .Fixed { pt: 1.0 })
         if granted {
-            let ok = ok_style(mut v, s.dark_mode)
-            v.text("granted", "已授权", ok)
+            status_label(mut v, "granted", "已授权", success_ink(s.dark_mode), t)
+        } else if status.is_none() {
+            small_label(mut v, "status", "检测中", t)
         } else {
-            small_label(mut v, "status", if status.is_none() { "检测中" } else { "未授权" }, t)
+            status_label(mut v, "status", "未授权", warning_ink(s.dark_mode), t)
         }
         action_button(mut v, "open", if granted { "管理" } else { "去设置" }, if granted { .Ghost } else { .Secondary },
             s.permissions.pending.is_some(), .OpenPermission { permission }, s.dark_mode)

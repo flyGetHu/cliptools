@@ -41,13 +41,14 @@ pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                 v.row("projects", ui.Box { w: .Fill, align: .Center }, { mut v =>
                     section_label(mut v, "label", "全部项目", t)
                     v.spacer("gap", .Fill, .Hug)
-                    action_button(mut v, "add", "新建项目", .Ghost, tree_busy(s), .Project { action: .Create { parent: "" } }, dark)
+                    labeled_action(mut v, "add", "新建项目", .Some(.Plus), .Ghost, tree_busy(s), .Project { action: .Create { parent: "" } }, dark)
                 })
                 // Blood does not attach input handlers directly to scroll nodes.
                 v.col("area", ui.Box.fill(), { mut v => draw_projects(mut v, s, t, inside) })
                 if !tree_busy(s) { project_context(mut v, "") }
             } else { draw_matches(mut v, s, t, inside, matches, selection) }
         }
+        hairline(mut v, "tool_rule", t)
         v.row("tools", ui.Box { w: .Fill, gap: 4.0, align: .Center }, { mut v =>
             if s.api.load_error.is_empty() { api_button(mut v, "manage", "管理项目", .Ghost, .Browse, dark) }
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
@@ -57,10 +58,10 @@ pub fn draw_work_tree(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
 }
 
 priv fn row_ink(mut v: ui.View<Msg>, t: ui.Theme, selected: bool) -> ui.StyleId {
-    let tint = ui.Color.over_srgb(t.surface, t.accent, 0.13)
+    let tint = selection_fill(t)
     v.style(ui.Style {
         bg: .Some(if selected { tint } else { ui.Color.clear() })
-        hover_bg: .Some(if selected { tint } else { ui.Color.over_srgb(t.surface, t.text, 0.06) })
+        hover_bg: .Some(if selected { tint } else { hover_fill(t) })
         radius: 6.0
         pad: ui.Insets.xy(4.0, 3.0)
     })
@@ -81,7 +82,8 @@ priv fn tree_button(mut v: ui.View<Msg>, key: str, label: str, dark: bool, move 
         pad: ui.Insets.xy(2.0, 4.0)
         hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.12))
         pressed_bg: .Some(t.border)
-        color: .Some(accent_ink(dark))
+        color: .Some(t.muted)
+        hover_color: .Some(accent_ink(dark))
         radius: 5.0
         focus_for: v.scope_id().child(key)
         font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Center)
@@ -96,9 +98,9 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
     v.scroll("folders", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }, { mut v =>
         if rows.is_empty() {
             v.col("empty", ui.Box { w: .Fill, gap: 9.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }, { mut v =>
-                icon_tile(mut v, "symbol", .Folder, accent_ink(s.dark_mode), t.bg)
+                empty_symbol(mut v, .Folder, t, s.dark_mode)
                 section_label(mut v, "title", "还没有项目", t)
-                small_label(mut v, "hint", "新建项目或保存当前请求", t)
+                small_label(mut v, "hint", "保存的请求会按项目分组", t)
                 if !s.http_url.is_empty() {
                     api_button(mut v, "save", "保存当前请求", .Secondary, .Save, s.dark_mode)
                 }
@@ -120,7 +122,10 @@ priv fn draw_projects(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
                     let face = if root { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
                     let label = text_style(mut v, t.text, 13.0, face)
                     let buttons = (if busy { 0.0 } else { 25.0 }) + (TREE_ACTION_WIDTH + 1.0) * (if can_review { 2.0 } else if actions { 1.0 } else { 0.0 })
-                    let name = tree_text(file_basename(path), width - indent - buttons - 34.0)
+                    let space = width - indent - buttons - 34.0
+                    let show_folder = root && space >= 74.0
+                    if show_folder { icon(mut v, .Folder, t.muted) }
+                    let name = tree_text(file_basename(path), if show_folder { space - 18.0 } else { space })
                     v.text_box("name", name, .Fill, .Fixed { pt: 20.0 }, label)
                     v.describe(ui.SELECTABLE, path.clone())
                 })
@@ -150,12 +155,7 @@ priv fn draw_tree_entry(mut v: ui.View<Msg>, s: State, t: ui.Theme, entry: clipt
     v.row("request_${entry.path}", ui.Box { w: .Fill, h: height, align: .Center, gap: 4.0, style: st }, { mut v =>
         if !busy { v.on_click(.WorkTree { action: .Open { path: entry.path.clone() } }) }
         if indent > 0.0 { v.spacer("indent", .Fixed { pt: indent }, .Fixed { pt: 1.0 }) }
-        let method_color = method_ink(s.dark_mode, method)
-        let method_style = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, method_color, 0.11)), radius: 5.0, squircle: true })
-        v.col("method", ui.Box { w: .Fixed { pt: 47.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: method_style }, { mut v =>
-            let label = text_style(mut v, method_color, 10.5, ui.FACE_SEMIBOLD)
-            v.text("verb", fit_line(method, 7u64), label)
-        })
+        method_badge(mut v, method, t, s.dark_mode, true)
         v.col("item", ui.Box { w: .Fill, gap: 1.0 }, { mut v =>
             let color = if busy { t.muted } else if selected { accent_ink(s.dark_mode) } else { t.text }
             let face = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
@@ -220,8 +220,11 @@ priv fn draw_changes(mut v: ui.View<Msg>, s: State, t: ui.Theme, width: f32) {
     let busy = tree_busy(s)
     v.scroll("changes", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }, { mut v =>
         if rows.is_empty() {
-            section_label(mut v, "empty", "暂无用例变更", t)
-            small_label(mut v, "hint", "接入后可在这里打开用例。", t)
+            v.col("empty", ui.Box { w: .Fill, gap: 9.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }, { mut v =>
+                empty_symbol(mut v, .History, t, s.dark_mode)
+                section_label(mut v, "title", "暂无用例变更", t)
+                small_label(mut v, "hint", "接入 MCP 后可在这里查看", t)
+            })
         }
         for i in 0u64..rows.len() {
             let row = rows[i]

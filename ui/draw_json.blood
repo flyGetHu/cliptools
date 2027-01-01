@@ -1,6 +1,15 @@
 /// Keep source editing, the current result and its copy action together.
 namespace cliptools.ui
 
+// Reserve the outer edge for the panel border, even when an opaque native
+// text view covers the whole inner rectangle.
+priv fn json_editor_frame(mut v: ui.View<Msg>, key: str, t: ui.Theme) {
+    let frame = panel_style(mut v, t, 6.0)
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: frame }, { mut v =>
+        v.spacer("content", .Fill, .Fill)
+    })
+}
+
 pub fn draw_json(s: State, mut v: ui.View<Msg>) {
     if s.json_diff_open {
         draw_json_diff(s, mut v)
@@ -13,10 +22,11 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
     let length = if s.json_original is .Some(source) { source.len } else { s.json_text.len }
     let empty = length == 0u64
     let compact = v.width() < COMPACT_WIDTH
+    let icons = v.width() >= 740.0
     v.col("json_view", ui.Box { h: .Fill, w: .Fill, gap: 10.0, pad: ui.Insets.xy(14.0, 10.0) }, { mut v =>
         if s.json_visit is .Some(_) { draw_visit(mut v, s, t) }
         v.row("actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }, { mut v =>
-            action_button(mut v, "json_fmt", "格式化", .Primary, empty, .JsonFormat { compact: false }, s.dark_mode)
+            labeled_action(mut v, "json_fmt", "格式化", if icons { .Some(.Code) } else { .None }, .Primary, empty, .JsonFormat { compact: false }, s.dark_mode)
             action_button(mut v, "json_min", "压缩", .Secondary, empty, .JsonFormat { compact: true }, s.dark_mode)
             action_divider(mut v, "format_rule", t)
             action_button(mut v, "json_escape", "转义", .Ghost, empty, .JsonEscape, s.dark_mode)
@@ -24,7 +34,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             action_button(mut v, "json_ts", if compact { "TS 类型" } else { "TypeScript 类型" }, .Ghost, empty, .JsonTypescript, s.dark_mode)
             v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
             action_button(mut v, "compare", "对比 JSON", .Secondary, empty, .JsonDiffToggle, s.dark_mode)
-            action_button(mut v, "json_import", "从剪贴板导入", .Secondary, false, .JsonImportClipboard, s.dark_mode)
+            labeled_action(mut v, "json_import", "从剪贴板导入", if icons { .Some(.Import) } else { .None }, .Secondary, false, .JsonImportClipboard, s.dark_mode)
         })
         v.row("json_filter_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             section_label(mut v, "label", "路径过滤", t)
@@ -37,7 +47,7 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
                 action_button(mut v, "reset", "清除过滤", .Ghost, false, .JsonResetFilter, s.dark_mode)
             }
             if !s.finding {
-                action_button(mut v, "search", "查找原文", .Ghost, false, .JsonFind, s.dark_mode)
+                labeled_action(mut v, "search", "查找原文", .Some(.Search), .Ghost, false, .JsonFind, s.dark_mode)
             }
         })
         if s.json_error.len > 0u64 {
@@ -60,10 +70,10 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
                 find_actions(mut v, s.find_text, s.find_miss, .JsonFindNext, .JsonFind, s.dark_mode)
             })
         }
-        v.spacer("editor", .Fill, .Fill)
+        json_editor_frame(mut v, "editor", t)
         v.row("result", ui.Box { w: .Fill, gap: 8.0, align: .Center }, { mut v =>
             if types || (filtering && !failed) {
-                section_label(mut v, "title", if types { "TypeScript 类型" } else { "过滤结果" }, t)
+                status_label(mut v, "title", if types { "TypeScript 类型" } else { "过滤结果" }, accent_ink(s.dark_mode), t)
             } else if empty {
                 small_label(mut v, "hint", "输入或粘贴 JSON 即可开始", t)
             } else if s.json_message.len == 0u64 {
@@ -83,11 +93,12 @@ pub fn draw_json(s: State, mut v: ui.View<Msg>) {
             }
             if !failed || types {
                 let copy = if types { "复制类型" } else { "复制结果" }
-                action_button(mut v, "copy", if compact { copy } else { key_hint(s.macos, "${copy}  Ctrl+Shift+C") }, .Secondary, empty, .JsonCopy, s.dark_mode)
+                labeled_action(mut v, "copy", if compact { copy } else { key_hint(s.macos, "${copy}  Ctrl+Shift+C") },
+                    if icons { .Some(.Copy) } else { .None }, .Secondary, empty, .JsonCopy, s.dark_mode)
             }
         })
         if types || (filtering && !failed) {
-            v.spacer("preview", .Fill, .Fill)
+            json_editor_frame(mut v, "preview", t)
         }
     })
 }
@@ -134,8 +145,8 @@ priv const DIFF_ROW_HEIGHT: f32 = 49.0
 
 priv fn diff_ink(kind: cliptools.json.DiffKind, dark: bool) -> ui.Color {
     match kind {
-        .Added => ui.Color.from_rgb(if dark { 0x30D158u32 } else { 0x1E7A34u32 }, 1.0)
-        .Removed => ui.Color.from_rgb(if dark { 0xFF696Au32 } else { 0xD70015u32 }, 1.0)
+        .Added => success_ink(dark)
+        .Removed => danger_ink(dark)
         .Modified => accent_ink(dark)
         .TypeChanged => ui.Color.from_rgb(if dark { 0xD7A1FFu32 } else { 0x8944ABu32 }, 1.0)
     }
@@ -146,7 +157,8 @@ priv fn draw_diff_table(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: boo
     v.col("diff_table", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: card_st }, { mut v =>
         if s.json_diff_report is .Some(report) {
             if report.same {
-                v.col("diff_same", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }, { mut v =>
+                v.col("diff_same", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, align: .Center }, { mut v =>
+                    icon_tile(mut v, "mark", .Check, diff_ink(.Added, s.dark_mode), ui.Color.over_srgb(t.surface, diff_ink(.Added, s.dark_mode), 0.12))
                     let ok = ok_style(mut v, s.dark_mode)
                     v.text("same", "两个 JSON 完全一致", ok)
                 })
@@ -168,7 +180,8 @@ priv fn draw_diff_table(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: boo
             })
         } else {
             v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center, align: .Center }, { mut v =>
-                small_label(mut v, "hint", "在右侧编辑要对比的 JSON，也可以从剪贴板导入", t)
+                empty_symbol(mut v, .Code, t, s.dark_mode)
+                small_label(mut v, "hint", "输入另一份 JSON，或从剪贴板导入后对比", t)
                 action_button(mut v, "edit_new", "编辑新 JSON", .Primary, false, .JsonDiffMode { mode: DIFF_EDIT }, s.dark_mode)
             })
         }
@@ -177,16 +190,15 @@ priv fn draw_diff_table(s: State, mut v: ui.View<Msg>, t: ui.Theme, compact: boo
 
 priv fn draw_diff_row(mut v: ui.View<Msg>, item: cliptools.json.DiffItem, index: u64, active: bool, s: State, t: ui.Theme, compact: bool) {
     let row_st = v.style(ui.Style {
-        bg: .Some(if active { ui.Color.over_srgb(t.surface, t.accent, if s.dark_mode { 0.20 } else { 0.12 }) } else { t.surface })
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+        bg: .Some(if active { selection_fill(t) } else { t.surface })
+        hover_bg: .Some(if active { selection_fill(t) } else { hover_fill(t) })
         radius: 7.0
         pad: ui.Insets.xy(8.0, 0.0)
     })
     v.row_ix(index, ui.Box { w: .Fill, h: .Fixed { pt: DIFF_ROW_HEIGHT }, gap: 10.0, align: .Center, style: row_st }, { mut v =>
         v.on_click(.JsonDiffPick { index })
         let label = match item.kind { .Added => "新增", .Removed => "删除", .Modified => "修改", .TypeChanged => "类型" }
-        let kind_st = text_style(mut v, diff_ink(item.kind, s.dark_mode), 12.5, ui.FACE_SEMIBOLD)
-        v.text("kind", label, kind_st)
+        status_label(mut v, "kind", label, diff_ink(item.kind, s.dark_mode), t)
         let path_st = text_style(mut v, t.text, 12.5, s.mono_face)
         v.col("body", ui.Box { w: .Fill, gap: 2.0 }, { mut v =>
             v.text_box("path", one_line(item.path, if compact { 48u64 } else { 88u64 }), .Fill, .Fixed { pt: 18.0 }, path_st)

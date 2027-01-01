@@ -70,7 +70,11 @@ priv const WORK_CHROME: f32 = 120.0
 
 priv fn workspace_divider(mut v: ui.View<Msg>, t: ui.Theme, sidebar: bool) {
     let track = v.style(ui.Style { hover_bg: .Some(ui.Color.over_srgb(t.bg, t.accent, 0.14)), radius: 3.0 })
-    let grip = v.style(ui.Style { bg: .Some(t.muted), radius: 1.5 })
+    let grip = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(t.border, t.muted, 0.50))
+        hover_bg: .Some(t.accent)
+        radius: 1.5
+    })
     let height = v.height()
     let w: ui.Sizing = if sidebar { .Fixed { pt: 7.0 } } else { .Fill }
     let h: ui.Sizing = if sidebar { .Fill } else { .Fixed { pt: 7.0 } }
@@ -100,8 +104,7 @@ priv fn draw_workspace(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     }
     draw_work_tabs(mut v, s, t)
     if !s.work.import_curl.is_empty() { small_label(mut v, "queued", "已收到 cURL，当前请求或连接结束后将自动导入", t) }
-    let rule = v.style(ui.Style { bg: .Some(t.border) })
-    v.rect("divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
+    hairline(mut v, "divider", t)
     let width = sidebar_width(s, v.width())
     let overlay = width >= v.width()
     if overlay {
@@ -122,7 +125,7 @@ priv fn draw_workspace(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
         if !overlay { draw_http(s, mut v) }
     })
     if v.height() >= WORK_STATUS_MIN_HEIGHT {
-        v.rect("foot_divider", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
+        hairline(mut v, "foot_divider", t)
         v.row("work_status", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 10.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center }, { mut v =>
             if width == 0.0 {
                 action_button(mut v, "updates", updates_label(s.api.library.updates.len(), false), .Ghost, false, .Work { action: .Updates }, s.dark_mode)

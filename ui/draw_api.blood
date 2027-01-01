@@ -1,39 +1,68 @@
 namespace cliptools.ui
 
-priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
-    let rule = v.style(ui.Style { bg: .Some(t.border) })
-    v.rect("rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: rule })
-    v.row("templates", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, { mut v =>
-        section_label(mut v, "heading", "快速开始", t)
-        small_label(mut v, "hint", "先编辑，再手动发送", t)
+// A small vector counterpart to the Send glyph. No assets, animation or
+// pointer surface compete with the address field and template controls.
+priv fn request_illustration(mut v: ui.View<Msg>, t: ui.Theme) {
+    v.canvas_static("plane", ui.Size { w: 200.0, h: 78.0 }, |mut c| {
+        let soft = ui.Color.over_srgb(t.surface, t.accent, 0.46)
+        let trail = ui.canvas.StrokeStyle { ink: soft, width: 1.5, dash_period: 6.0, dash_duty: 0.53, caps: ui.CAP_ROUND }
+        c.quad_bezier(ui.canvas.Pt.new(5.0, 49.0), ui.canvas.Pt.new(25.0, 75.0), ui.canvas.Pt.new(44.0, 53.0), trail)
+        c.quad_bezier(ui.canvas.Pt.new(44.0, 53.0), ui.canvas.Pt.new(55.0, 31.0), ui.canvas.Pt.new(33.0, 39.0), trail)
+        c.quad_bezier(ui.canvas.Pt.new(33.0, 39.0), ui.canvas.Pt.new(13.0, 55.0), ui.canvas.Pt.new(56.0, 64.0), trail)
+        c.quad_bezier(ui.canvas.Pt.new(56.0, 64.0), ui.canvas.Pt.new(72.0, 67.0), ui.canvas.Pt.new(84.0, 55.0), trail)
+        let nose = ui.canvas.Pt.new(137.0, 7.0)
+        let fold = ui.canvas.Pt.new(88.0, 42.0)
+        let tail = ui.canvas.Pt.new(90.0, 62.0)
+        let wing = ui.canvas.Pt.new(98.0, 46.0)
+        c.tri_solid(ui.canvas.Pt.new(61.0, 32.0), fold, nose, ui.Color.over_srgb(t.surface, t.accent, 0.64), 0u32)
+        c.tri_solid(nose, fold, tail, ui.Color.over_srgb(t.surface, t.accent, 0.28), 0u32)
+        c.tri_solid(nose, tail, wing, ui.Color.over_srgb(t.accent, t.text, 0.28), 0u32)
+        c.tri_solid(nose, wing, ui.canvas.Pt.new(116.0, 69.0), t.accent, 0u32)
+        let detail = ui.canvas.StrokeStyle { ink: soft, width: 1.6, caps: ui.CAP_ROUND }
+        for p in [ui.canvas.Pt.new(56.0, 14.0), ui.canvas.Pt.new(154.0, 45.0)] {
+            c.line(ui.canvas.Pt.new(p.x - 3.5, p.y), ui.canvas.Pt.new(p.x + 3.5, p.y), detail)
+            c.line(ui.canvas.Pt.new(p.x, p.y - 3.5), ui.canvas.Pt.new(p.x, p.y + 3.5), detail)
+        }
+        c.arc(ui.canvas.Pt.new(176.0, 27.0), 2.2, -3.14, 3.14, detail)
+        c.arc(ui.canvas.Pt.new(71.0, 49.0), 1.2, -3.14, 3.14, detail)
     })
-    for method in ["POST", "WS"] {
-        let note = if method == "POST" { "创建带 JSON 正文的请求" } else { "连接服务器，收发文本消息" }
-        let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
-        let hover = v.style(ui.Style {
-            bg: .Some(ui.Color.clear())
-            hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.10))
-            pressed_bg: .Some(t.border)
-            focus_for: v.scope_id().child(method)
-            radius: 7.0
-            squircle: true
-            pad: ui.Insets.xy(6.0, 0.0)
+    v.decorative()
+}
+
+priv fn draw_api_shortcuts(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
+    let roomy = v.height() >= 580.0 && !s.http_method_open && s.http_error.is_empty() && s.work.curl_error.is_empty()
+    let inset = if roomy { std.num.clamp((v.height() - 555.0) * 0.38, 0.0, 220.0) } else { 0.0 }
+    v.col("start", ui.Box { w: .Fill, align: .Center, gap: 9.0, pad: ui.Insets { top: inset } }, { mut v =>
+        if roomy { request_illustration(mut v, t) }
+        let title = text_style(mut v, t.text, 19.0, ui.FACE_SEMIBOLD)
+        v.text("heading", "快速开始", title)
+        let hint = text_style(mut v, t.muted, 13.0, ui.FACE_REGULAR)
+        v.text("hint", "输入 URL、粘贴 cURL 或选择模板，准备好后再手动发送。", hint)
+        v.row("templates", ui.Box { w: .Hug, gap: 12.0, pad: ui.Insets { top: 9.0 } }, { mut v =>
+            for method in ["POST", "WS"] {
+                let note = if method == "POST" { "填写 JSON 请求体" } else { "连接服务器，收发文本消息" }
+                let msg = if method == "POST" { Msg.Api { action: .PostJson } } else { Msg.HttpChooseMethod { value: method.clone() } }
+                let st = v.style(ui.Style {
+                    bg: .Some(ui.Color.over_srgb(t.surface, t.bg, 0.42))
+                    hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.06))
+                    pressed_bg: .Some(selection_fill(t))
+                    border_w: 1.0, border: .Some(t.border), hover_border: .Some(t.accent)
+                    focus_for: v.scope_id().child(method)
+                    radius: 10.0, squircle: true, pad: ui.Insets.xy(14.0, 0.0)
+                })
+                v.row(method, ui.Box { w: .Fixed { pt: 222.0 }, h: .Fixed { pt: 76.0 }, align: .Center, gap: 5.0, style: st }, { mut v =>
+                    v.on_click(msg.clone())
+                    v.col("description", ui.Box { w: .Fill, gap: 7.0 }, { mut v =>
+                        status_label(mut v, "method", method_label(method), method_ink(s.dark_mode, method), t)
+                        let body = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
+                        v.text("note", note, body)
+                    })
+                    icon(mut v, .ChevronRight, t.muted)
+                })
+                v.describe(ui.SELECTABLE, "${method_label(method)}  ${note}")
+            }
         })
-        v.row(method, ui.Box { w: .Fill, max_w: 520.0, h: .Fixed { pt: 38.0 }, align: .Center, gap: 12.0, style: hover }, { mut v =>
-            v.on_click(msg.clone())
-            let color = method_ink(s.dark_mode, method)
-            let badge = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(t.surface, color, 0.11)), radius: 6.0, squircle: true })
-            v.col("method", ui.Box { w: .Fixed { pt: 92.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: badge }, { mut v =>
-                let ink = text_style(mut v, color, 12.0, ui.FACE_SEMIBOLD)
-                v.text("label", method_label(method), ink)
-            })
-            let body = text_style(mut v, t.text, 13.0, ui.FACE_MEDIUM)
-            v.text("note", note, body)
-            v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-            icon(mut v, .ChevronRight, t.muted)
-        })
-        v.describe(ui.SELECTABLE, "${method_label(method)}  ${note}")
-    }
+    })
 }
 
 priv fn draw_upload(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
@@ -64,8 +93,11 @@ priv fn draw_parameters(mut v: ui.View<Msg>, s: State, t: ui.Theme) {
     v.row("top", ui.Box { w: .Fill, align: .Center, gap: 6.0 }, { mut v =>
         small_label(mut v, "hint", "修改参数会同步更新地址中的查询字符串", t)
         v.spacer("gap", .Fill, .Fixed { pt: 1.0 })
-        api_button(mut v, "new", "添加参数", .Secondary, .AddQuery, s.dark_mode)
+        labeled_action(mut v, "new", "添加参数", .Some(.Plus), .Secondary, false, .Api { action: .AddQuery }, s.dark_mode)
     })
+    if s.api.query.is_empty() && !split_request_response(s, v.height()) {
+        request_hint(mut v, s, t, .Globe, "没有查询参数", "可在 URL 中输入查询字符串，也可以逐行添加。")
+    }
     for i in 0u64..s.api.query.len() {
         let row = s.api.query[i]
         let name = field_spec(mut v, t, .Fixed { pt: 136.0 })

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "../editor_palette.h"
 
 extern uint64_t cliptools_xid(uint64_t);
 extern float cliptools_scale(uint64_t);
@@ -166,14 +167,69 @@ static void changed(GObject *, gpointer data) {
     if (!p->setting) p->dirty = true;
 }
 
+// GtkSourceView 4 loads color schemes from files only. Read the two static
+// palettes once in a private directory, then keep just the parsed schemes.
+// No editor text, URLs or other application data go through this directory.
+static char *scheme_xml(const char *name, const CTEditorPalette *c) {
+    return g_strdup_printf(
+        "<style-scheme id='%s' name='%s' version='1.0'>"
+        "<style name='text' foreground='#%06x' background='#%06x'/>"
+        "<style name='cursor' foreground='#%06x'/>"
+        "<style name='selection' foreground='#ffffff' background='#245bd1'/>"
+        "<style name='line-numbers' foreground='#%06x' background='#%06x'/>"
+        "<style name='current-line-number' foreground='#%06x' background='#%06x'/>"
+        "<style name='bracket-match' foreground='#%06x' background='#%06x' bold='true'/>"
+        "<style name='bracket-mismatch' foreground='#%06x' underline='error'/>"
+        "<style name='json:keyname' foreground='#%06x'/>"
+        "<style name='json:string' foreground='#%06x'/>"
+        "<style name='json:special-char' foreground='#%06x'/>"
+        "<style name='json:decimal' foreground='#%06x'/>"
+        "<style name='json:float' use-style='json:decimal'/>"
+        "<style name='json:boolean' foreground='#%06x'/>"
+        "<style name='json:null-value' use-style='json:boolean'/>"
+        "<style name='json:error' foreground='#%06x' underline='error'/>"
+        "</style-scheme>",
+        name, name, c->text, c->surface, c->accent, c->muted, c->gutter, c->accent, c->gutter,
+        c->accent, c->divider, c->error, c->key, c->string, c->literal, c->number, c->literal, c->error);
+}
+
+static GtkSourceStyleScheme *editor_scheme(void) {
+    static GtkSourceStyleSchemeManager *manager;
+    const char *names[] = {"cliptools-light", "cliptools-dark"};
+    if (!manager) {
+        manager = gtk_source_style_scheme_manager_new();
+        char *dir = g_dir_make_tmp("cliptools-colors-XXXXXX", NULL);
+        char *search[] = {dir, NULL};
+        gtk_source_style_scheme_manager_set_search_path(manager, search);
+        if (dir) {
+            char *paths[] = {g_build_filename(dir, "light.xml", NULL), g_build_filename(dir, "dark.xml", NULL)};
+            for (int i = 0; i < 2; ++i) {
+                char *xml = scheme_xml(names[i], i ? &editor_dark : &editor_light);
+                g_file_set_contents(paths[i], xml, -1, NULL);
+                g_free(xml);
+            }
+            gtk_source_style_scheme_manager_get_scheme_ids(manager);
+            for (int i = 0; i < 2; ++i) {
+                unlink(paths[i]);
+                g_free(paths[i]);
+            }
+            rmdir(dir);
+            g_free(dir);
+        }
+    }
+    GtkSourceStyleScheme *scheme = gtk_source_style_scheme_manager_get_scheme(manager, names[dark]);
+    if (scheme) return scheme;
+    return gtk_source_style_scheme_manager_get_scheme(gtk_source_style_scheme_manager_get_default(),
+                                                       dark ? "oblivion" : "tango");
+}
+
 static void style(Pane *p) {
     if (!p->buffer) return;
     bool plain = p == &panes[PREVIEW] && reading;
     gtk_widget_set_name(p->view, plain ? "ct-reading" : "ct-code");
     gtk_source_view_set_show_line_numbers(GTK_SOURCE_VIEW(p->view), !plain);
-    GtkSourceStyleSchemeManager *manager = gtk_source_style_scheme_manager_get_default();
-    gtk_source_buffer_set_style_scheme(GTK_SOURCE_BUFFER(p->buffer),
-                                       gtk_source_style_scheme_manager_get_scheme(manager, dark ? "oblivion" : "tango"));
+    gtk_source_buffer_set_style_scheme(GTK_SOURCE_BUFFER(p->buffer), editor_scheme());
+    g_object_set(p->removed, "background", dark ? "#512f3c" : "#ffe1e5", NULL);
 }
 
 void ct_editor_theme(uint32_t value) {
@@ -208,15 +264,16 @@ static void create(uint32_t index) {
         p->buffer = gtk_text_view_get_buffer(view);
         gtk_text_view_set_editable(view, index != PREVIEW);
         gtk_text_view_set_wrap_mode(view, GTK_WRAP_WORD_CHAR);
-        gtk_text_view_set_left_margin(view, 7);
-        gtk_text_view_set_right_margin(view, 6);
+        gtk_text_view_set_left_margin(view, 10);
+        gtk_text_view_set_right_margin(view, 8);
         gtk_text_view_set_top_margin(view, 4);
+        gtk_text_view_set_pixels_below_lines(view, 1);
         gtk_source_view_set_tab_width(GTK_SOURCE_VIEW(view), 2);
         gtk_source_view_set_insert_spaces_instead_of_tabs(GTK_SOURCE_VIEW(view), TRUE);
         gtk_source_view_set_auto_indent(GTK_SOURCE_VIEW(view), TRUE);
         gtk_source_buffer_set_max_undo_levels(GTK_SOURCE_BUFFER(p->buffer), 100);
         p->error = gtk_text_buffer_create_tag(p->buffer, NULL, "underline", PANGO_UNDERLINE_ERROR, NULL);
-        p->removed = gtk_text_buffer_create_tag(p->buffer, NULL, "background", "#b64e58", NULL);
+        p->removed = gtk_text_buffer_create_tag(p->buffer, NULL, NULL);
         g_signal_connect(p->buffer, "changed", G_CALLBACK(changed), p);
         style(p);
     }
